@@ -99,7 +99,6 @@ function itemNotes(line) {
                 <tr v-for="line in lines" :key="line.id" class="border-t border-border align-top">
                     <td class="py-2 pr-3">
                         <div class="font-semibold text-text-strong">{{ line.staff_name }}</div>
-                        <div class="text-xs text-text-muted">{{ line.staff_code }}</div>
                         <div v-if="line.note" class="mt-0.5 text-xs text-text-muted">{{ line.note }}</div>
                         <div v-for="note in itemNotes(line)" :key="note" class="mt-0.5 text-xs text-text-faint">{{ note }}</div>
                     </td>

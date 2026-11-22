@@ -109,7 +109,6 @@ const totalCellClass = 'border-y-[1.5px] border-border bg-primary-tint/40 px-[9p
                 <table class="w-full border-separate [border-spacing:0_4px] text-[12.5px] text-text-base">
                     <thead>
                         <tr>
-                            <th scope="col" :class="[headerClass, 'text-left']">Code</th>
                             <th scope="col" :class="[headerClass, 'text-left']">Staff</th>
                             <th scope="col" :class="[headerClass, 'text-right']">Salary payable</th>
                             <th scope="col" :class="[headerClass, 'text-right']">Advance receivable</th>
@@ -117,7 +116,6 @@ const totalCellClass = 'border-y-[1.5px] border-border bg-primary-tint/40 px-[9p
                     </thead>
                     <tbody>
                         <tr v-for="row in rows" :key="row.staff_id">
-                            <td :class="[cellClass, 'whitespace-nowrap']">{{ row.staff_code }}</td>
                             <td :class="cellClass">
                                 <Link
                                     v-if="can('hr_reports.view')"
@@ -134,7 +132,7 @@ const totalCellClass = 'border-y-[1.5px] border-border bg-primary-tint/40 px-[9p
                     </tbody>
                     <tfoot>
                         <tr>
-                            <td :class="totalCellClass" colspan="2">Total</td>
+                            <td :class="totalCellClass" colspan="1">Total</td>
                             <td :class="[totalCellClass, 'text-right whitespace-nowrap']">{{ formatMoney(totals.payable) }}</td>
                             <td :class="[totalCellClass, 'text-right whitespace-nowrap']">{{ formatMoney(totals.advance) }}</td>
                         </tr>

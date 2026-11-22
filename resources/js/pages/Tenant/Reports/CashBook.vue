@@ -129,7 +129,7 @@ const columns = [
 <template>
     <div>
         <PageHeader
-            :title="`Cash Book - ${account.name} (${account.code ?? '-'})`"
+            :title="`Cash Book - ${account.name}`"
             description="Every cash receipt and payment in the period, with the running cash balance."
         >
             <BranchReportFilter

@@ -82,7 +82,7 @@
             @foreach($capitalPurchase->lines as $index => $line)
                 <tr>
                     <td class="text-center">{{ $index + 1 }}</td>
-                    <td>{{ $line->account?->code ? $line->account->code.' - ' : '' }}{{ $line->account?->name }}</td>
+                    <td>{{ $line->account?->name }}</td>
                     <td>{{ $line->narration ?? '' }}</td>
                     <td class="text-center">{{ $line->vatable ? 'Taxable' : 'Exempt' }}</td>
                     <td class="text-right">{{ Money::of($line->amount)->format() }}</td>

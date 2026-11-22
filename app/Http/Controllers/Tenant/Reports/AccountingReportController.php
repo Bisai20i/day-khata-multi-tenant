@@ -288,7 +288,7 @@ class AccountingReportController extends Controller
         $pdf = Pdf::loadView('pdf.ledger', array_merge([
             'title' => "Ledger - {$account->name}",
             'company' => CompanySetting::current(),
-            'documentNumber' => $account->code ? "{$account->code} - {$account->name}" : $account->name,
+            'documentNumber' => $account->name,
             'documentDate' => $to,
             'dateAd' => $to,
             'dateBs' => NepaliCalendar::formatBs($to),
@@ -328,7 +328,7 @@ class AccountingReportController extends Controller
                 $book['periodDebit'],
                 $book['periodCredit'],
                 branchLabel: $this->branchFilterLabel($filter),
-                accountLabel: $account->code ? "{$account->code} - {$account->name}" : $account->name,
+                accountLabel: $account->name,
                 periodLabel: "{$from} to {$to} - {$fiscalYear->name}",
                 projectLabel: $this->reportProjectLabel($projectId),
                 subLedgerSummary: $includeSubAccounts
@@ -396,7 +396,7 @@ class AccountingReportController extends Controller
         $pdf = Pdf::loadView('pdf.account-book', [
             'title' => "Staff Ledger - {$staff->name}",
             'company' => CompanySetting::current(),
-            'documentNumber' => "{$staff->staff_code} - {$staff->name}",
+            'documentNumber' => $staff->name,
             'documentDate' => $to,
             'dateAd' => $to,
             'dateBs' => NepaliCalendar::formatBs($to),
@@ -410,7 +410,7 @@ class AccountingReportController extends Controller
             'partyArea' => null,
         ]);
 
-        return $pdf->stream('staff-ledger-'.(Str::slug((string) $staff->staff_code) ?: (string) $staff->id).'.pdf');
+        return $pdf->stream('staff-ledger-'.(Str::slug((string) $staff->name) ?: (string) $staff->id).'.pdf');
     }
 
     private function staffLedgerExport(StaffMember $staff, array $data): BinaryFileResponse
@@ -452,7 +452,7 @@ class AccountingReportController extends Controller
 
         return Excel::download(
             new HrTableExport($headings, $rows, [5, 6, 7]),
-            'staff-ledger-'.(Str::slug((string) $staff->staff_code) ?: (string) $staff->id).'.xlsx'
+            'staff-ledger-'.(Str::slug((string) $staff->name) ?: (string) $staff->id).'.xlsx'
         );
     }
 
@@ -487,7 +487,7 @@ class AccountingReportController extends Controller
             'fiscalYearId' => $fiscalYear?->id,
             // Legacy's `?accno=` single-ledger filter (audit T15-5): narrows
             // the whole report to one account without a separate endpoint.
-            'accounts' => Account::orderBy('name')->get(['id', 'code', 'name']),
+            'accounts' => $this->accountPickerOptions(Account::query()),
             'accountId' => $accountId,
             'from' => $from,
             'to' => $to,
@@ -688,7 +688,7 @@ class AccountingReportController extends Controller
         $fiscalYear = $this->resolveFiscalYear($request);
         $filter = BranchFilter::fromRequest($request);
 
-        $accounts = Account::where('code', '!=', 'AS1')->orderBy('name')->get(['id', 'code', 'name']);
+        $accounts = $this->accountPickerOptions(Account::where('code', '!=', 'AS1'));
         $accountId = $request->integer('account_id') ?: $accounts->first()?->id;
         $account = $accountId ? $accounts->firstWhere('id', $accountId) : null;
 
@@ -749,14 +749,36 @@ class AccountingReportController extends Controller
     }
 
     /**
-     * "CODE - Name" of the single ledger a Trial Balance is narrowed to, or
-     * null for the whole chart (legacy's `?accno=` filter).
+     * Account picker rows (id, code, name + group_name) for a report filter. The
+     * group name tells apart accounts that share a name now that codes are hidden;
+     * the code stays only so the picker can search by it.
+     *
+     * @param  Builder<Account>  $query
+     * @return Collection<int, Account>
+     */
+    private function accountPickerOptions(Builder $query): Collection
+    {
+        return $query
+            ->with(['group', 'subgroup'])
+            ->orderBy('name')
+            ->get(['id', 'code', 'name', 'account_group_id', 'account_subgroup_id'])
+            ->each(function (Account $account): void {
+                $account->setAttribute('group_name', $account->group?->name ?? $account->subgroup?->name);
+                $account->setRelations([]);
+                $account->makeHidden(['account_group_id', 'account_subgroup_id']);
+            });
+    }
+
+    /**
+     * Name of the single ledger a Trial Balance is narrowed to, or null for
+     * the whole chart (legacy's `?accno=` filter). Account codes are never
+     * shown on report prints.
      */
     private function trialBalanceAccountLabel(?int $accountId): ?string
     {
-        $account = $accountId === null ? null : Account::find($accountId, ['code', 'name']);
+        $account = $accountId === null ? null : Account::find($accountId, ['name']);
 
-        return $account === null ? null : trim(($account->code ? "{$account->code} - " : '').$account->name);
+        return $account?->name;
     }
 
     /**
@@ -2012,7 +2034,7 @@ class AccountingReportController extends Controller
         $pdf = Pdf::loadView('pdf.account-book', array_merge([
             'title' => "{$title} - {$account->name}",
             'company' => CompanySetting::current(),
-            'documentNumber' => $account->code ? "{$account->code} - {$account->name}" : $account->name,
+            'documentNumber' => $account->name,
             'documentDate' => $to,
             'dateAd' => $to,
             'dateBs' => NepaliCalendar::formatBs($to),

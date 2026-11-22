@@ -181,7 +181,7 @@ function onFiscalYearChange(value) {
 <template>
     <div>
         <PageHeader
-            :title="`Ledger: ${account.name}${account.code ? ' (' + account.code + ')' : ''}`"
+            :title="`Ledger: ${account.name}`"
             description="Every debit and credit posted to this account, with a running balance. Pick a fiscal year and optionally narrow to a date range."
             back-href="/accounts"
             back-label="Back to accounts"

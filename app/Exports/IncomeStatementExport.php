@@ -63,15 +63,15 @@ class IncomeStatementExport implements FromCollection, ShouldAutoSize, WithColum
         $rows = collect();
 
         foreach ($this->income as $row) {
-            $rows->push(['section' => 'Income', 'code' => $row['code'] ?? '', 'name' => $row['name'], 'amount' => $row['amount']]);
+            $rows->push(['section' => 'Income', 'name' => $row['name'], 'amount' => $row['amount']]);
         }
 
         foreach ($this->expenses as $row) {
-            $rows->push(['section' => 'Expenses', 'code' => $row['code'] ?? '', 'name' => $row['name'], 'amount' => $row['amount']]);
+            $rows->push(['section' => 'Expenses', 'name' => $row['name'], 'amount' => $row['amount']]);
         }
 
-        $rows->push(['section' => '', 'code' => '', 'name' => 'Gross Profit', 'amount' => $this->grossProfit]);
-        $rows->push(['section' => '', 'code' => '', 'name' => 'Net Profit', 'amount' => $this->netProfit]);
+        $rows->push(['section' => '', 'name' => 'Gross Profit', 'amount' => $this->grossProfit]);
+        $rows->push(['section' => '', 'name' => 'Net Profit', 'amount' => $this->netProfit]);
 
         return $rows;
     }
@@ -82,7 +82,7 @@ class IncomeStatementExport implements FromCollection, ShouldAutoSize, WithColum
     public function headings(): array
     {
         if ($this->statement === null) {
-            $headings = ['Section', 'Code', 'Account', 'Amount'];
+            $headings = ['Section', 'Account', 'Amount'];
 
             return $this->branchLabel === null ? $headings : [[$this->branchLabel], $headings];
         }
@@ -102,7 +102,7 @@ class IncomeStatementExport implements FromCollection, ShouldAutoSize, WithColum
         }
 
         $rows[] = [''];
-        $rows[] = ['Particulars', 'Code', 'Amount'];
+        $rows[] = ['Particulars', 'Amount'];
 
         return $rows;
     }
@@ -112,7 +112,7 @@ class IncomeStatementExport implements FromCollection, ShouldAutoSize, WithColum
      */
     public function columnFormats(): array
     {
-        return [$this->statement === null ? 'D' : 'C' => NumberFormat::FORMAT_NUMBER_00];
+        return [$this->statement === null ? 'C' : 'B' => NumberFormat::FORMAT_NUMBER_00];
     }
 
     /**
@@ -122,12 +122,11 @@ class IncomeStatementExport implements FromCollection, ShouldAutoSize, WithColum
     public function map($row): array
     {
         if ($this->statement === null) {
-            return [$row['section'], $row['code'], $row['name'], Money::of($row['amount'])->toFloat()];
+            return [$row['section'], $row['name'], Money::of($row['amount'])->toFloat()];
         }
 
         return [
             $row['name'],
-            $row['code'],
             $row['amount'] === null ? '' : (($row['text'] ?? false) ? $row['amount'] : Money::of($row['amount'])->toFloat()),
         ];
     }
@@ -157,7 +156,7 @@ class IncomeStatementExport implements FromCollection, ShouldAutoSize, WithColum
     }
 
     /**
-     * @return Collection<int, array{name: string, code: string, amount: ?string, bold: bool, text?: bool}>
+     * @return Collection<int, array{name: string, amount: ?string, bold: bool, text?: bool}>
      */
     private function statementRows(): Collection
     {
@@ -165,10 +164,10 @@ class IncomeStatementExport implements FromCollection, ShouldAutoSize, WithColum
         $rows = collect();
 
         $heading = function (string $name, int $indent = 0) use ($rows): void {
-            $rows->push(['name' => str_repeat(' ', $indent).$name, 'code' => '', 'amount' => null, 'bold' => true]);
+            $rows->push(['name' => str_repeat(' ', $indent).$name, 'amount' => null, 'bold' => true]);
         };
-        $line = function (string $name, string $amount, bool $bold = false, int $indent = 0, string $code = '') use ($rows): void {
-            $rows->push(['name' => str_repeat(' ', $indent).$name, 'code' => $code, 'amount' => $amount, 'bold' => $bold]);
+        $line = function (string $name, string $amount, bool $bold = false, int $indent = 0) use ($rows): void {
+            $rows->push(['name' => str_repeat(' ', $indent).$name, 'amount' => $amount, 'bold' => $bold]);
         };
         // A group's ledgers and sub-groups, fully expanded. A group or
         // sub-group with a single ledger and nothing below skips its own
@@ -179,14 +178,14 @@ class IncomeStatementExport implements FromCollection, ShouldAutoSize, WithColum
                 $heading($group['name'], 2);
 
                 foreach ($group['rows'] as $row) {
-                    $line($row['name'], $row['amount'], false, 6, (string) ($row['code'] ?? ''));
+                    $line($row['name'], $row['amount'], false, 6);
                 }
 
                 foreach ($group['subgroups'] as $subgroup) {
                     $heading($subgroup['name'], 4);
 
                     foreach ($subgroup['rows'] as $row) {
-                        $line($row['name'], $row['amount'], false, 8, (string) ($row['code'] ?? ''));
+                        $line($row['name'], $row['amount'], false, 8);
                     }
 
                     if (count($subgroup['rows']) > 1) {
@@ -205,8 +204,8 @@ class IncomeStatementExport implements FromCollection, ShouldAutoSize, WithColum
             $value = Money::of($amount);
 
             $rows->push($value->isNegative()
-                ? ['name' => $label, 'code' => '', 'amount' => '('.$value->abs()->format().')', 'bold' => true, 'text' => true]
-                : ['name' => $label, 'code' => '', 'amount' => $amount, 'bold' => true]);
+                ? ['name' => $label, 'amount' => '('.$value->abs()->format().')', 'bold' => true, 'text' => true]
+                : ['name' => $label, 'amount' => $amount, 'bold' => true]);
         };
 
         $revenue = $statement['revenue'];
@@ -220,7 +219,7 @@ class IncomeStatementExport implements FromCollection, ShouldAutoSize, WithColum
         $line('Net Revenue from operations', $revenue['net'], true);
 
         $heading('Cost of goods sold / direct cost');
-        $line('Opening Stock', $cost['openingStock']['amount'], false, 0, (string) ($cost['openingStock']['code'] ?? ''));
+        $line('Opening Stock', $cost['openingStock']['amount']);
         $groups($cost['purchaseGroups']);
         $line('Add: Purchases', $cost['purchases'], true);
         $groups($cost['purchaseReturnGroups']);
@@ -231,7 +230,7 @@ class IncomeStatementExport implements FromCollection, ShouldAutoSize, WithColum
             $line('Add: Direct Expenses', $cost['directExpenses'], true);
         }
 
-        $line('Less: Closing Stock', $deduct($cost['closingStock']['amount']), false, 0, (string) ($cost['closingStock']['code'] ?? ''));
+        $line('Less: Closing Stock', $deduct($cost['closingStock']['amount']));
         $line('Total Cost of Sales', $cost['total'], true);
 
         $profitOrLoss($statement['grossProfit'], 'Gross Profit / (Loss)');

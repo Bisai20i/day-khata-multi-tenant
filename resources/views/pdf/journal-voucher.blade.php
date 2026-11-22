@@ -25,7 +25,7 @@
         <tbody>
             @foreach($voucher->lines as $line)
                 <tr>
-                    <td>{{ $line->account->code ? "{$line->account->code} - {$line->account->name}" : $line->account->name }}</td>
+                    <td>{{ $line->account?->name }}</td>
                     <td>{{ $line->narration ?? $voucher->narration }}</td>
                     <td class="text-right">{{ Money::of($line->debit)->format() }}</td>
                     <td class="text-right">{{ Money::of($line->credit)->format() }}</td>

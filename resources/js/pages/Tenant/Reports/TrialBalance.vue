@@ -5,6 +5,7 @@ import AppLayout from '@/layouts/AppLayout.vue';
 import { useLayoutChrome } from '@/composables/useLayoutChrome';
 import Card from '@/components/ui/Card.vue';
 import Select from '@/components/ui/Select.vue';
+import Combobox from '@/components/ui/Combobox.vue';
 import Button from '@/components/ui/Button.vue';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import NepaliDateInput from '@/components/ui/NepaliDateInput.vue';
@@ -12,6 +13,8 @@ import Label from '@/components/ui/Label.vue';
 import CheckboxField from '@/components/ui/CheckboxField.vue';
 import TrialBalanceSection from '@/components/accounting/TrialBalanceSection.vue';
 import { formatMoney } from '@/lib/money.js';
+import { groupKey, subgroupKey } from '@/lib/incomeStatementTree.js';
+import { accountPickerOptions } from '@/lib/accountOptions.js';
 import { formatBsDate } from '@/lib/format.js';
 import { formatBranchAmount } from '@/lib/branchReport.js';
 import { usePermissions } from '@/composables/usePermissions';
@@ -84,10 +87,19 @@ const { byBranch: hasBranchColumns, columns: branchColumns, unbalancedIds, total
 
 // Legacy's `?accno=` single-ledger filter (audit T15-5): "All accounts" is
 // the default, matching the unfiltered trial balance.
+// The Combobox cannot hold a null item value, so "All accounts" is the 0
+// sentinel here and accountIdComboboxValue maps it to/from accountIdInput's null.
 const accountOptions = computed(() => [
-    { value: null, label: 'All accounts' },
-    ...props.accounts.map((account) => ({ value: account.id, label: `${account.name} · ${account.code ?? '-'}` })),
+    { value: 0, label: 'All accounts', searchValue: 'All accounts' },
+    ...accountPickerOptions(props.accounts),
 ]);
+
+const accountIdComboboxValue = computed({
+    get: () => accountIdInput.value ?? 0,
+    set: (value) => {
+        accountIdInput.value = value ? value : null;
+    },
+});
 
 // The window only ever means "inside the chosen year", so switching years
 // resets it rather than carrying dates that now fall outside.
@@ -197,6 +209,66 @@ const ledgerBranchQuery = computed(() => {
     return params.toString();
 });
 
+// Open group / sub-group keys (everything starts collapsed). Keys are namespaced by
+// head name so equal group names under different heads never open together.
+const expanded = ref([]);
+
+function toggleNode(key) {
+    expanded.value = expanded.value.includes(key) ? expanded.value.filter((open) => open !== key) : [...expanded.value, key];
+}
+
+// Only nodes that actually render a toggle: the server prunes groups / sub-groups to
+// summary lines at Level = Group / Sub group, and those have nothing to open, so they
+// must not count toward "Expand all" / "Collapse all".
+const allKeys = computed(() => {
+    const keys = [];
+
+    for (const head of props.heads) {
+        for (const group of head.groups ?? []) {
+            if ((group.accounts ?? []).length > 0 || (group.subgroups ?? []).length > 0) {
+                keys.push(groupKey(head.name, group));
+            }
+
+            for (const subgroup of group.subgroups ?? []) {
+                if ((subgroup.accounts ?? []).length > 0) {
+                    keys.push(subgroupKey(head.name, group, subgroup));
+                }
+            }
+        }
+    }
+
+    return keys;
+});
+
+const allExpanded = computed(() => allKeys.value.length > 0 && allKeys.value.every((key) => expanded.value.includes(key)));
+
+function toggleAll() {
+    expanded.value = allExpanded.value ? [] : [...allKeys.value];
+}
+
+// A single-account report shows one ledger; open its group and sub-group so it is not
+// hidden behind collapsed rows. Re-runs each time the report is applied.
+watch(
+    () => props.heads,
+    () => {
+        if (props.accountId !== null) {
+            expanded.value = [...allKeys.value];
+        }
+    },
+    { immediate: true },
+);
+
+// Leaving the single-account view (Reset) returns to the normal collapsed report instead of
+// leaving every node open.
+watch(
+    () => props.accountId,
+    (current, previous) => {
+        if (previous !== null && current === null) {
+            expanded.value = [];
+        }
+    },
+);
+
 const printUrl = () => reportUrl('print');
 const exportUrl = () => reportUrl('export');
 </script>
@@ -218,6 +290,7 @@ const exportUrl = () => reportUrl('export');
                 @change="apply"
             />
             <template v-if="fiscalYearId !== null">
+                <Button v-if="allKeys.length > 0" variant="secondary" tone="purple" @click="toggleAll">{{ allExpanded ? 'Collapse all' : 'Expand all' }}</Button>
                 <a v-if="can('financial_statements.print')" :href="printUrl()" target="_blank" rel="noopener"><Button variant="secondary" tone="purple">Print</Button></a>
                 <a v-if="can('financial_statements.export')" :href="exportUrl()"><Button variant="secondary" tone="purple">Export</Button></a>
             </template>
@@ -239,7 +312,7 @@ const exportUrl = () => reportUrl('export');
                 </div>
                 <div class="w-64">
                     <Label class="mb-1">Account</Label>
-                    <Select v-model="accountIdInput" :options="accountOptions" />
+                    <Combobox v-model="accountIdComboboxValue" :options="accountOptions" placeholder="Search account…" />
                 </div>
                 <div class="w-40">
                     <Label class="mb-1">Level</Label>
@@ -328,6 +401,8 @@ const exportUrl = () => reportUrl('export');
                             :from="props.from"
                             :to="props.to"
                             :ledger-query="ledgerBranchQuery"
+                            :expanded="expanded"
+                            @toggle="toggleNode"
                         />
 
                         <div class="flex items-center px-1 pt-2 text-[13px] font-bold text-text-strong">

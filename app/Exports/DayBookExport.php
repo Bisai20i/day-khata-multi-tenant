@@ -42,7 +42,7 @@ class DayBookExport implements FromCollection, WithColumnFormatting, WithHeading
                     'date' => $voucher['date'],
                     'voucher' => strtoupper(str_replace('_', ' ', $voucher['voucherType'])).' #'.$voucher['voucherNumber'],
                     'party' => $voucher['party'] ?? '',
-                    'account' => $line['accountCode'] ? "{$line['accountCode']} - {$line['accountName']}" : $line['accountName'],
+                    'account' => $line['accountName'],
                     'narration' => $line['narration'] ?? $voucher['narration'] ?? '',
                     'debit' => $line['debit'],
                     'credit' => $line['credit'],

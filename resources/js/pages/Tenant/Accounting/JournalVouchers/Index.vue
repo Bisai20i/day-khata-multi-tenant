@@ -670,7 +670,7 @@ function iconAction(action) {
                     <tbody>
                         <tr v-for="line in selectedVoucher.lines" :key="line.id" class="border-b border-border-soft last:border-0">
                             <td class="py-2 text-text-base">
-                                {{ line.account?.code ? `${line.account.code} - ${line.account.name}` : line.account?.name }}
+                                {{ line.account?.name }}
                             </td>
                             <td v-if="selectedVoucher.lines.some((l) => l.project)" class="py-2 text-text-muted">{{ line.project?.name ?? '-' }}</td>
                             <td class="py-2 text-right [font-variant-numeric:tabular-nums]">{{ formatMoney(line.debit) }}</td>

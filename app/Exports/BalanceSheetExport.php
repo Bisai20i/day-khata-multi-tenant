@@ -57,13 +57,13 @@ class BalanceSheetExport implements FromCollection, ShouldAutoSize, WithColumnFo
         $rows = collect();
 
         $heading = function (string $name, int $indent = 0) use ($rows): void {
-            $rows->push(['name' => str_repeat(' ', $indent).$name, 'code' => '', 'amount' => null, 'bold' => true]);
+            $rows->push(['name' => str_repeat(' ', $indent).$name, 'amount' => null, 'bold' => true]);
         };
-        $line = function (string $name, string $amount, bool $bold = false, int $indent = 0, string $code = '') use ($rows): void {
-            $rows->push(['name' => str_repeat(' ', $indent).$name, 'code' => $code, 'amount' => $amount, 'bold' => $bold]);
+        $line = function (string $name, string $amount, bool $bold = false, int $indent = 0) use ($rows): void {
+            $rows->push(['name' => str_repeat(' ', $indent).$name, 'amount' => $amount, 'bold' => $bold]);
         };
         $note = function (string $text, bool $bold = false) use ($rows): void {
-            $rows->push(['name' => $text, 'code' => '', 'amount' => null, 'bold' => $bold]);
+            $rows->push(['name' => $text, 'amount' => null, 'bold' => $bold]);
         };
 
         $headBlock = function (array $head, bool $showHeadRow) use ($heading, $line): void {
@@ -75,14 +75,14 @@ class BalanceSheetExport implements FromCollection, ShouldAutoSize, WithColumnFo
                 $heading($group['name'], 2);
 
                 foreach ($group['accounts'] as $account) {
-                    $line($account['name'], $account['amount'], false, 6, (string) ($account['code'] ?? ''));
+                    $line($account['name'], $account['amount'], false, 6);
                 }
 
                 foreach ($group['subgroups'] as $subgroup) {
                     $heading($subgroup['name'], 4);
 
                     foreach ($subgroup['accounts'] as $account) {
-                        $line($account['name'], $account['amount'], false, 8, (string) ($account['code'] ?? ''));
+                        $line($account['name'], $account['amount'], false, 8);
                     }
 
                     $line($subgroup['name'].' Total', $subgroup['total'], true, 4);
@@ -144,7 +144,7 @@ class BalanceSheetExport implements FromCollection, ShouldAutoSize, WithColumnFo
         }
 
         $rows[] = [''];
-        $rows[] = ['Particulars', 'Code', 'Amount'];
+        $rows[] = ['Particulars', 'Amount'];
 
         return $rows;
     }
@@ -168,7 +168,7 @@ class BalanceSheetExport implements FromCollection, ShouldAutoSize, WithColumnFo
      */
     public function columnFormats(): array
     {
-        return ['C' => NumberFormat::FORMAT_NUMBER_00];
+        return ['B' => NumberFormat::FORMAT_NUMBER_00];
     }
 
     /**
@@ -179,7 +179,6 @@ class BalanceSheetExport implements FromCollection, ShouldAutoSize, WithColumnFo
     {
         return [
             $row['name'],
-            $row['code'],
             $row['amount'] === null ? '' : Money::of($row['amount'])->toFloat(),
         ];
     }

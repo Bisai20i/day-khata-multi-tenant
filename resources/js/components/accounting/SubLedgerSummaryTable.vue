@@ -60,7 +60,6 @@ function balanceLabel(value, side) {
                             {{ row.name }}
                         </button>
                         <span v-else class="text-text-muted">{{ row.name }}</span>
-                        <span v-if="row.code" class="text-text-muted"> · {{ row.code }}</span>
                     </td>
                     <td :class="numClass">{{ balanceLabel(row.openingBalance, row.openingSide) }}</td>
                     <td :class="numClass">{{ amountOrBlank(row.debit) }}</td>

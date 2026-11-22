@@ -12,6 +12,7 @@ import Label from '@/components/ui/Label.vue';
 import CheckboxField from '@/components/ui/CheckboxField.vue';
 import { formatMoney, isZeroMoney } from '@/lib/money.js';
 import { formatBsDate } from '@/lib/format.js';
+import { groupKey, subgroupKey } from '@/lib/incomeStatementTree.js';
 import { usePermissions } from '@/composables/usePermissions';
 import { useBranchReportFilter } from '@/composables/useBranchReportFilter';
 import { useBranchReportColumns } from '@/composables/useBranchReportColumns';
@@ -122,6 +123,34 @@ const branchQuery = computed(() => {
     return params.toString();
 });
 
+// Open group / sub-group keys; everything starts collapsed. Keys are scoped by head name so heads never collide.
+const expanded = ref([]);
+
+function toggleNode(key) {
+    expanded.value = expanded.value.includes(key) ? expanded.value.filter((open) => open !== key) : [...expanded.value, key];
+}
+
+// Only nodes the section renders as click-to-expand (a group holding a ledger, a sub-group holding a ledger),
+// so "Expand all" never waits on an empty group that can't be opened.
+const allKeys = computed(() =>
+    props.heads.flatMap((head) =>
+        (head.groups ?? []).flatMap((group) => {
+            const subgroups = (group.subgroups ?? []).filter((subgroup) => (subgroup.accounts ?? []).length > 0);
+            const hasAccounts = (group.accounts ?? []).length > 0 || subgroups.length > 0;
+
+            return hasAccounts
+                ? [groupKey(head.name, group), ...subgroups.map((subgroup) => subgroupKey(head.name, group, subgroup))]
+                : [];
+        }),
+    ),
+);
+
+const allExpanded = computed(() => allKeys.value.length > 0 && allKeys.value.every((key) => expanded.value.includes(key)));
+
+function toggleAll() {
+    expanded.value = allExpanded.value ? [] : [...allKeys.value];
+}
+
 function inventoryScheduleUrl() {
     const params = new URLSearchParams({ to: props.stock.asOf });
     branchFilter.appendTo(params);
@@ -166,6 +195,7 @@ function exportUrl() {
                 @change="apply"
             />
             <template v-if="fiscalYearId !== null">
+                <Button v-if="allKeys.length > 0" variant="secondary" tone="purple" @click="toggleAll">{{ allExpanded ? 'Collapse all' : 'Expand all' }}</Button>
                 <a v-if="can('financial_statements.print')" :href="printUrl()" target="_blank" rel="noopener"><Button variant="secondary" tone="purple">Print</Button></a>
                 <a v-if="can('financial_statements.export')" :href="exportUrl()"><Button variant="secondary" tone="purple">Export</Button></a>
             </template>
@@ -242,12 +272,14 @@ function exportUrl() {
                             :base-level="1"
                             show-heading
                             show-head-total
+                            :expanded="expanded"
                             :columns="branchColumns"
                             :has-branch-columns="hasBranchColumns"
                             :can-ledger="can('account_ledger.view')"
                             :fiscal-year-id="fiscalYearId"
                             :to="to"
                             :branch-query="branchQuery"
+                            @toggle="toggleNode"
                         />
                         <div class="flex items-center px-1 pt-2 text-[13px] font-bold text-text-strong">
                             <div class="flex-1">Total Liabilities &amp; Equity</div>
@@ -272,12 +304,14 @@ function exportUrl() {
                             v-for="head in assetHeads"
                             :key="head.name"
                             :head="head"
+                            :expanded="expanded"
                             :columns="branchColumns"
                             :has-branch-columns="hasBranchColumns"
                             :can-ledger="can('account_ledger.view')"
                             :fiscal-year-id="fiscalYearId"
                             :to="to"
                             :branch-query="branchQuery"
+                            @toggle="toggleNode"
                         />
                         <div class="flex items-center px-1 pt-2 text-[13px] font-bold text-text-strong">
                             <div class="flex-1">Total Assets</div>

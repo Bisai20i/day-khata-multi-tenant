@@ -43,7 +43,7 @@ class TrialBalanceExport implements FromCollection, ShouldAutoSize, WithColumnFo
      * @param  array<string, mixed>  $totals  totalOpeningDebit, totalOpeningCredit, totalPeriodDebit, totalPeriodCredit, totalDebit, totalCredit (strings); inBalance, openingInBalance, periodInBalance (bools). Empty skips the grand total and balance lines.
      * @param  string|null  $from  Period start (AD, Y-m-d)
      * @param  string|null  $to  Period end (AD, Y-m-d)
-     * @param  string|null  $accountLabel  "CODE - Name" when a single account is filtered, else null
+     * @param  string|null  $accountLabel  Label of the single account when one is filtered, else null
      * @param  string  $level  Lowest row level in $heads: group, subgroup or ledger
      * @param  CompanySetting|null  $company  Company for the header rows; null looks up CompanySetting::current()
      */
@@ -65,13 +65,13 @@ class TrialBalanceExport implements FromCollection, ShouldAutoSize, WithColumnFo
         $rows = collect();
 
         $heading = function (string $name, int $indent = 0) use ($rows): void {
-            $rows->push(['name' => str_repeat(' ', $indent).$name, 'code' => '', 'values' => null, 'bold' => true]);
+            $rows->push(['name' => str_repeat(' ', $indent).$name, 'values' => null, 'bold' => true]);
         };
-        $line = function (string $name, ?array $values, bool $bold = false, int $indent = 0, string $code = '') use ($rows): void {
-            $rows->push(['name' => str_repeat(' ', $indent).$name, 'code' => $code, 'values' => $values, 'bold' => $bold]);
+        $line = function (string $name, ?array $values, bool $bold = false, int $indent = 0) use ($rows): void {
+            $rows->push(['name' => str_repeat(' ', $indent).$name, 'values' => $values, 'bold' => $bold]);
         };
         $note = function (string $text, bool $bold = false) use ($rows): void {
-            $rows->push(['name' => $text, 'code' => '', 'values' => null, 'bold' => $bold]);
+            $rows->push(['name' => $text, 'values' => null, 'bold' => $bold]);
         };
 
         $accountCount = fn (array $node): int => count($node['accounts'] ?? [])
@@ -102,7 +102,7 @@ class TrialBalanceExport implements FromCollection, ShouldAutoSize, WithColumnFo
                 $heading($group['name'], 2);
 
                 foreach ($group['accounts'] ?? [] as $account) {
-                    $line($account['name'], $account, false, 6, (string) ($account['code'] ?? ''));
+                    $line($account['name'], $account, false, 6);
                 }
 
                 foreach ($group['subgroups'] ?? [] as $subgroup) {
@@ -117,7 +117,7 @@ class TrialBalanceExport implements FromCollection, ShouldAutoSize, WithColumnFo
                     $heading($subgroup['name'], 4);
 
                     foreach ($subgroup['accounts'] as $account) {
-                        $line($account['name'], $account, false, 8, (string) ($account['code'] ?? ''));
+                        $line($account['name'], $account, false, 8);
                     }
 
                     $line($subgroup['name'].' Total', $subgroup['totals'] ?? [], true, 4);
@@ -192,8 +192,8 @@ class TrialBalanceExport implements FromCollection, ShouldAutoSize, WithColumnFo
         }
 
         $rows[] = [''];
-        $rows[] = ['Particulars', 'Code', 'Opening', '', 'Period', '', 'Closing', ''];
-        $rows[] = ['', '', 'Dr', 'Cr', 'Dr', 'Cr', 'Dr', 'Cr'];
+        $rows[] = ['Particulars', 'Opening', '', 'Period', '', 'Closing', ''];
+        $rows[] = ['', 'Dr', 'Cr', 'Dr', 'Cr', 'Dr', 'Cr'];
 
         return $rows;
     }
@@ -203,7 +203,7 @@ class TrialBalanceExport implements FromCollection, ShouldAutoSize, WithColumnFo
      */
     public function columnFormats(): array
     {
-        return array_fill_keys(['C', 'D', 'E', 'F', 'G', 'H'], NumberFormat::FORMAT_NUMBER_00);
+        return array_fill_keys(['B', 'C', 'D', 'E', 'F', 'G'], NumberFormat::FORMAT_NUMBER_00);
     }
 
     /**
@@ -212,7 +212,7 @@ class TrialBalanceExport implements FromCollection, ShouldAutoSize, WithColumnFo
      */
     public function map($row): array
     {
-        $cells = [$row['name'], $row['code']];
+        $cells = [$row['name']];
 
         foreach (self::AMOUNT_KEYS as $key) {
             $cells[] = $row['values'] === null
@@ -231,11 +231,11 @@ class TrialBalanceExport implements FromCollection, ShouldAutoSize, WithColumnFo
         $headingRowCount = count($this->headings());
         $groupHeaderRow = $headingRowCount - 1;
 
-        foreach (['C' => 'D', 'E' => 'F', 'G' => 'H'] as $start => $end) {
+        foreach (['B' => 'C', 'D' => 'E', 'F' => 'G'] as $start => $end) {
             $sheet->mergeCells("{$start}{$groupHeaderRow}:{$end}{$groupHeaderRow}");
         }
 
-        $sheet->getStyle("C{$groupHeaderRow}:H{$groupHeaderRow}")
+        $sheet->getStyle("B{$groupHeaderRow}:G{$groupHeaderRow}")
             ->getAlignment()
             ->setHorizontal('center');
 

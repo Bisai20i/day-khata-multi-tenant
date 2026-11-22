@@ -75,13 +75,13 @@ class HrReportController extends Controller
         $data = $this->balancesData($request);
 
         $rows = array_map(fn (array $row): array => [
-            $row['staff_code'], $row['staff_name'], $row['payable'], $row['advance'],
+            $row['staff_name'], $row['payable'], $row['advance'],
         ], $data['rows']);
 
-        $rows[] = ['', 'Total', $data['totals']['payable'], $data['totals']['advance']];
+        $rows[] = ['Total', $data['totals']['payable'], $data['totals']['advance']];
 
         return Excel::download(
-            new HrTableExport(['Code', 'Staff', 'Salary payable', 'Advance receivable'], $rows, [2, 3]),
+            new HrTableExport(['Staff', 'Salary payable', 'Advance receivable'], $rows, [1, 2]),
             'staff-balances.xlsx',
         );
     }
@@ -122,7 +122,7 @@ class HrReportController extends Controller
                 ->get(['id', 'staff_code', 'name'])
                 ->map(fn (StaffMember $s) => [
                     'value' => $s->id,
-                    'label' => $s->staff_code ? "{$s->name} ({$s->staff_code})" : $s->name,
+                    'label' => $s->name,
                     'searchValue' => "{$s->name} {$s->staff_code}",
                 ])
                 ->values(),

@@ -39,7 +39,7 @@
                         <td>{{ $index === 0 ? $voucher['date'] : '' }}</td>
                         <td>{{ $index === 0 ? strtoupper(str_replace('_', ' ', $voucher['voucherType'])).' #'.$voucher['voucherNumber'] : '' }}</td>
                         <td>{{ $index === 0 ? ($voucher['party'] ?? '') : '' }}</td>
-                        <td>{{ $line['accountCode'] ? "{$line['accountCode']} - {$line['accountName']}" : $line['accountName'] }}</td>
+                        <td>{{ $line['accountName'] }}</td>
                         <td>{{ $line['narration'] ?? $voucher['narration'] }}</td>
                         <td class="text-right">{{ Money::of($line['debit'])->format() }}</td>
                         <td class="text-right">{{ Money::of($line['credit'])->format() }}</td>

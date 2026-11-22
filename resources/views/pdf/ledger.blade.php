@@ -143,7 +143,7 @@
             <tbody>
                 @foreach($subLedgerSummary['rows'] as $row)
                     <tr>
-                        <td>{{ $row['name'] }}{{ !empty($row['code']) ? ' ('.$row['code'].')' : '' }}</td>
+                        <td>{{ $row['name'] }}</td>
                         <td class="text-right">{{ $sideText($row['openingBalance'], $row['openingSide']) }}</td>
                         <td class="text-right">{{ $amountCell($row['debit']) }}</td>
                         <td class="text-right">{{ $amountCell($row['credit']) }}</td>

@@ -107,16 +107,16 @@ final class LedgerStatement
     }
 
     /**
-     * "ledger-{slug(code or name)}-{slug(fy name) or fy id}.{ext}".
+     * "ledger-{slug(account name)}-{slug(fy name) or fy id}.{ext}".
+     *
+     * The account code is deliberately never used: codes must not appear in
+     * reports, and a download filename counts. A name that slugs to nothing
+     * (e.g. all non-Latin characters) falls back to the bare "ledger" stem
+     * so the file name stays valid without exposing the code or the id.
      */
     public static function fileName(Account $account, FiscalYear $fiscalYear, string $extension): string
     {
-        $accountCode = (string) ($account->code ?? '');
-        $accountSlug = Str::slug($accountCode !== '' ? $accountCode : (string) ($account->name ?? ''));
-
-        if ($accountSlug === '') {
-            $accountSlug = (string) $account->id;
-        }
+        $accountSlug = Str::slug((string) ($account->name ?? ''));
 
         $yearSlug = Str::slug((string) ($fiscalYear->name ?? ''));
 
@@ -124,6 +124,9 @@ final class LedgerStatement
             $yearSlug = (string) $fiscalYear->id;
         }
 
-        return 'ledger-'.$accountSlug.'-'.$yearSlug.'.'.ltrim($extension, '.');
+        // A name with no Latin letters or digits slugs to nothing; the id keeps such downloads distinct.
+        $stem = 'ledger-'.($accountSlug !== '' ? $accountSlug : $account->id);
+
+        return $stem.'-'.$yearSlug.'.'.ltrim($extension, '.');
     }
 }

@@ -234,7 +234,7 @@ function voucherLabel(voucher) {
                         :key="index"
                         class="flex items-center px-1 py-1 pl-4 text-[13px] text-text-base"
                     >
-                        <div class="flex-1">{{ line.accountName }} <span class="text-text-muted">· {{ line.accountCode ?? '-' }}</span></div>
+                        <div class="flex-1">{{ line.accountName }}</div>
                         <div class="w-40 truncate text-[12.5px] text-text-muted">{{ line.narration ?? '-' }}</div>
                         <div class="w-28 text-right">{{ isZeroMoney(line.debit) ? '-' : formatMoney(line.debit) }}</div>
                         <div class="w-28 text-right">{{ isZeroMoney(line.credit) ? '-' : formatMoney(line.credit) }}</div>

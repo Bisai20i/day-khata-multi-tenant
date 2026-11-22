@@ -50,7 +50,7 @@ watch(
 
 const staffSelectOptions = computed(() => [
     { value: null, label: 'All staff' },
-    ...props.staffOptions.map((staff) => ({ value: staff.id, label: `${staff.name} (${staff.staff_code})` })),
+    ...props.staffOptions.map((staff) => ({ value: staff.id, label: staff.name })),
 ]);
 
 // Reset shows for a chosen staff member or when the dates were edited away from what is applied.

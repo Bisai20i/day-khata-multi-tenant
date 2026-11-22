@@ -35,7 +35,7 @@ class LedgerExport implements FromCollection, ShouldAutoSize, WithColumnFormatti
      * @param  string  $openingBalance  Signed Money string (the absolute amount is written)
      * @param  string  $closingBalance  Signed Money string (the absolute amount is written)
      * @param  string|null  $branchLabel  BranchFilter::label() in a multi-branch tenant, else null (no heading row)
-     * @param  string|null  $accountLabel  "CODE - Name" of the account, else null (no heading row)
+     * @param  string|null  $accountLabel  Name of the account (no account code), else null (no heading row)
      * @param  string|null  $periodLabel  Printable period, else null (no heading row)
      * @param  string|null  $projectLabel  "CODE - Name" of the project filter, else null (no heading row)
      * @param  array{rows: list<array<string, mixed>>, total: array<string, mixed>|null}  $subLedgerSummary  SubLedgerSummary::build() result; an empty `rows` writes no block
@@ -113,7 +113,7 @@ class LedgerExport implements FromCollection, ShouldAutoSize, WithColumnFormatti
         ];
 
         foreach ($summaryRows as $summaryRow) {
-            $name = (string) $summaryRow['name'].(! empty($summaryRow['code']) ? ' ('.$summaryRow['code'].')' : '');
+            $name = (string) $summaryRow['name'];
             $rows[] = $this->subLedgerCells($name, $summaryRow);
         }
 

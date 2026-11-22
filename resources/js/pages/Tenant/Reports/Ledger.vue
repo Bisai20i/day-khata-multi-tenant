@@ -75,10 +75,9 @@ const targetOptions = computed(() => {
     // General ledger accounts
     props.accounts.forEach((acc) => {
         const parentTag = acc.parent ? ` ↳ ${acc.parent.name}` : '';
-        const codeTag = acc.code ? ` (${acc.code})` : '';
         list.push({
             value: `acc-${acc.id}`,
-            label: `${acc.name}${codeTag}${parentTag}`,
+            label: `${acc.name}${parentTag}`,
             searchValue: `${acc.name} ${acc.code ?? ''} ${acc.group ?? ''} ${acc.parent?.name ?? ''}`,
             type: 'account',
             rawId: acc.id,
@@ -87,11 +86,10 @@ const targetOptions = computed(() => {
 
     // Staff members
     props.staffList.forEach((st) => {
-        const codeTag = st.staff_code ? ` (${st.staff_code})` : '';
         const desigTag = st.designation ? ` - ${st.designation}` : '';
         list.push({
             value: `staff-${st.id}`,
-            label: `${st.name}${codeTag}${desigTag} [STAFF]`,
+            label: `${st.name}${desigTag} [STAFF]`,
             searchValue: `${st.name} ${st.staff_code ?? ''} ${st.designation ?? ''} ${st.department ?? ''} staff employee hr`,
             type: 'staff',
             rawId: st.id,
@@ -287,7 +285,7 @@ const exportUrl = () => reportUrl('/reports/ledger/export');
                     <Combobox
                         :model-value="selectedTarget"
                         :options="targetOptions"
-                        placeholder="Search account or staff name / code…"
+                        placeholder="Search account or staff…"
                         @update:model-value="(v) => (selectedTarget = v)"
                     />
                 </div>
@@ -362,7 +360,6 @@ const exportUrl = () => reportUrl('/reports/ledger/export');
                                 @click="onAccountSelect(sub.id)"
                             >
                                 <span>{{ sub.name }}</span>
-                                <span v-if="sub.code" class="text-[10px] opacity-75">({{ sub.code }})</span>
                             </button>
                         </div>
                     </div>
@@ -398,7 +395,7 @@ const exportUrl = () => reportUrl('/reports/ledger/export');
                 <Card variant="panel" class="p-3">
                     <p class="text-[11px] font-bold uppercase tracking-wider text-text-muted">Account Name</p>
                     <p class="mt-1 text-sm font-bold text-text-strong truncate" :title="account.name">{{ account.name }}</p>
-                    <p class="text-xs text-text-muted">{{ account.code || 'No code' }} &bull; {{ account.type }}</p>
+                    <p class="text-xs text-text-muted">{{ account.type }}</p>
                 </Card>
                 <Card variant="panel" class="p-3">
                     <p class="text-[11px] font-bold uppercase tracking-wider text-text-muted">Opening Balance</p>

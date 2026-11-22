@@ -98,8 +98,7 @@ const lineClass = computed(() => {
             <template v-if="row">
                 <Link v-if="ledgerUrl && can('account_ledger.view')" :href="ledgerUrl" class="text-primary hover:underline">{{ row.name }}</Link>
                 <template v-else>{{ row.name }}</template>
-                <span v-if="row.code" class="text-text-muted">· {{ row.code }}</span>
-                <span v-if="row.computed" class="text-text-muted">· computed</span>
+                <span v-if="row.computed" class="ml-1 text-text-muted">· computed</span>
             </template>
             <template v-else>{{ label }}</template>
         </div>

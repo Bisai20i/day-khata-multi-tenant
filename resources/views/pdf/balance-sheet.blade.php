@@ -30,27 +30,24 @@
 @section('content')
     @php
         $money = fn (string $value): string => Money::of($value)->format();
-        $ledgerLabel = fn (array $account): string => ! empty($account['code'])
-            ? "{$account['code']} - {$account['name']}"
-            : $account['name'];
 
         // Flatten one head (Group -> Sub-group -> Ledger) into display rows.
         // Every sub-group, group and head closes with a bold "<name> Total".
-        $headRows = function (array $head, bool $withHeadTotal) use ($ledgerLabel): array {
+        $headRows = function (array $head, bool $withHeadTotal): array {
             $rows = [['type' => 'head', 'label' => $head['name'], 'amount' => null, 'indent' => 0]];
 
             foreach ($head['groups'] as $group) {
                 $rows[] = ['type' => 'group', 'label' => $group['name'], 'amount' => null, 'indent' => 6];
 
                 foreach ($group['accounts'] as $account) {
-                    $rows[] = ['type' => 'ledger', 'label' => $ledgerLabel($account), 'amount' => $account['amount'], 'indent' => 12];
+                    $rows[] = ['type' => 'ledger', 'label' => $account['name'], 'amount' => $account['amount'], 'indent' => 12];
                 }
 
                 foreach ($group['subgroups'] as $subgroup) {
                     $rows[] = ['type' => 'subgroup', 'label' => $subgroup['name'], 'amount' => null, 'indent' => 12];
 
                     foreach ($subgroup['accounts'] as $account) {
-                        $rows[] = ['type' => 'ledger', 'label' => $ledgerLabel($account), 'amount' => $account['amount'], 'indent' => 20];
+                        $rows[] = ['type' => 'ledger', 'label' => $account['name'], 'amount' => $account['amount'], 'indent' => 20];
                     }
 
                     $rows[] = ['type' => 'subtotal', 'label' => $subgroup['name'].' Total', 'amount' => $subgroup['total'], 'indent' => 12];

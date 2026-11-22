@@ -41,7 +41,6 @@ const staffTableTotalClass = 'border-t-2 border-border bg-primary-tint/30 px-3 p
                     <div class="flex items-center gap-2">
                         <span class="rounded bg-primary px-2 py-0.5 text-xs font-bold text-white uppercase tracking-wider">Staff</span>
                         <h2 class="text-base font-bold text-text-strong">{{ staff.name }}</h2>
-                        <span class="text-xs text-text-muted">({{ staff.staff_code }})</span>
                     </div>
                     <p v-if="staff.designation || staff.department" class="mt-1 text-xs text-text-muted">
                         {{ [staff.designation, staff.department].filter(Boolean).join(' • ') }}

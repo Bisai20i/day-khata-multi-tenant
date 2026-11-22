@@ -291,7 +291,7 @@ class AccountController extends Controller
         $pdf = Pdf::loadView('pdf.ledger', [
             'title' => "Ledger - {$account->name}",
             'company' => CompanySetting::current(),
-            'documentNumber' => $account->code ? "{$account->code} - {$account->name}" : $account->name,
+            'documentNumber' => $account->name,
             'partyArea' => $this->partyAreaName($account),
             'documentDate' => $data['to'],
             'dateAd' => $data['to'],
@@ -338,7 +338,7 @@ class AccountController extends Controller
                 periodDebit: $data['periodDebit'],
                 periodCredit: $data['periodCredit'],
                 branchLabel: $branchFilter->isActive() ? $branchFilter->label() : null,
-                accountLabel: $account->code ? "{$account->code} - {$account->name}" : $account->name,
+                accountLabel: $account->name,
                 periodLabel: "{$data['from']} to {$data['to']} - {$fiscalYear->name}",
             ),
             LedgerStatement::fileName($account, $fiscalYear, 'xlsx'),

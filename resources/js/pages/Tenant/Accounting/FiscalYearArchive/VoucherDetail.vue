@@ -91,7 +91,7 @@ function money(value) {
 
             <div v-else class="divide-y divide-border">
                 <div v-for="line in lines" :key="line.id" class="flex items-center px-1 py-2 text-[13px] text-text-base">
-                    <div class="flex-1">{{ line.accountName }} <span class="text-text-muted">&middot; {{ line.accountCode ?? '-' }}</span></div>
+                    <div class="flex-1">{{ line.accountName }}</div>
                     <div class="w-40 truncate text-[12.5px] text-text-muted">{{ line.narration ?? '-' }}</div>
                     <div class="w-28 text-right">{{ isZeroMoney(line.debit) ? '-' : money(line.debit) }}</div>
                     <div class="w-28 text-right">{{ isZeroMoney(line.credit) ? '-' : money(line.credit) }}</div>

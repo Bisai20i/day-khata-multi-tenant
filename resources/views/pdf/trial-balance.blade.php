@@ -37,9 +37,6 @@
     @php
         $money = fn (string $value): string => Money::of($value)->format();
         $amountKeys = ['openingDebit', 'openingCredit', 'periodDebit', 'periodCredit', 'closingDebit', 'closingCredit'];
-        $ledgerLabel = fn (array $account): string => ! empty($account['code'])
-            ? "{$account['code']} - {$account['name']}"
-            : $account['name'];
 
         $accountCount = fn (array $node): int => count($node['accounts'] ?? [])
             + collect($node['subgroups'] ?? [])->sum(fn (array $sub): int => count($sub['accounts'] ?? []));
@@ -74,7 +71,7 @@
                 $rows[] = ['type' => 'group', 'label' => $group['name'], 'values' => null, 'indent' => 8];
 
                 foreach ($group['accounts'] ?? [] as $account) {
-                    $rows[] = ['type' => 'ledger', 'label' => $ledgerLabel($account), 'values' => $account, 'indent' => 20];
+                    $rows[] = ['type' => 'ledger', 'label' => $account['name'], 'values' => $account, 'indent' => 20];
                 }
 
                 foreach ($group['subgroups'] ?? [] as $subgroup) {
@@ -91,7 +88,7 @@
                     $rows[] = ['type' => 'subgroup', 'label' => $subgroup['name'], 'values' => null, 'indent' => 20];
 
                     foreach ($subgroup['accounts'] ?? [] as $account) {
-                        $rows[] = ['type' => 'ledger', 'label' => $ledgerLabel($account), 'values' => $account, 'indent' => 32];
+                        $rows[] = ['type' => 'ledger', 'label' => $account['name'], 'values' => $account, 'indent' => 32];
                     }
 
                     $rows[] = ['type' => 'subtotal', 'label' => $subgroup['name'].' Total', 'values' => $subgroup['totals'], 'indent' => 20];

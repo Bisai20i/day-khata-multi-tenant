@@ -110,13 +110,13 @@ function onStaffChange(newStaffId) {
 const formattedStaffOptions = computed(() =>
     props.staffOptions.map((s) => ({
         value: s.value ?? s.id,
-        label: s.label ?? (s.staff_code ? `${s.name} (${s.staff_code})` : s.name),
+        label: s.label ?? s.name,
         searchValue: s.searchValue ?? `${s.name ?? ''} ${s.staff_code ?? ''}`,
     })),
 );
 
 const staffLine = computed(() =>
-    [props.staff.staff_code, props.staff.designation, props.staff.department].filter(Boolean).join(' - '),
+    [props.staff.designation, props.staff.department].filter(Boolean).join(' - '),
 );
 
 // The running balance already carries the sign; the closing line is simply the last one,

@@ -6,12 +6,14 @@ import { useLayoutChrome } from '@/composables/useLayoutChrome';
 import Card from '@/components/ui/Card.vue';
 import NepaliDateInput from '@/components/ui/NepaliDateInput.vue';
 import Select from '@/components/ui/Select.vue';
+import Combobox from '@/components/ui/Combobox.vue';
 import Button from '@/components/ui/Button.vue';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import DataTable from '@/components/ui/DataTable.vue';
 import Label from '@/components/ui/Label.vue';
 import { formatMoney, isZeroMoney } from '@/lib/money.js';
 import { formatBsDate } from '@/lib/format.js';
+import { accountPickerOptions } from '@/lib/accountOptions.js';
 import { usePermissions } from '@/composables/usePermissions';
 import { useBranchReportFilter } from '@/composables/useBranchReportFilter';
 import BranchReportFilter from '@/components/branch/BranchReportFilter.vue';
@@ -44,14 +46,23 @@ const fiscalYearOptions = computed(() =>
     })),
 );
 
-const accountOptions = computed(() =>
-    props.accounts.map((account) => ({ value: account.id, label: `${account.name} · ${account.code ?? '-'}` })),
-);
+const accountOptions = computed(() => accountPickerOptions(props.accounts));
 
 const fiscalYear = ref(props.fiscalYearId);
 const from = ref(props.from);
 const to = ref(props.to);
 const accountId = ref(props.accountId);
+
+// Re-clicking the selected Combobox item emits undefined; keep the account
+// instead of clearing it, as the old Select could never be cleared.
+const accountIdModel = computed({
+    get: () => accountId.value,
+    set: (value) => {
+        if (value !== undefined && value !== null) {
+            accountId.value = value;
+        }
+    },
+});
 
 const branchFilter = useBranchReportFilter(() => props.branchReport);
 
@@ -166,7 +177,7 @@ const columns = [
                 </div>
                 <div class="w-64">
                     <Label class="mb-1">Account</Label>
-                    <Select v-model="accountId" :options="accountOptions" />
+                    <Combobox v-model="accountIdModel" :options="accountOptions" placeholder="Search account…" />
                 </div>
                 <div>
                     <Label class="mb-1">From date (BS)</Label>
