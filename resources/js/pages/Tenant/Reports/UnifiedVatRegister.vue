@@ -23,20 +23,22 @@ defineOptions({ layout: AppLayout });
 
 const { can } = usePermissions();
 
-const emptySide = () => ({
-    count: 0,
-    subtotal: '0.00',
-    nontaxable_amount: '0.00',
-    taxable_amount: '0.00',
-    vat_amount: '0.00',
-    total: '0.00',
-});
-
 const props = defineProps({
     rows: { type: Array, default: () => [] },
     totals: {
         type: Object,
-        default: () => ({ output: emptySide(), input: emptySide(), netVatPayable: '0.00' }),
+        default: () => {
+            const emptySide = () => ({
+                count: 0,
+                subtotal: '0.00',
+                nontaxable_amount: '0.00',
+                taxable_amount: '0.00',
+                vat_amount: '0.00',
+                total: '0.00',
+            });
+
+            return { output: emptySide(), input: emptySide(), netVatPayable: '0.00' };
+        },
     },
     stores: { type: Array, default: () => [] },
     from: { type: String, required: true },
