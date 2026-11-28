@@ -1,6 +1,6 @@
 <script setup>
-import { computed, h, ref, watch } from 'vue';
-import { useForm, usePage } from '@inertiajs/vue3';
+import { computed, h, reactive, ref, watch } from 'vue';
+import { router, useForm, usePage } from '@inertiajs/vue3';
 import { Ban, Plus } from '@lucide/vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useLayoutChrome } from '@/composables/useLayoutChrome';
@@ -14,6 +14,7 @@ import Modal from '@/components/ui/Modal.vue';
 import DataTable from '@/components/ui/DataTable.vue';
 import PaginatorNav from '@/components/ui/PaginatorNav.vue';
 import Label from '@/components/ui/Label.vue';
+import NepaliDateInput from '@/components/ui/NepaliDateInput.vue';
 import { useToast } from '@/composables/useToast';
 import { formatMoney, sumMoney } from '@/lib/money';
 import { formatBsDate } from '@/lib/format';
@@ -40,7 +41,38 @@ const props = defineProps({
     defaultBranchId: { type: Number, default: null },
     // Active projects for the create form's optional project picker.
     projects: { type: Array, default: () => [] },
+    // Applied date range (AD, YYYY-MM-DD) echoed back by the server.
+    filters: { type: Object, default: () => ({ from: null, to: null }) },
 });
+
+const filterState = reactive({
+    from: props.filters.from ?? '',
+    to: props.filters.to ?? '',
+});
+const filtering = ref(false);
+const hasActiveFilters = computed(() => !!(props.filters.from || props.filters.to));
+
+function visitList(params) {
+    router.get(window.location.pathname, params, {
+        preserveState: true,
+        preserveScroll: true,
+        onStart: () => (filtering.value = true),
+        onFinish: () => (filtering.value = false),
+    });
+}
+
+function applyFilters() {
+    visitList({
+        from: filterState.from || undefined,
+        to: filterState.to || undefined,
+    });
+}
+
+function clearFilters() {
+    filterState.from = '';
+    filterState.to = '';
+    visitList({});
+}
 
 const { branchColumns } = useBranchListColumn();
 
@@ -198,8 +230,32 @@ const columns = [
                 </Button>
             </PageHeader>
 
+            <Card variant="panel" class="mb-4 bg-white">
+                <div class="flex flex-wrap items-end gap-3">
+                    <div class="min-w-[160px]">
+                        <Label class="mb-1">From date (BS)</Label>
+                        <NepaliDateInput v-model="filterState.from" />
+                    </div>
+                    <div class="min-w-[160px]">
+                        <Label class="mb-1">To date (BS)</Label>
+                        <NepaliDateInput v-model="filterState.to" />
+                    </div>
+                    <Button variant="secondary" tone="neutral" :loading="filtering" @click="applyFilters">Filter</Button>
+                    <Button v-if="hasActiveFilters || filterState.from || filterState.to" variant="secondary" tone="neutral" type="button" @click="clearFilters">
+                        Clear
+                    </Button>
+                </div>
+                <p v-if="page.props.errors?.from || page.props.errors?.to" class="mt-2 text-sm text-danger" role="alert">
+                    {{ page.props.errors.from ?? page.props.errors.to }}
+                </p>
+            </Card>
+
             <Card variant="panel" class="bg-white">
-                <div v-if="payments.data.length === 0" class="flex flex-col items-center gap-3 py-10 text-center">
+                <div v-if="payments.data.length === 0 && hasActiveFilters" class="flex flex-col items-center gap-3 py-10 text-center">
+                    <p class="text-sm font-semibold text-text-strong">No payments match these dates</p>
+                    <Button variant="secondary" tone="neutral" type="button" @click="clearFilters">Clear filters</Button>
+                </div>
+                <div v-else-if="payments.data.length === 0" class="flex flex-col items-center gap-3 py-10 text-center">
                     <p class="text-sm font-semibold text-text-strong">No payments yet</p>
                     <p v-if="hasOpenFiscalYear && canCreatePayment" class="text-xs text-text-muted">Record the first payment you made to a supplier and it will be listed here.</p>
                     <Button v-if="hasOpenFiscalYear && canCreatePayment" variant="primary" tone="purple" @click="showCreateForm = true">

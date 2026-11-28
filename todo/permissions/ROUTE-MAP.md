@@ -78,9 +78,9 @@ Decisions and justifications:
 
 ## Route table
 
-227 rows, in file order.
+341 rows, in file order. A row is one route definition; the `tenant.reports.manufacturing.print / .export` row in the batch-3 table below repeats two rows already listed under `routes/tenant-manufacturing.php`, so it is not counted again.
 
-### routes/tenant.php (5)
+### routes/tenant.php (6)
 
 | route name | method + URI | controller@method | gated today | proposed key |
 |---|---|---|---|---|
@@ -97,7 +97,7 @@ Decisions and justifications:
 |---|---|---|---|---|
 | tenant.impersonate | GET /impersonate/{user} | ImpersonationController@login | signed (outside auth:web) | allowlist |
 
-### routes/tenant-business.php (56)
+### routes/tenant-business.php (59)
 
 | route name | method + URI | controller@method | gated today | proposed key |
 |---|---|---|---|---|
@@ -130,6 +130,9 @@ Decisions and justifications:
 | tenant.suppliers.import.template | GET /suppliers/import/template | SupplierController@importTemplate | any auth | suppliers.import |
 | tenant.suppliers.import | POST /suppliers/import | SupplierController@import | any auth | suppliers.import |
 | tenant.suppliers.assign-area | POST /suppliers/assign-area | SupplierController@assignArea | any auth | suppliers.edit |
+| tenant.parties.merge.candidates | GET /parties/merge/candidates | PartyMergeController@candidates | any auth | customers.edit + suppliers.edit + accounts.delete |
+| tenant.parties.merge.preview | POST /parties/merge/preview | PartyMergeController@preview | any auth | customers.edit + suppliers.edit + accounts.delete |
+| tenant.parties.merge.store | POST /parties/merge | PartyMergeController@store | any auth | customers.edit + suppliers.edit + accounts.delete |
 | tenant.brands.index | GET /brands | BrandController@index | any auth | brands.view |
 | tenant.brands.store | POST /brands | BrandController@store | any auth | brands.manage |
 | tenant.brands.update | PUT /brands/{brand} | BrandController@update | any auth | brands.manage |
@@ -219,7 +222,7 @@ Decisions and justifications:
 | tenant.accounts.ledger.print | GET /accounts/{account}/ledger/print | AccountController@ledgerPrint | any auth | account_ledger.print, or party_ledger.print for customer/supplier accounts |
 | tenant.accounts.ledger.export | GET /accounts/{account}/ledger/export | AccountController@ledgerExport | any auth | account_ledger.export, or party_ledger.export for customer/supplier accounts |
 
-### routes/tenant-sales.php (12)
+### routes/tenant-sales.php (13)
 
 | route name | method + URI | controller@method | gated today | proposed key |
 |---|---|---|---|---|
@@ -397,7 +400,7 @@ Decisions and justifications:
 | tenant.reports.cancelled-documents | GET /reports/cancelled-documents | AccountingReportController@cancelledDocuments | admin | cancelled_documents.view |
 | tenant.reports.cancelled-documents.export | GET /reports/cancelled-documents/export | AccountingReportController@cancelledDocumentsExport | admin | cancelled_documents.export |
 
-### routes/tenant-reports-sales-purchase.php (16)
+### routes/tenant-reports-sales-purchase.php (22)
 
 | route name | method + URI | controller@method | gated today | proposed key |
 |---|---|---|---|---|
@@ -424,7 +427,7 @@ Decisions and justifications:
 | tenant.reports.creditors.export | GET /reports/creditors/export | SalesPurchaseReportController@creditorsExport | any auth | payables_reports.export |
 | tenant.reports.creditors.pdf | GET /reports/creditors/pdf | SalesPurchaseReportController@creditorsPdf | any auth | payables_reports.export |
 
-### Single-purpose report files (15)
+### Single-purpose report files (40: 16 in the first table, 24 more in the batch-3 table)
 
 | file | route name | method + URI | controller@method | gated today | proposed key |
 |---|---|---|---|---|---|
@@ -445,8 +448,9 @@ Decisions and justifications:
 | tenant-reports-brand-wise | tenant.reports.stock-by-brand | GET /reports/stock-by-brand | BrandWiseReportController@stockByBrand | any auth | stock_reports.view |
 | tenant-reports-print-log | tenant.reports.print-log | GET /reports/print-log | PrintLogReportController@index | admin (group) | print_log.view |
 
-(inventory 1, tds 1, stock-valuation 1, item-wise-sales 1, item-wise-purchase 1, category-wise 3,
-vat-summary 2, stock-movement-register 1, sales-with-note 1, damage-lost-stock 1, brand-wise 1, print-log 1 = 15.)
+(First table: inventory 1, tds 1, stock-valuation 1, stock-ageing 1, item-wise-sales 1, item-wise-purchase 1,
+category-wise 3, vat-summary 2, stock-movement-register 1, sales-with-note 1, damage-lost-stock 1, brand-wise 1,
+print-log 1 = 16.)
 
 Reports parity batch 3 additions (todo/reports-parity). Every route below is already gated with `can:`; exports
 carry both the `.view` and the `.export` key.
@@ -484,7 +488,7 @@ carries its report's `.view` key (accounting, day/cash/bank book, cancelled docu
 return registers, debtors/creditors and aged reports, all stock exports), so an export-only role cannot download
 a report it cannot view.
 
-### routes/tenant-employees.php (3, group `role:admin`)
+### routes/tenant-employees.php (4, group `role:admin`)
 
 | route name | method + URI | controller@method | gated today | proposed key |
 |---|---|---|---|---|
@@ -600,35 +604,48 @@ a report it cannot view.
 
 ## Totals
 
-Route definitions counted per file (explicit `Route::get/post/put/delete` calls, confirmed with a grep count of
-`Route::(get|post|put|patch|delete|match|any|resource|apiResource|view|redirect)(` per file, which also returned 227):
+Route rows counted per file: one row per route definition in the tables above (the route files use only
+`Route::get/post/put/patch/delete`; no `resource`, `apiResource`, `match`, `any`, `view` or `redirect` calls, so a
+definition is exactly one route). Rows were recounted from the tables on 2026-11-26:
 
 | file | routes | file | routes |
 |---|---|---|---|
-| tenant.php | 5 | tenant-reports-accounting.php | 20 |
-| tenant-impersonation.php | 1 | tenant-reports-sales-purchase.php | 16 |
-| tenant-business.php | 54 | tenant-reports-inventory.php | 1 |
-| tenant-stores.php | 4 | tenant-reports-tds.php | 1 |
-| tenant-ledger.php | 15 | tenant-reports-stock-valuation.php | 1 |
-| tenant-sales.php | 12 | tenant-reports-item-wise-sales.php | 1 |
-| tenant-purchase.php | 12 | tenant-reports-item-wise-purchase.php | 1 |
-| tenant-sales-returns.php | 8 | tenant-reports-category-wise.php | 3 |
-| tenant-purchase-returns.php | 7 | tenant-reports-vat-summary.php | 2 |
-| tenant-stock-adjustments.php | 6 | tenant-reports-stock-movement-register.php | 1 |
-| tenant-stock-transfers.php | 5 | tenant-reports-sales-with-note.php | 1 |
-| tenant-stock-conversions.php | 4 | tenant-reports-damage-lost-stock.php | 1 |
-| tenant-employees.php | 3 | tenant-reports-brand-wise.php | 1 |
-| tenant-profile.php | 3 | tenant-reports-print-log.php | 1 |
-| tenant-fixed-assets.php | 5 | tenant-quotations.php | 7 |
-| tenant-receipts.php | 4 | tenant-payments.php | 3 |
-| tenant-item-varieties.php | 4 | tenant-backups.php | 4 |
-| tenant-notices.php | 4 | tenant-activity-log.php | 1 |
-| tenant-pos.php | 2 | tenant-fiscal-year-archive.php | 3 |
-| tenant-agents.php | 4 | | |
+| tenant.php | 6 | tenant-item-varieties.php | 4 |
+| tenant-impersonation.php | 1 | tenant-backups.php | 4 |
+| tenant-business.php | 59 | tenant-notices.php | 4 |
+| tenant-stores.php | 4 | tenant-activity-log.php | 1 |
+| tenant-branches.php | 9 | tenant-pos.php | 2 |
+| tenant-areas.php | 4 | tenant-fiscal-year-archive.php | 3 |
+| tenant-projects.php | 4 | tenant-agents.php | 4 |
+| tenant-ledger.php | 15 | tenant-reports-inventory.php | 2 |
+| tenant-sales.php | 13 | tenant-reports-tds.php | 1 |
+| tenant-purchase.php | 12 | tenant-reports-stock-valuation.php | 2 |
+| tenant-sales-returns.php | 8 | tenant-reports-stock-ageing.php | 2 |
+| tenant-purchase-returns.php | 7 | tenant-reports-item-wise-sales.php | 2 |
+| tenant-stock-adjustments.php | 6 | tenant-reports-item-wise-purchase.php | 2 |
+| tenant-stock-transfers.php | 5 | tenant-reports-category-wise.php | 9 |
+| tenant-stock-conversions.php | 4 | tenant-reports-vat-summary.php | 2 |
+| tenant-manufacturing.php | 26 | tenant-reports-stock-movement-register.php | 2 |
+| tenant-hr.php | 27 | tenant-reports-sales-with-note.php | 2 |
+| tenant-reports-accounting.php | 20 | tenant-reports-damage-lost-stock.php | 2 |
+| tenant-reports-sales-purchase.php | 22 | tenant-reports-brand-wise.php | 3 |
+| tenant-employees.php | 4 | tenant-reports-print-log.php | 1 |
+| tenant-profile.php | 4 | tenant-reports-party-wise-sales.php | 2 |
+| tenant-fixed-assets.php | 5 | tenant-reports-party-wise-purchase.php | 2 |
+| tenant-quotations.php | 7 | tenant-reports-stock-potential-profit.php | 2 |
+| tenant-receipts.php | 4 | tenant-reports-vat-register.php | 2 |
+| tenant-payments.php | 3 |  | |
 
-**Grand total: 227 routes** in 39 files = 9 allowlisted + 218 gated. Gated routes today: 75 `admin`,
-143 `any auth`. The 218 gated routes map to 144 route-bearing keys; the 3 account ledger routes are each
-covered by two keys (account and party), so the "routes covered" column below sums to 221.
+**Grand total: 341 routes** in 49 files = 11 allowlisted + 330 gated (the allowlist table below still lists 9 of
+the 11: `tenant.reports.index` and `tenant.active-branch.update` are marked allowlist in their route rows). Gated
+today: 75 `admin`, 156 `any auth`, 66 `new` (no gate before this map), 33 already `can:`-gated. The keys table
+below sums to 232 route-key pairs over 148 route-bearing keys (151 rows); the 3 account ledger routes are each
+covered by two keys (account and party).
+
+Drift against `routes/tenant*.php` (a grep of the same definitions returns 365 across 51 files on 2026-11-26): this map has
+no rows for `tenant-roles.php` (7) and `tenant-settings.php` (5), and the files `tenant-business.php` (66 definitions, 59
+rows), `tenant-reports-accounting.php` (23, 20), `tenant-stock-adjustments.php` (7, 6) and
+`tenant-reports-inventory.php` (3, 2) hold routes with no row here. Every other file matches its row count.
 
 ## Allowlist (authenticated or pre-auth, no permission)
 
@@ -653,7 +670,7 @@ Legacy column omitted: `config/privileges.php` is absent from this repo.
 | accounts.view | core | Chart of accounts | View chart of accounts | no | 4 |
 | accounts.create | core | Chart of accounts | Add account groups, subgroups and accounts | no | 3 |
 | accounts.edit | core | Chart of accounts | Edit account groups, subgroups and accounts | no | 3 |
-| accounts.delete | core | Chart of accounts | Delete account groups, subgroups and accounts | no | 3 |
+| accounts.delete | core | Chart of accounts | Delete account groups, subgroups and accounts | no | 6 |
 | opening_balances.import | core | Chart of accounts | Import opening balances | no | 1 |
 | opening_balances.cancel | core | Chart of accounts | Reverse an opening balance import | no | 1 |
 | customers.view | core | Customers and suppliers | View customers | no | 1 |

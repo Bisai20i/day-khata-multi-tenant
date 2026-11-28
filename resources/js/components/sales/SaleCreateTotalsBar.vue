@@ -24,6 +24,17 @@ const props = defineProps({
     // True once the bill has a line: there is something to estimate.
     canEstimate: { type: Boolean, default: false },
     isPan: { type: Boolean, default: false },
+    // Wording and actions, so a quotation can reuse this bar: the defaults are
+    // the sale's, and a quotation hides Estimate / Save & Print (it saves,
+    // then the list page opens its print view).
+    submitLabel: { type: String, default: 'Save & post sale' },
+    processingLabel: { type: String, default: 'Posting...' },
+    totalLabel: { type: String, default: 'Total to pay' },
+    moreOptionsLabel: { type: String, default: 'Charges & more options (store, bill discount, TDS, agent)' },
+    showEstimate: { type: Boolean, default: true },
+    showPrint: { type: Boolean, default: true },
+    // Screen-reader hint announced while the submit button is disabled.
+    cannotSubmitHint: { type: String, default: 'Choose a customer and date and add at least one item to save.' },
 });
 
 const emit = defineEmits(['update:showMoreOptions', 'update:roundOff', 'cancel', 'print', 'estimate']);
@@ -93,7 +104,7 @@ function submitAndPrint(copies) {
                         <th class="px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase" title="Amount with no VAT">Non-taxable amount</th>
                         <th class="px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase" title="Value Added Tax">VAT {{ isPan ? '(0% PAN)' : '' }}</th>
                         <th v-if="roundOffAmount !== null" class="px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase" title="Signed rounding adjustment">Round off</th>
-                        <th class="bg-primary-tint px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-primary uppercase">Total to pay</th>
+                        <th class="bg-primary-tint px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-primary uppercase">{{ totalLabel }}</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -122,13 +133,13 @@ function submitAndPrint(copies) {
             >
                 <ChevronUp v-if="showMoreOptions" class="h-3.5 w-3.5" />
                 <ChevronDown v-else class="h-3.5 w-3.5" />
-                Charges &amp; more options (store, bill discount, TDS, agent)
+                {{ moreOptionsLabel }}
             </button>
 
             <div class="flex items-center gap-2">
                 <Button variant="secondary" tone="purple" type="button" @click="$emit('cancel')">Cancel</Button>
                 <Button
-                    v-if="can('sales.create')"
+                    v-if="showEstimate && can('sales.create')"
                     variant="secondary"
                     tone="purple"
                     type="button"
@@ -138,7 +149,7 @@ function submitAndPrint(copies) {
                 >
                     <FileText class="h-3.5 w-3.5" /> Estimate
                 </Button>
-                <div v-if="can('sales.print')" class="flex">
+                <div v-if="showPrint && can('sales.print')" class="flex">
                     <Button
                         variant="secondary"
                         tone="purple"
@@ -161,10 +172,10 @@ function submitAndPrint(copies) {
                     </DropdownMenu>
                 </div>
                 <Button variant="primary" tone="purple" type="submit" :loading="processing" :disabled="!canSubmit">
-                    {{ processing ? 'Posting...' : 'Save & post sale' }}
+                    {{ processing ? processingLabel : submitLabel }}
                 </Button>
                 <p v-if="!canSubmit && !processing" class="sr-only" role="status">
-                    Choose a customer and date and add at least one item to save.
+                    {{ cannotSubmitHint }}
                 </p>
             </div>
         </div>

@@ -36,7 +36,12 @@ const accountOptions = computed(() =>
         label: account.code ? `${account.code} - ${account.name}` : account.name,
     })),
 );
-const supplierOptions = computed(() => props.suppliers.map((s) => ({ value: s.id, label: s.name })));
+const supplierOptions = computed(() => props.suppliers.map((s) => ({
+    value: s.id,
+    label: s.name,
+    meta: s.is_combined ? 'Both' : undefined,
+    metaClass: 'text-primary',
+})));
 const poolOptions = computed(() => props.pools.map((p) => ({ value: p.value, label: p.label })));
 const poolsByValue = computed(() => new Map(props.pools.map((p) => [p.value, p])));
 

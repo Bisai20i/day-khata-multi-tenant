@@ -28,7 +28,7 @@ const voucherTypeLabels = {
     roll_forward_adjustment: 'Roll Forward Adjustment',
     sale: 'Sale',
     sale_abbreviated: 'Sale (Abbreviated)',
-    sale_return: 'Sale Return',
+    sale_return: 'Sales Return',
     purchase: 'Purchase',
     purchase_return: 'Purchase Return',
     fixed_asset_purchase: 'Fixed Asset Purchase',

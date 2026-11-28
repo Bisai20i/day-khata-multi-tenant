@@ -1,7 +1,8 @@
 <script setup>
-import { h, ref, watch } from 'vue';
-import { Link, useForm, usePage } from '@inertiajs/vue3';
-import { Ban, Plus, Printer } from '@lucide/vue';
+import { computed, h, reactive, ref, watch } from 'vue';
+import { Link, router, useForm, usePage } from '@inertiajs/vue3';
+import { Ban, Plus, Printer, Search, X } from '@lucide/vue';
+import NepaliDateInput from '@/components/ui/NepaliDateInput.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useLayoutChrome } from '@/composables/useLayoutChrome';
 import Card from '@/components/ui/Card.vue';
@@ -30,6 +31,8 @@ const props = defineProps({
         type: Object,
         default: () => ({ data: [], current_page: 1, last_page: 1, total: 0, from: 0, to: 0, prev_page_url: null, next_page_url: null }),
     },
+    // Applied date range (BS-picked, stored as ISO dates).
+    filters: { type: Object, default: () => ({ from: null, to: null }) },
     customers: { type: Array, default: () => [] },
     accounts: { type: Array, default: () => [] },
     outstandingSales: { type: Array, default: () => [] },
@@ -58,6 +61,32 @@ watch(
 );
 
 const showCreateForm = ref(false);
+
+const filterState = reactive({
+    from: props.filters.from ?? '',
+    to: props.filters.to ?? '',
+});
+const filtering = ref(false);
+const hasActiveFilters = computed(() => !!(props.filters.from || props.filters.to));
+
+function applyFilters() {
+    router.get(
+        window.location.pathname,
+        { from: filterState.from || undefined, to: filterState.to || undefined },
+        {
+            preserveState: true,
+            preserveScroll: true,
+            onStart: () => (filtering.value = true),
+            onFinish: () => (filtering.value = false),
+        },
+    );
+}
+
+function clearFilters() {
+    filterState.from = '';
+    filterState.to = '';
+    applyFilters();
+}
 
 const cancelling = ref(null);
 const cancelForm = useForm({ reason: '' });
@@ -208,12 +237,43 @@ const columns = [
                 </Button>
             </PageHeader>
 
+            <Card variant="panel" class="mb-4 bg-white">
+                <div class="flex flex-wrap items-end gap-3">
+                    <div class="min-w-[160px]">
+                        <Label class="mb-1">From date (BS)</Label>
+                        <NepaliDateInput v-model="filterState.from" />
+                    </div>
+                    <div class="min-w-[160px]">
+                        <Label class="mb-1">To date (BS)</Label>
+                        <NepaliDateInput v-model="filterState.to" />
+                    </div>
+                    <Button variant="secondary" tone="neutral" type="button" :loading="filtering" @click="applyFilters">
+                        <Search class="size-4" />
+                        Filter
+                    </Button>
+                    <Button v-if="hasActiveFilters || filterState.from || filterState.to" variant="secondary" tone="neutral" type="button" @click="clearFilters">
+                        <X class="size-4" />
+                        Clear
+                    </Button>
+                </div>
+                <p v-if="page.props.errors?.from || page.props.errors?.to" class="mt-2 text-sm text-danger" role="alert">
+                    {{ page.props.errors.from ?? page.props.errors.to }}
+                </p>
+            </Card>
+
             <Card variant="panel" class="bg-white">
                 <div v-if="receipts.data.length > 0" class="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <p class="text-xs text-text-muted" aria-live="polite">Showing {{ receipts.from }}–{{ receipts.to }} of {{ receipts.total }}</p>
                 </div>
 
-                <div v-if="receipts.data.length === 0" class="flex flex-col items-center gap-3 py-10 text-center">
+                <div v-if="receipts.data.length === 0 && hasActiveFilters" class="flex flex-col items-center gap-3 py-10 text-center">
+                    <p class="text-sm font-semibold text-text-strong">No receipts match these dates</p>
+                    <Button variant="secondary" tone="neutral" type="button" @click="clearFilters">
+                        <X class="size-4" />
+                        Clear filters
+                    </Button>
+                </div>
+                <div v-else-if="receipts.data.length === 0" class="flex flex-col items-center gap-3 py-10 text-center">
                     <p class="text-sm font-semibold text-text-strong">No receipts yet</p>
                     <p class="text-xs text-text-muted">Record money received from a customer and it will be listed here.</p>
                     <Button v-if="hasOpenFiscalYear && can('receipts.create')" variant="primary" tone="purple" @click="showCreateForm = true">

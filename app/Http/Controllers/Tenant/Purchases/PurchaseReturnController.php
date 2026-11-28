@@ -87,7 +87,7 @@ class PurchaseReturnController extends Controller
             // before a real shop stops buying things.
             'purchaseSearch' => $request->filled('purchase_search') ? $request->string('purchase_search')->toString() : null,
             'searchablePurchases' => $this->searchablePurchases($request),
-            'suppliers' => Supplier::query()->orderBy('name')->get(['id', 'name']),
+            'suppliers' => Supplier::query()->withCombinedFlag(['id', 'name'])->orderBy('name')->get(),
             // Money comes back from a supplier through an asset account, never
             // an expense or a liability. Neither picker offers the inter-branch
             // control accounts AccountUnderHead refuses (BranchAccounts).

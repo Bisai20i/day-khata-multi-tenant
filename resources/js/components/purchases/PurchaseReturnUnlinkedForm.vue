@@ -1,22 +1,22 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useForm } from '@inertiajs/vue3';
-import { Plus, X } from '@lucide/vue';
 import Card from '@/components/ui/Card.vue';
-import Button from '@/components/ui/Button.vue';
-import Input from '@/components/ui/Input.vue';
-import Combobox from '@/components/ui/Combobox.vue';
 import InfoTip from '@/components/ui/InfoTip.vue';
-import Select from '@/components/ui/Select.vue';
-import NepaliDateInput from '@/components/ui/NepaliDateInput.vue';
-import Label from '@/components/ui/Label.vue';
-import PurchaseSideProjectField from '@/components/purchases/PurchaseSideProjectField.vue';
-import { addMoney, formatMoney, formatQuantity, moneyEquals, parseMoney } from '@/lib/money';
+import PurchaseReturnUnlinkedHeader from '@/components/purchases/PurchaseReturnUnlinkedHeader.vue';
+import PurchaseReturnUnlinkedRefund from '@/components/purchases/PurchaseReturnUnlinkedRefund.vue';
+import PurchaseReturnStagingRow from '@/components/purchases/PurchaseReturnStagingRow.vue';
+import PurchaseReturnLinesTable from '@/components/purchases/PurchaseReturnLinesTable.vue';
+import PurchaseReturnTotalsBar from '@/components/purchases/PurchaseReturnTotalsBar.vue';
+import { addMoney, formatMoney, moneyEquals, parseMoney } from '@/lib/money';
 import { todayInKathmandu } from '@/lib/format';
 import { useBranchField } from '@/composables/useBranchField';
+import { useConfirm } from '@/composables/useConfirm';
 import {
-    blankUnlinkedLine,
     isFilledUnlinkedLine,
+    scrollToServerError,
+    unlinkedBlockedHint,
+    unlinkedLineHint,
     unlinkedModeNeedsBank,
     unlinkedQuoteQuery,
     unlinkedRefundModeOptions,
@@ -57,7 +57,12 @@ const { branchId, branchOptions, showPicker, withBranch, storesForBranch, keepSt
     () => props.defaultBranchId,
 );
 
-const supplierOptions = computed(() => props.suppliers.map((supplier) => ({ value: supplier.id, label: supplier.name })));
+const supplierOptions = computed(() => props.suppliers.map((supplier) => ({
+    value: supplier.id,
+    label: supplier.name,
+    meta: supplier.is_combined ? 'Both' : undefined,
+    metaClass: supplier.is_combined ? 'text-primary' : undefined,
+})));
 const storeOptions = computed(() => storesForBranch(props.stores).map((store) => ({ value: store.id, label: store.name })));
 const bankAccountOptions = computed(() =>
     props.bankAccounts.map((account) => ({
@@ -69,23 +74,7 @@ const itemOptions = computed(() =>
     props.items.map((item) => ({ value: item.id, label: item.name, searchValue: `${item.name} ${item.barcode ?? ''}` })),
 );
 
-function itemById(itemId) {
-    return props.items.find((item) => item.id === itemId) ?? null;
-}
-
-/** Base unit first (no item_unit_id, factor 1), then the item's alternate units. */
-function unitOptionsFor(itemId) {
-    const item = itemById(itemId);
-
-    if (!item) {
-        return [];
-    }
-
-    return [
-        { value: null, label: `${item.unit} (base)` },
-        ...(item.units ?? []).map((unit) => ({ value: unit.id, label: `${unit.name} (x${formatQuantity(unit.conversion_factor)})` })),
-    ];
-}
+const itemsById = computed(() => new Map(props.items.map((item) => [item.id, item])));
 
 const form = useForm({
     date: todayInKathmandu(),
@@ -98,7 +87,8 @@ const form = useForm({
     bank_account_id: null,
     cash_amount: '',
     bank_amount: '',
-    lines: [blankUnlinkedLine()],
+    // Items only ever enter through the "Add item" staging row.
+    lines: [],
 });
 
 // Another branch clears a store that is not one of its stores back to blank
@@ -112,23 +102,33 @@ keepStoreInBranch(
     () => null,
 );
 
-/** Picking a different item invalidates the unit chosen for the old one. */
-function setItem(index, itemId) {
-    form.lines[index].item_id = itemId;
-    form.lines[index].item_unit_id = null;
-}
-
-function addLine() {
-    form.lines.push(blankUnlinkedLine());
+function addLine(line) {
+    form.lines.push(line);
 }
 
 function removeLine(index) {
     form.lines.splice(index, 1);
 
-    if (form.lines.length === 0) {
-        form.lines.push(blankUnlinkedLine());
+    // Server errors on rows are keyed by row position, which has just shifted.
+    // Only those go; a header or refund message is still true. (clearErrors()
+    // with no keys would wipe everything, so skip it when no row error exists.)
+    const rowErrorKeys = Object.keys(form.errors).filter((key) => key.startsWith('lines'));
+
+    if (rowErrorKeys.length > 0) {
+        form.clearErrors(...rowErrorKeys);
     }
 }
+
+// Typed in the "Add item" row but not added yet: Cancel must ask about it too.
+const stagingDirty = ref(false);
+
+/**
+ * Added rows that lack an item or a quantity (blanked or set to 0 after they
+ * were added). They would be dropped from the quote and the payload while still
+ * showing on screen, so Save stays off until each is completed or removed. A
+ * blank rate is fine: such a line is valued at average cost.
+ */
+const incompleteLineCount = computed(() => form.lines.filter((line) => unlinkedLineHint(line) !== null).length);
 
 /** The rows that carry an item and a quantity, each keeping its row index. */
 const filledLines = computed(() => form.lines.map((line, index) => ({ line, index })).filter(({ line }) => isFilledUnlinkedLine(line)));
@@ -255,7 +255,98 @@ const splitError = computed(() => {
 });
 
 const canSubmit = computed(
-    () => !form.processing && !quoting.value && total.value !== null && form.reason.trim() !== '' && !splitError.value,
+    () =>
+        !form.processing &&
+        !quoting.value &&
+        total.value !== null &&
+        form.reason.trim() !== '' &&
+        !splitError.value &&
+        incompleteLineCount.value === 0,
+);
+
+const incompleteMessage = computed(() => {
+    const count = incompleteLineCount.value;
+
+    return count === 0
+        ? ''
+        : `${count} added item${count === 1 ? ' needs' : 's need'} a quantity. Complete ${count === 1 ? 'it' : 'them'} or remove ${count === 1 ? 'it' : 'them'} to save.`;
+});
+
+/** First reason Save is off, in canSubmit's own order (read out beside the disabled button). */
+const blockedHint = computed(() =>
+    unlinkedBlockedHint({
+        quoting: quoting.value,
+        hasTotal: total.value !== null,
+        quoteError: quoteError.value,
+        incompleteMessage: incompleteMessage.value,
+        reasonFilled: form.reason.trim() !== '',
+        splitError: splitError.value,
+    }) ?? undefined,
+);
+
+const { confirm } = useConfirm();
+
+/** Anything entered, in the form or typed in the "Add item" row but not added yet. */
+function isDirty() {
+    return form.isDirty || stagingDirty.value;
+}
+
+/** Cancel straight away when nothing was entered, otherwise ask before discarding. */
+async function requestCancel() {
+    if (isDirty()) {
+        const discard = await confirm({
+            title: 'Discard this purchase return?',
+            message: 'The items and details you entered have not been saved and will be lost.',
+            tone: 'danger',
+            confirmLabel: 'Discard return',
+            cancelLabel: 'Keep editing',
+        });
+        if (!discard) return;
+    }
+    emit('cancel');
+}
+
+/**
+ * Enter in a combobox text box with no highlighted option must not post the
+ * return. Reka stops the event itself when it picks a highlighted option, so
+ * only the leftover Enter reaches this handler.
+ */
+function blockComboboxEnterSubmit(event) {
+    if (event.target?.getAttribute?.('role') === 'combobox') {
+        event.preventDefault();
+    }
+}
+
+// The page's own Cancel button and mode switch (Returns/Create.vue) ask the same question.
+defineExpose({ requestCancel, isDirty });
+
+const summary = computed(() => {
+    if (incompleteMessage.value) {
+        return incompleteMessage.value;
+    }
+
+    if (quote.value) {
+        return '';
+    }
+
+    return quoting.value ? 'Working out the total...' : 'Add an item and a quantity to see the total.';
+});
+
+// A failed post puts its banner at the top of a long form, out of sight.
+const formEl = ref(null);
+const bannerEl = ref(null);
+const hasBanner = computed(() => !!(form.errors.lines || form.errors.expected_total || (form.errors.branch_id && !showPicker.value)));
+
+watch(
+    () => form.processing,
+    (processing) => {
+        if (processing || Object.keys(form.errors).length === 0) {
+            return;
+        }
+
+        // The banner when there is one, otherwise the first field error.
+        nextTick(() => scrollToServerError(bannerEl.value, formEl.value));
+    },
 );
 
 function submit() {
@@ -291,51 +382,29 @@ function submit() {
 </script>
 
 <template>
-    <form class="flex flex-col gap-4" @submit.prevent="submit">
-        <p v-if="form.errors.lines || form.errors.expected_total" class="border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger">
-            {{ form.errors.lines ?? form.errors.expected_total }}
-        </p>
-        <!-- A branch refusal when there is no picker to show it on (plan 12). -->
-        <p v-if="form.errors.branch_id" class="border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger" role="alert">
-            {{ form.errors.branch_id }}
-        </p>
-
-        <Card variant="panel" class="!p-4">
-        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div>
-                <Label class="mb-1">Return date (BS) <span class="text-danger">*</span></Label>
-                <NepaliDateInput v-model="form.date" required />
-                <p v-if="form.errors.date" class="mt-1 text-sm text-danger">{{ form.errors.date }}</p>
-            </div>
-            <div>
-                <Label class="mb-1">Supplier</Label>
-                <Combobox :model-value="form.supplier_id" :options="supplierOptions" placeholder="Optional" @update:model-value="(v) => (form.supplier_id = v)" />
-                <p v-if="form.errors.supplier_id" class="mt-1 text-sm text-danger">{{ form.errors.supplier_id }}</p>
-            </div>
-            <div>
-                <Label class="mb-1">Store</Label>
-                <Combobox :model-value="form.store_id" :options="storeOptions" placeholder="Default store" @update:model-value="(v) => (form.store_id = v)" />
-                <p v-if="form.errors.store_id" class="mt-1 text-sm text-danger">{{ form.errors.store_id }}</p>
-            </div>
-            <div>
-                <Label class="mb-1">VAT rate (%)</Label>
-                <Input v-model="form.vat_rate" type="number" min="0" max="100" step="0.01" />
-                <p v-if="form.errors.vat_rate" class="mt-1 text-sm text-danger">{{ form.errors.vat_rate }}</p>
-            </div>
-            <div>
-                <Label class="mb-1">Reason for return <span class="text-danger">*</span></Label>
-                <Input v-model="form.reason" type="text" maxlength="255" placeholder="e.g. Damaged goods" required />
-                <p v-if="form.errors.reason" class="mt-1 text-sm text-danger">{{ form.errors.reason }}</p>
-            </div>
-            <PurchaseSideProjectField
-                v-if="projects.length > 0"
-                id="unlinked-purchase-return-project"
-                v-model="form.project_id"
-                :projects="projects"
-                :error="form.errors.project_id"
-            />
+    <form ref="formEl" class="flex flex-1 flex-col gap-4" @keydown.enter="blockComboboxEnterSubmit" @submit.prevent="submit">
+        <div v-if="hasBanner" ref="bannerEl" class="flex flex-col gap-2">
+            <p v-if="form.errors.lines" class="border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger" role="alert">
+                {{ form.errors.lines }}
+            </p>
+            <p v-if="form.errors.expected_total" class="border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger" role="alert">
+                {{ form.errors.expected_total }}
+            </p>
+            <!-- A branch refusal when there is no picker to show it on (plan 12). -->
+            <p v-if="form.errors.branch_id && !showPicker" class="border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger" role="alert">
+                {{ form.errors.branch_id }}
+            </p>
         </div>
-        </Card>
+
+        <PurchaseReturnUnlinkedHeader
+            v-model:branch-id="branchId"
+            :form="form"
+            :supplier-options="supplierOptions"
+            :store-options="storeOptions"
+            :projects="projects"
+            :show-picker="showPicker"
+            :branch-options="branchOptions"
+        />
 
         <Card variant="panel" class="!p-4">
             <template #title>
@@ -346,104 +415,43 @@ function submit() {
                     />
                 </div>
             </template>
-            <div class="mb-2 grid grid-cols-[1fr_180px_120px_140px_120px_40px] gap-2 text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">
-                <span>Item</span>
-                <span>Unit</span>
-                <span>Quantity</span>
-                <span>Rate (Rs.)</span>
-                <span>Line value</span>
-                <span class="sr-only">Remove</span>
-            </div>
 
-            <div v-for="(line, index) in form.lines" :key="index" class="mb-2 grid grid-cols-[1fr_180px_120px_140px_120px_40px] items-start gap-2">
-                <div>
-                    <Combobox :model-value="line.item_id" :options="itemOptions" placeholder="Select an item" @update:model-value="(v) => setItem(index, v)" />
-                    <p v-if="form.errors[`lines.${index}.item_id`]" class="mt-1 text-xs text-danger">{{ form.errors[`lines.${index}.item_id`] }}</p>
-                </div>
-                <Combobox
-                    :model-value="line.item_unit_id"
-                    :options="unitOptionsFor(line.item_id)"
-                    placeholder="Base unit"
-                    @update:model-value="(v) => (form.lines[index].item_unit_id = v)"
-                />
-                <div>
-                    <Input v-model="form.lines[index].quantity" type="number" min="0" step="0.0001" placeholder="0" />
-                    <p v-if="form.errors[`lines.${index}.quantity`]" class="mt-1 text-xs text-danger">{{ form.errors[`lines.${index}.quantity`] }}</p>
-                </div>
-                <div>
-                    <Input v-model="form.lines[index].rate" type="number" min="0" step="0.0001" placeholder="Average cost" />
-                    <p v-if="form.errors[`lines.${index}.rate`]" class="mt-1 text-xs text-danger">{{ form.errors[`lines.${index}.rate`] }}</p>
-                </div>
-                <span class="pt-2 text-sm text-text-muted">{{ lineValues[index] ? formatMoney(lineValues[index]) : '-' }}</span>
-                <button
-                    type="button"
-                    class="mt-1 border-[1.5px] border-border bg-white p-2 text-text-muted hover:border-danger hover:text-danger"
-                    :aria-label="`Remove item row ${index + 1}`"
-                    :title="`Remove item row ${index + 1}`"
-                    @click="removeLine(index)"
-                >
-                    <X class="size-4" aria-hidden="true" />
-                </button>
-            </div>
+            <PurchaseReturnStagingRow
+                :item-options="itemOptions"
+                :items-by-id="itemsById"
+                @add="addLine"
+                @staging-dirty="(dirty) => (stagingDirty = dirty)"
+            />
 
-            <Button variant="secondary" tone="purple" type="button" @click="addLine">
-                <Plus class="size-4" aria-hidden="true" />
-                Add another item
-            </Button>
+            <PurchaseReturnLinesTable
+                :lines="form.lines"
+                :errors="form.errors"
+                :item-options="itemOptions"
+                :items-by-id="itemsById"
+                :line-values="lineValues"
+                @remove="removeLine"
+            />
+
+            <p v-if="quoteError" class="mt-2 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger" role="alert">
+                {{ quoteError }}
+            </p>
         </Card>
 
-        <Card variant="panel" title="Refund" class="!p-4">
-        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div>
-                <div class="mb-1 flex items-center gap-1">
-                    <Label>Refund received as <span class="text-danger">*</span></Label>
-                    <InfoTip v-if="form.payment_mode === 'credit'" text="Reduces what you owe this supplier. No money changes hands now." />
-                </div>
-                <Select :model-value="form.payment_mode" :options="refundModeOptions" @update:model-value="(v) => (form.payment_mode = v)" />
-                <p v-if="form.errors.payment_mode" class="mt-1 text-sm text-danger">{{ form.errors.payment_mode }}</p>
-            </div>
-            <div v-if="needsBank">
-                <Label class="mb-1">Bank account <span class="text-danger">*</span></Label>
-                <Combobox
-                    :model-value="form.bank_account_id"
-                    :options="bankAccountOptions"
-                    placeholder="Select the bank account"
-                    @update:model-value="(v) => (form.bank_account_id = v)"
-                />
-                <p v-if="form.errors.bank_account_id" class="mt-1 text-sm text-danger">{{ form.errors.bank_account_id }}</p>
-            </div>
-            <template v-if="form.payment_mode === 'partial'">
-                <div>
-                    <Label class="mb-1">Refunded in cash (Rs.)</Label>
-                    <Input v-model="form.cash_amount" type="number" min="0" step="0.01" placeholder="0.00" />
-                    <p v-if="form.errors.cash_amount" class="mt-1 text-sm text-danger">{{ form.errors.cash_amount }}</p>
-                </div>
-                <div>
-                    <Label class="mb-1">Refunded to bank (Rs.)</Label>
-                    <Input v-model="form.bank_amount" type="number" min="0" step="0.01" placeholder="0.00" />
-                    <p v-if="form.errors.bank_amount" class="mt-1 text-sm text-danger">{{ form.errors.bank_amount }}</p>
-                </div>
-            </template>
-        </div>
-        </Card>
+        <PurchaseReturnUnlinkedRefund
+            :form="form"
+            :refund-mode-options="refundModeOptions"
+            :bank-account-options="bankAccountOptions"
+            :needs-bank="needsBank"
+        />
 
-        <p v-if="splitError" class="border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger">{{ splitError }}</p>
-        <p v-if="quoteError" class="border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger">{{ quoteError }}</p>
-
-        <div class="flex flex-wrap items-center justify-between gap-3 border-t-[1.5px] border-border pt-3">
-            <div v-if="quote" class="text-sm text-text-muted">
-                Taxable {{ formatMoney(quote.taxable_amount) }} + Exempt {{ formatMoney(quote.nontaxable_amount) }} + VAT
-                {{ formatMoney(quote.vat_amount) }} =
-                <strong class="text-text-strong">{{ formatMoney(quote.total) }}</strong>
-            </div>
-            <div v-else class="text-sm text-text-muted">
-                {{ quoting ? 'Working out the total...' : 'Add an item and a quantity to see the total.' }}
-            </div>
-
-            <div class="flex items-center gap-2">
-                <Button variant="secondary" tone="purple" type="button" @click="emit('cancel')">Cancel</Button>
-                <Button variant="primary" tone="purple" type="submit" :loading="form.processing" :disabled="!canSubmit">Create purchase return</Button>
-            </div>
-        </div>
+        <PurchaseReturnTotalsBar
+            :quote="quote"
+            :summary="summary"
+            :split-error="splitError"
+            :can-submit="canSubmit"
+            :blocked-hint="blockedHint"
+            :processing="form.processing"
+            @cancel="requestCancel"
+        />
     </form>
 </template>

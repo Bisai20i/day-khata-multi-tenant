@@ -26,6 +26,7 @@ const props = defineProps({
     // so an `id` passed for a <Label for> would otherwise reach nothing.
     id: { type: String, default: null },
     ariaLabel: { type: String, default: null },
+    ariaDescribedby: { type: String, default: undefined },
 });
 
 const emit = defineEmits(['update:modelValue']);
@@ -41,6 +42,7 @@ const modelValue = computed({
         <SelectTrigger
             :id="id ?? undefined"
             :aria-label="ariaLabel ?? undefined"
+            :aria-describedby="ariaDescribedby"
             :class="cn(
                 'flex h-9 w-full items-center justify-between border-[1.5px] border-border bg-bg-subtle px-3 text-[13px] text-text-base outline-none transition-colors duration-150',
                 'data-[state=open]:border-primary data-[state=open]:bg-white data-[state=open]:[box-shadow:0_0_0_3px_var(--color-primary-focus-ring)]',

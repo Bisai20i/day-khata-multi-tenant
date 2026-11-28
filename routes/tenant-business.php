@@ -12,6 +12,7 @@ use App\Http\Controllers\Tenant\Inventory\ItemController;
 use App\Http\Controllers\Tenant\Inventory\ItemLedgerController;
 use App\Http\Controllers\Tenant\Inventory\ItemSubcategoryController;
 use App\Http\Controllers\Tenant\Parties\CustomerController;
+use App\Http\Controllers\Tenant\Parties\PartyMergeController;
 use App\Http\Controllers\Tenant\Parties\SupplierController;
 use Illuminate\Support\Facades\Route;
 
@@ -85,6 +86,15 @@ Route::name('tenant.')->group(function () {
         Route::get('/import/sample-excel', [SupplierController::class, 'importSampleExcel'])->middleware('can:suppliers.import')->name('import.sample-excel');
         Route::post('/import', [SupplierController::class, 'import'])->middleware('can:suppliers.import')->name('import');
         Route::post('/assign-area', [SupplierController::class, 'assignArea'])->middleware('can:suppliers.edit')->name('assign-area');
+    });
+
+    // Merge an existing customer and an existing supplier (same real-world party) into one combined party
+    // with a single ledger. Needs BOTH edit permissions, as it rewrites a customer and a supplier, plus
+    // accounts.delete, as it deletes the absorbed party's ledger account (legacy gated it on ledger delete).
+    Route::prefix('parties/merge')->name('parties.merge.')->middleware(['can:customers.edit', 'can:suppliers.edit', 'can:accounts.delete'])->group(function () {
+        Route::get('/candidates', [PartyMergeController::class, 'candidates'])->name('candidates');
+        Route::post('/preview', [PartyMergeController::class, 'preview'])->name('preview');
+        Route::post('/', [PartyMergeController::class, 'store'])->name('store');
     });
 
     Route::prefix('brands')->name('brands.')->group(function () {

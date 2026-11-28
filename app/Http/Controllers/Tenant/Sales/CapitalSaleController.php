@@ -47,7 +47,7 @@ class CapitalSaleController extends Controller
                 ->orderByDesc('date')
                 ->orderByDesc('id')
                 ->get(),
-            'customers' => Customer::query()->orderBy('name')->get(['id', 'name']),
+            'customers' => Customer::query()->withCombinedFlag(['id', 'name'])->orderBy('name')->get(),
             // The inter-branch control accounts are posted only by the system
             // (BranchAccounts), so the pickers never offer them.
             'accounts' => BranchAccounts::exclude(Account::query())->orderBy('name')->get(['id', 'code', 'name']),

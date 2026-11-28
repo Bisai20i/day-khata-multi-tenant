@@ -217,7 +217,7 @@ class FixedAsset extends Model
                 if (empty($data['supplier_id'])) {
                     throw new InvalidArgumentException('A supplier is required for a credit purchase.');
                 }
-                $settlementAccountId = Supplier::findOrFail($data['supplier_id'])->account_id;
+                $settlementAccountId = Supplier::whereKey($data['supplier_id'])->lockForUpdate()->firstOrFail()->account_id;
             } else {
                 throw new InvalidArgumentException("Unknown payment mode: {$paymentMode}");
             }

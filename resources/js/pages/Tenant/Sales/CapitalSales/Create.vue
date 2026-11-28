@@ -1,17 +1,16 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { useForm } from '@inertiajs/vue3';
-import { Plus, X } from '@lucide/vue';
 import Card from '@/components/ui/Card.vue';
 import Button from '@/components/ui/Button.vue';
-import Input from '@/components/ui/Input.vue';
-import InfoTip from '@/components/ui/InfoTip.vue';
-import Select from '@/components/ui/Select.vue';
-import Combobox from '@/components/ui/Combobox.vue';
-import NepaliDateInput from '@/components/ui/NepaliDateInput.vue';
-import Label from '@/components/ui/Label.vue';
-import { addMoney, calculateDocument, formatMoney, moneyEquals, parseMoney } from '@/lib/money';
+import CapitalSaleCreateHeaderCard from '@/components/sales/CapitalSaleCreateHeaderCard.vue';
+import CapitalSaleCreateLinesTable from '@/components/sales/CapitalSaleCreateLinesTable.vue';
+import CapitalSaleCreatePaymentNotes from '@/components/sales/CapitalSaleCreatePaymentNotes.vue';
+import CapitalSaleCreateMoreOptions from '@/components/sales/CapitalSaleCreateMoreOptions.vue';
+import SaleCreateTotalsBar from '@/components/sales/SaleCreateTotalsBar.vue';
+import { addMoney, calculateDocument, moneyEquals, parseMoney } from '@/lib/money';
 import { todayInKathmandu } from '@/lib/format';
+import { useConfirm } from '@/composables/useConfirm';
 import { useDocumentBranchStore } from '@/composables/useDocumentBranchStore';
 
 const props = defineProps({
@@ -28,32 +27,14 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['cancel', 'posted']);
+const { confirm } = useConfirm();
 
-const customerOptions = computed(() => props.customers.map((c) => ({ value: c.id, label: c.name })));
 const accountOptions = computed(() =>
     props.accounts.map((account) => ({
         value: account.id,
         label: account.code ? `${account.code} - ${account.name}` : account.name,
     })),
 );
-
-// reka-ui's Select cannot hold an empty value, so "no project" is a
-// sentinel option, stored back as null.
-const NO_PROJECT = 'none';
-const projectOptions = computed(() => [
-    { value: NO_PROJECT, label: 'No project' },
-    ...props.projects.map((project) => ({
-        value: project.id,
-        label: project.code ? `${project.code} - ${project.name}` : project.name,
-    })),
-]);
-
-const paymentModeOptions = [
-    { value: 'cash', label: 'Cash' },
-    { value: 'bank', label: 'Bank' },
-    { value: 'partial', label: 'Partial (Cash + Bank)' },
-    { value: 'credit', label: 'Credit' },
-];
 
 function emptyLine() {
     return { account_id: null, amount: '', narration: '', vatable: true };
@@ -87,6 +68,10 @@ const { branchId, showPicker, withBranch, storeChoices } = useDocumentBranchStor
     },
 });
 const storeOptions = computed(() => storeChoices.value.map((s) => ({ value: s.id, label: s.name })));
+
+// A store the branch picked for a fresh form is not something the user typed,
+// so it must not make Cancel ask about unsaved changes (same as Sales/Create).
+form.defaults('store_id', form.store_id);
 
 function addLine() {
     form.lines.push(emptyLine());
@@ -142,15 +127,92 @@ const splitIsExact = computed(() => {
     return moneyEquals(addMoney(cash.value, bank.value), totals.value.total);
 });
 
+// The VAT rate sits behind "More options", where it can be closed while
+// blank; a blank rate must still block saving as its `required` input did.
 const canSubmit = computed(
     () =>
         preview.value.ok &&
         !!form.date &&
+        form.vat_rate !== '' &&
+        form.vat_rate !== null &&
         splitIsExact.value &&
         (!customerRequired.value || !!form.customer_id) &&
         (!showBankAccount.value || !!form.bank_account_id) &&
         !form.processing,
 );
+
+// The VAT rate lives in the More options panel; a refusal on it is shown above
+// the form while the panel is closed.
+const showMoreOptions = ref(false);
+
+// A server refusal on the VAT rate would otherwise be invisible behind the
+// closed panel, so the panel opens itself to show it.
+watch(
+    () => form.errors.vat_rate,
+    (error) => {
+        if (error) showMoreOptions.value = true;
+    },
+);
+
+// The page-level refusals (lines, expected total, branch) sit at the top while
+// the sticky Post bar is at the bottom, so after a failed post bring the first
+// message into view. The VAT rate error lives in the More options panel.
+const pageRoot = ref(null);
+const errorBanners = ref(null);
+const moreOptionsPanel = ref(null);
+
+/**
+ * Scrolls the first server refusal into view: a page-level banner, else the
+ * More options panel (VAT rate), else the first visible alert anywhere on the
+ * form (a header field, a line on an off-screen row, a payment field).
+ */
+async function scrollToServerError() {
+    await nextTick();
+
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const firstVisibleAlert = (root) =>
+        Array.from(root?.querySelectorAll('[role="alert"]') ?? []).find((el) => el.getClientRects().length > 0);
+
+    const target =
+        firstVisibleAlert(errorBanners.value) ??
+        (form.errors.vat_rate ? moreOptionsPanel.value?.$el : null) ??
+        firstVisibleAlert(pageRoot.value);
+
+    target?.scrollIntoView({ block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
+}
+
+watch(
+    () => form.errors,
+    (errors) => {
+        if (Object.keys(errors).length > 0) scrollToServerError();
+    },
+);
+
+/**
+ * Enter in a text field (a customer / account combobox with nothing
+ * highlighted, the date, an amount, a narration) or a checkbox must not post
+ * the whole sale. A combobox with a highlighted option handles and stops Enter
+ * itself (reka-ui's Listbox), so picking with Enter still works; buttons and
+ * selects are not guarded.
+ */
+function blockEnterSubmit(event) {
+    if (event.target instanceof HTMLInputElement) event.preventDefault();
+}
+
+/** Cancel straight away when nothing was entered, otherwise ask before discarding. */
+async function requestCancel() {
+    if (form.isDirty) {
+        const discard = await confirm({
+            title: 'Discard this capital sale?',
+            message: 'The assets and details you entered have not been saved and will be lost.',
+            tone: 'danger',
+            confirmLabel: 'Discard capital sale',
+            cancelLabel: 'Keep editing',
+        });
+        if (!discard) return;
+    }
+    emit('cancel');
+}
 
 function submit() {
     form.transform((data) => withBranch({
@@ -169,198 +231,110 @@ function submit() {
     })).post('/capital-sales', {
         preserveScroll: true,
         onSuccess: () => emit('posted'),
+        onError: scrollToServerError,
     });
 }
 </script>
 
 <template>
-    <div>
+    <div ref="pageRoot" class="flex flex-1 flex-col">
         <div class="mb-4 flex items-center justify-between">
             <div>
                 <h3 class="text-base font-bold text-text-strong">New capital sale</h3>
-                <p class="mt-0.5 text-sm text-text-muted">Selling a business asset (not regular stock). Pick the asset account being sold on each line; any gain or loss is posted for you.</p>
+                <p class="text-xs text-text-muted">
+                    Fields marked * are required. Selling a business asset (not regular stock): pick the asset account sold on each line; any gain or loss is posted for you.
+                </p>
             </div>
-            <Button variant="secondary" tone="purple" type="button" @click="emit('cancel')">Cancel</Button>
+            <Button variant="secondary" tone="purple" type="button" @click="requestCancel">Cancel</Button>
         </div>
 
-        <p v-if="form.errors.lines" class="mb-4 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger">
-            {{ form.errors.lines }}
-        </p>
-        <p v-if="form.errors.expected_total" class="mb-4 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger">
-            {{ form.errors.expected_total }}
-        </p>
-        <p v-if="form.errors.branch_id" class="mb-4 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger" role="alert">
-            {{ form.errors.branch_id }}
-        </p>
+        <div ref="errorBanners">
+            <p v-if="form.errors.lines" class="mb-4 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger" role="alert">
+                {{ form.errors.lines }}
+            </p>
+            <p v-if="form.errors.expected_total" class="mb-4 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger" role="alert">
+                {{ form.errors.expected_total }}
+            </p>
+            <p v-if="form.errors.branch_id && !showPicker" class="mb-4 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger" role="alert">
+                {{ form.errors.branch_id }}
+            </p>
+            <p v-if="!showMoreOptions && form.errors.vat_rate" class="mb-4 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger" role="alert">
+                {{ form.errors.vat_rate }}
+            </p>
+            <p v-if="!showMoreOptions && (form.vat_rate === '' || form.vat_rate === null)" class="mb-4 border-[1.5px] border-warning-text bg-warning-bg px-3 py-2 text-sm text-warning-text" role="status">
+                The VAT rate is blank, so this sale cannot be posted. Open More options and enter a rate.
+            </p>
+        </div>
 
-        <form class="flex flex-col gap-4" @submit.prevent="submit">
-            <Card variant="panel" class="!p-4">
-                <div class="grid grid-cols-3 gap-4">
-                    <div>
-                        <Label class="mb-1">Date <span class="text-danger">*</span></Label>
-                        <NepaliDateInput v-model="form.date" required />
-                        <p v-if="form.errors.date" class="mt-1 text-sm text-danger">{{ form.errors.date }}</p>
-                    </div>
-                    <div>
-                        <Label class="mb-1">
-                            Customer <span v-if="customerRequired" class="text-danger">*</span>
-                        </Label>
-                        <Combobox
-                            :model-value="form.customer_id"
-                            :options="customerOptions"
-                            placeholder="Optional unless credit/partial"
-                            @update:model-value="(v) => (form.customer_id = v)"
-                        />
-                        <p v-if="form.errors.customer_id" class="mt-1 text-sm text-danger">{{ form.errors.customer_id }}</p>
-                    </div>
-                    <div>
-                        <Label class="mb-1">Store</Label>
-                        <Combobox
-                            :model-value="form.store_id"
-                            :options="storeOptions"
-                            placeholder="Default store"
-                            @update:model-value="(v) => (form.store_id = v)"
-                        />
-                        <p v-if="form.errors.store_id" class="mt-1 text-sm text-danger">{{ form.errors.store_id }}</p>
-                    </div>
-                    <div v-if="projects.length > 0">
-                        <div class="mb-1 flex items-center gap-1">
-                            <Label for="cs-project">Project</Label>
-                            <InfoTip text="Optional. Tags every ledger line of this sale with the project." />
-                        </div>
-                        <Select
-                            id="cs-project"
-                            :model-value="form.project_id ?? NO_PROJECT"
-                            :options="projectOptions"
-                            @update:model-value="(v) => (form.project_id = v === NO_PROJECT ? null : v)"
-                        />
-                        <p v-if="form.errors.project_id" class="mt-1 text-sm text-danger" role="alert">{{ form.errors.project_id }}</p>
-                    </div>
-                </div>
-            </Card>
-
-            <Card variant="panel" title="Payment" class="!p-4">
-                <div class="grid grid-cols-3 gap-4">
-                    <div>
-                        <Label class="mb-1">Payment mode <span class="text-danger">*</span></Label>
-                        <Select
-                            :model-value="form.payment_mode"
-                            :options="paymentModeOptions"
-                            @update:model-value="(v) => (form.payment_mode = v)"
-                        />
-                    </div>
-                    <div v-if="showBankAccount">
-                        <Label class="mb-1">Bank account <span class="text-danger">*</span></Label>
-                        <Combobox
-                            :model-value="form.bank_account_id"
-                            :options="accountOptions"
-                            placeholder="Select bank account"
-                            @update:model-value="(v) => (form.bank_account_id = v)"
-                        />
-                        <p v-if="form.errors.bank_account_id" class="mt-1 text-sm text-danger">{{ form.errors.bank_account_id }}</p>
-                    </div>
-                </div>
-
-                <div v-if="showPartialSplit" class="mt-4 grid grid-cols-2 gap-4">
-                    <div>
-                        <Label class="mb-1">Cash amount</Label>
-                        <Input v-model="form.cash_amount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" />
-                    </div>
-                    <div>
-                        <Label class="mb-1">Bank amount</Label>
-                        <Input v-model="form.bank_amount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" />
-                    </div>
-                    <p v-if="!splitIsExact" class="col-span-2 text-sm text-danger">
-                        Cash and bank must add up to the grand total exactly.
-                    </p>
-                </div>
-            </Card>
+        <form class="flex flex-1 flex-col gap-4" @submit.prevent="submit" @keydown.enter="blockEnterSubmit">
+            <CapitalSaleCreateHeaderCard
+                v-model:branch-id="branchId"
+                :form="form"
+                :customers="customers"
+                :store-options="storeOptions"
+                :projects="projects"
+                :customer-required="customerRequired"
+                :branch-options="branchOptions"
+                :show-branch-picker="showPicker"
+            />
 
             <Card variant="panel" title="Items" class="!p-4">
-                <div class="mb-2 grid grid-cols-[1fr_130px_70px_1fr_28px] gap-2 text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">
-                    <span>Asset account sold *</span>
-                    <span>Sale amount *</span>
-                    <span>VAT</span>
-                    <span>Narration</span>
-                    <span></span>
-                </div>
+                <CapitalSaleCreateLinesTable
+                    :lines="form.lines"
+                    :errors="form.errors"
+                    :account-options="accountOptions"
+                    @add="addLine"
+                    @remove="removeLine"
+                />
 
-                <div v-for="(line, index) in form.lines" :key="index" class="mb-2 grid grid-cols-[1fr_130px_70px_1fr_28px] items-start gap-2">
-                    <div>
-                        <Combobox
-                            :model-value="line.account_id"
-                            :options="accountOptions"
-                            placeholder="Select account"
-                            @update:model-value="(v) => (line.account_id = v)"
-                        />
-                        <p v-if="form.errors[`lines.${index}.account_id`]" class="mt-1 text-xs text-danger">
-                            {{ form.errors[`lines.${index}.account_id`] }}
-                        </p>
-                    </div>
-                    <Input v-model="line.amount" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="0.00" required />
-                    <label class="flex h-[34px] items-center gap-1.5 text-xs text-text-muted">
-                        <input v-model="line.vatable" type="checkbox" class="size-4 border-[1.5px] border-border" />
-                        Taxable
-                    </label>
-                    <Input v-model="line.narration" type="text" placeholder="Optional" />
-                    <button
-                        v-if="form.lines.length > 1"
-                        type="button"
-                        class="mt-2 flex h-7 w-7 items-center justify-center text-text-muted transition-colors duration-150 hover:text-danger"
-                        aria-label="Remove line"
-                        @click="removeLine(index)"
-                    >
-                        <X class="h-3.5 w-3.5" />
-                    </button>
-                </div>
-
-                <Button variant="secondary" tone="purple" type="button" class="mt-1" @click="addLine">
-                    <Plus class="h-3.5 w-3.5" /> Add line
-                </Button>
-            </Card>
-
-            <Card variant="panel" title="Charges &amp; notes" class="!p-4">
-                <div class="grid grid-cols-3 gap-4">
-                    <div>
-                        <div class="mb-1 flex items-center gap-1">
-                            <Label>VAT rate (%) <span class="text-danger">*</span></Label>
-                            <InfoTip text="Applied to lines marked Taxable." />
-                        </div>
-                        <Input v-model="form.vat_rate" type="number" min="0" max="100" step="0.01" inputmode="decimal" required />
-                        <p v-if="form.errors.vat_rate" class="mt-1 text-sm text-danger" role="alert">{{ form.errors.vat_rate }}</p>
-                    </div>
-                    <div class="col-span-2">
-                        <Label class="mb-1">Narration</Label>
-                        <Input v-model="form.narration" type="text" placeholder="Optional" />
-                    </div>
-                </div>
-            </Card>
-
-            <Card variant="panel" title="Invoice summary" class="!p-4 text-sm">
-                <p v-if="previewError" class="border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger">
+                <p v-if="previewError" class="mt-2 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger" role="alert">
                     {{ previewError }}
                 </p>
-                <div v-else-if="totals" class="grid grid-cols-2 gap-1">
-                    <span class="text-text-muted">Taxable Amount</span>
-                    <span class="text-right font-semibold text-text-strong">{{ formatMoney(totals.taxable_amount) }}</span>
-                    <template v-if="totals.nontaxable_amount !== '0.00'">
-                        <span class="text-text-muted">Non-taxable Amount</span>
-                        <span class="text-right font-semibold text-text-strong">{{ formatMoney(totals.nontaxable_amount) }}</span>
-                    </template>
-                    <span class="text-text-muted">VAT ({{ totals.vat_rate }}%)</span>
-                    <span class="text-right font-semibold text-text-strong">{{ formatMoney(totals.vat_amount) }}</span>
-                    <span class="font-bold text-text-strong">Grand Total</span>
-                    <span class="text-right font-bold text-text-strong">{{ formatMoney(totals.total) }}</span>
-                </div>
-                <p v-else class="text-text-muted">Add a line to see the invoice total.</p>
             </Card>
 
-            <div class="flex items-center justify-end gap-2">
-                <Button variant="secondary" tone="purple" type="button" @click="emit('cancel')">Cancel</Button>
-                <Button variant="primary" tone="purple" type="submit" :disabled="!canSubmit || form.processing" :loading="form.processing">
-                    Post capital sale
-                </Button>
-            </div>
+            <CapitalSaleCreatePaymentNotes
+                :form="form"
+                :account-options="accountOptions"
+                :show-bank-account="showBankAccount"
+                :show-partial-split="showPartialSplit"
+            />
+
+            <Transition name="extras">
+                <CapitalSaleCreateMoreOptions v-if="showMoreOptions" ref="moreOptionsPanel" :form="form" />
+            </Transition>
+
+            <SaleCreateTotalsBar
+                v-model:show-more-options="showMoreOptions"
+                :totals="totals"
+                :show-partial-fields="showPartialSplit"
+                :partial-balanced="splitIsExact"
+                :can-submit="canSubmit"
+                :processing="form.processing"
+                submit-label="Post capital sale"
+                processing-label="Posting..."
+                total-label="Capital sale total"
+                more-options-label="More options (VAT rate)"
+                :show-estimate="false"
+                :show-print="false"
+                cannot-submit-hint="Choose a customer and date, add at least one line with an amount, and check the VAT rate and the cash and bank split to post."
+                @cancel="requestCancel"
+            />
         </form>
     </div>
 </template>
+
+<style scoped>
+/* The More-options panel pops in/out via v-if; without this it would snap
+   instantly and read as a layout jump rather than an intentional toggle. */
+.extras-enter-active,
+.extras-leave-active {
+    transition:
+        opacity 150ms ease,
+        transform 150ms ease;
+}
+.extras-enter-from,
+.extras-leave-to {
+    opacity: 0;
+    transform: translateY(-4px);
+}
+</style>

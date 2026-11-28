@@ -83,7 +83,7 @@ class CapitalPurchaseController extends Controller
                     BranchListFilter::apply(CapitalPurchase::query(), $request)->where('status', '!=', 'cancelled')->toBase()->selectRaw('COALESCE(SUM(total), 0) as total')->value('total')
                 )->toString(),
             ],
-            'suppliers' => Supplier::query()->orderBy('name')->get(['id', 'name', 'tpin']),
+            'suppliers' => Supplier::query()->withCombinedFlag(['id', 'name', 'tpin'])->orderBy('name')->get(),
             // The inter-branch control accounts are posted only by the system
             // (BranchAccounts), so the pickers never offer them.
             'accounts' => BranchAccounts::exclude(Account::query())->orderBy('name')->get(['id', 'code', 'name']),

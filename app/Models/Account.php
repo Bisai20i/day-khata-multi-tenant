@@ -15,10 +15,20 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
-#[Fillable(['account_group_id', 'account_subgroup_id', 'code', 'name', 'name_np', 'phone', 'address', 'parent_account_id'])]
+#[Fillable(['account_group_id', 'account_subgroup_id', 'code', 'name', 'name_np', 'phone', 'address', 'parent_account_id', 'is_combined_party'])]
 class Account extends Model
 {
     use HasFactory;
+
+    /**
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return [
+            'is_combined_party' => 'boolean',
+        ];
+    }
 
     /**
      * Accounts the posting engine looks up by code (CA2 is "Profit & Loss",

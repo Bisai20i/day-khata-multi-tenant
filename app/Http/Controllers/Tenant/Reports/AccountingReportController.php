@@ -15,6 +15,7 @@ use App\Exports\TrialBalanceExport;
 use App\Http\Controllers\Controller;
 use App\Models\Account;
 use App\Models\AccountHead;
+use App\Models\AccountSubgroup;
 use App\Models\CapitalPurchase;
 use App\Models\CapitalSale;
 use App\Models\CompanySetting;
@@ -40,6 +41,8 @@ use App\Support\Hr\StaffStatementData;
 use App\Support\Inventory\StockCosting;
 use App\Support\Money\Money;
 use App\Support\NepaliCalendar;
+use App\Support\Parties\CombinedParty;
+use App\Support\Parties\CombinedPartySummary;
 use App\Support\Reports\BalanceSheetStatement;
 use App\Support\Reports\IncomeStatementStatement;
 use App\Support\Reports\LedgerBook;
@@ -103,6 +106,10 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 class AccountingReportController extends Controller
 {
     private const UNCLASSIFIED = 'Unclassified';
+
+    private const DEBTORS_SUBGROUP = 'Sundry Debtors';
+
+    private const CREDITORS_SUBGROUP = 'Sundry Creditors';
 
     /** Request attribute holding reportProjectId()'s validated result. */
     private const PROJECT_ID_ATTRIBUTE = 'report_project_id';
@@ -219,6 +226,7 @@ class AccountingReportController extends Controller
             'periodCredit' => $data['periodCredit'],
             'entries' => $data['entries'],
             'subLedgerSummary' => $subLedgerSummary,
+            'combinedSummary' => $account ? CombinedPartySummary::build($account, $data) : null,
             'projects' => $this->reportProjectOptions(),
             'projectId' => $projectId,
             'branchReport' => $filter->payload(),
@@ -302,6 +310,7 @@ class AccountingReportController extends Controller
             'subLedgerSummary' => $includeSubAccounts
                 ? SubLedgerSummary::build($account, $fiscalYear, $from, $to, $filter->lineBranchIds(), $projectId)
                 : ['rows' => [], 'total' => null],
+            'combinedSummary' => CombinedPartySummary::build($account, $book),
         ], $book));
 
         return $pdf->stream(LedgerStatement::fileName($account, $fiscalYear, 'pdf'));
@@ -334,6 +343,7 @@ class AccountingReportController extends Controller
                 subLedgerSummary: $includeSubAccounts
                     ? SubLedgerSummary::build($account, $fiscalYear, $from, $to, $filter->lineBranchIds(), $projectId)
                     : ['rows' => [], 'total' => null],
+                combinedSummary: CombinedPartySummary::build($account, $book),
             ),
             LedgerStatement::fileName($account, $fiscalYear, 'xlsx'),
         );
@@ -850,7 +860,10 @@ class AccountingReportController extends Controller
         $excluded = $this->sweepVoucherIds($fiscalYear);
         $opening = $this->openingBalancesByAccount($fiscalYear, $excluded, $from, $lineIds);
         $period = $this->periodTotalsByAccount($fiscalYear, [...$excluded, ...$this->openingVoucherIds($fiscalYear)], $from, $to, $lineIds);
-        $rows = $this->trialBalanceRows($opening, $period, $accountId);
+        $rows = $this->placeCombinedBySign(
+            $this->trialBalanceRows($opening, $period, $accountId),
+            fn (array $row): Money => $row['closingDebit']->minus($row['closingCredit']),
+        );
 
         $columns = null;
         $branchTotals = null;
@@ -1703,7 +1716,12 @@ class AccountingReportController extends Controller
         $lineIds = $filter->lineBranchIds();
 
         $balances = $this->balancesByAccount($fiscalYear, [], null, $to, $lineIds);
-        $rows = $this->accountRows($balances, ['Assets', 'Liabilities', 'Capital']);
+        $combinedIds = CombinedParty::combinedAccountIds();
+        $rows = $this->placeCombinedBySign(
+            $this->accountRows($balances, ['Assets', 'Liabilities', 'Capital'], $combinedIds),
+            fn (array $row): Money => $row['debit']->minus($row['credit']),
+            $combinedIds,
+        );
         $stock = $this->stockPosition($fiscalYear, $to, $filter->effectiveIds(), $lineIds);
         $currentYearEarnings = $this->unsweptProfitAndLoss($balances);
         $stockAdjustment = Money::of($stock['closing'])->minus(Money::of($stock['opening']));
@@ -2658,9 +2676,10 @@ class AccountingReportController extends Controller
      *
      * @param  array<int, Money>  $balances
      * @param  array<int, string>|null  $headNames
+     * @param  list<int>  $alsoAccountIds  Accounts kept even when outside $headNames (combined parties).
      * @return Collection<int, array{account: Account, headName: string, groupName: string, subgroupName: ?string, debit: Money, credit: Money}>
      */
-    private function accountRows(array $balances, ?array $headNames = null): Collection
+    private function accountRows(array $balances, ?array $headNames = null, array $alsoAccountIds = []): Collection
     {
         $accounts = Account::query()
             ->with(['group.accountHead', 'subgroup.accountGroup.accountHead'])
@@ -2672,7 +2691,10 @@ class AccountingReportController extends Controller
                 ->orWhereHas('subgroup.accountGroup.accountHead', fn (Builder $q) => $q->whereIn('name', $headNames))
                 ->orWhere(fn (Builder $orphan) => $orphan
                     ->whereDoesntHave('group.accountHead')
-                    ->whereDoesntHave('subgroup.accountGroup.accountHead'))))
+                    ->whereDoesntHave('subgroup.accountGroup.accountHead'))
+                // Combined parties are placed by net sign afterwards, so they
+                // must not be lost to this head filter whatever their own head.
+                ->when($alsoAccountIds !== [], fn (Builder $any) => $any->orWhereIn('id', $alsoAccountIds))))
             ->get();
 
         $rows = collect();
@@ -3080,6 +3102,66 @@ class AccountingReportController extends Controller
         }
 
         return ['headName' => $head->name, 'groupName' => $group->name, 'subgroupName' => $account->subgroup?->name];
+    }
+
+    /**
+     * Net-sign placement of combined (customer + supplier) accounts: a combined
+     * account whose net (debit - credit, from $netOf) is positive is filed
+     * under Sundry Debtors (with that subgroup's own group and head), a
+     * negative one under Sundry Creditors, so the two lines tie to the
+     * Debtors / Creditors reports and the dashboard. A net of exactly zero, or
+     * an account already filed in the target subgroup, keeps its own
+     * classification; an unresolvable target subgroup leaves the row alone.
+     * Only the row's classification changes (never its amounts), so every
+     * total is unaffected and the account appears exactly once. With no
+     * combined account the rows pass through untouched.
+     *
+     * @param  Collection<int, array<string, mixed>>  $rows
+     * @param  callable(array<string, mixed>): Money  $netOf
+     * @param  list<int>|null  $combinedIds  Pre-fetched ids; null looks them up.
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function placeCombinedBySign(Collection $rows, callable $netOf, ?array $combinedIds = null): Collection
+    {
+        $combinedIds ??= CombinedParty::combinedAccountIds();
+
+        if ($combinedIds === []) {
+            return $rows;
+        }
+
+        $combined = array_flip($combinedIds);
+        $targets = AccountSubgroup::query()
+            ->with('accountGroup.accountHead')
+            ->whereIn('name', [self::DEBTORS_SUBGROUP, self::CREDITORS_SUBGROUP])
+            ->orderBy('id')
+            ->get()
+            ->filter(fn (AccountSubgroup $subgroup): bool => $subgroup->accountGroup?->accountHead !== null)
+            ->unique('name')
+            ->keyBy('name');
+
+        return $rows->map(function (array $row) use ($combined, $netOf, $targets): array {
+            if (! isset($combined[$row['account']->id])) {
+                return $row;
+            }
+
+            $targetName = match (CombinedParty::sideOf($netOf($row))) {
+                CombinedParty::RECEIVABLE => self::DEBTORS_SUBGROUP,
+                CombinedParty::PAYABLE => self::CREDITORS_SUBGROUP,
+                default => null,
+            };
+            $target = $targetName === null ? null : $targets->get($targetName);
+
+            if ($target === null || ($row['subgroupName'] === $targetName && $row['headName'] !== self::UNCLASSIFIED)) {
+                return $row;
+            }
+
+            return [
+                ...$row,
+                'headName' => $target->accountGroup->accountHead->name,
+                'groupName' => $target->accountGroup->name,
+                'subgroupName' => $target->name,
+            ];
+        });
     }
 
     /**

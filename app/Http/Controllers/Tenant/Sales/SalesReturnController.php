@@ -108,7 +108,7 @@ class SalesReturnController extends Controller
             'saleSearch' => $request->filled('sale_search') ? trim($request->string('sale_search')->toString()) : '',
             'sales' => $this->salePicker($request),
             'selectedSale' => Inertia::optional(fn () => $this->selectedSale($request)),
-            'customers' => Customer::query()->orderBy('name')->get(['id', 'name']),
+            'customers' => Customer::query()->withCombinedFlag(['id', 'name'])->orderBy('name')->get(),
             // Unlinked returns (C7 "returns without a bill") price a line
             // the same way a fresh sale would, so the form needs the same
             // item picker Sales/Create.vue gets.
@@ -240,6 +240,9 @@ class SalesReturnController extends Controller
             'refund_cash_amount' => ['nullable', 'decimal:0,2', 'min:0'],
             'refund_bank_amount' => ['nullable', 'decimal:0,2', 'min:0'],
             'expected_total' => ['nullable', 'string'],
+            // Records the return like a PAN / non-VAT sale: no VAT reversed,
+            // every line non-taxable (SalesReturn::postUnlinked()).
+            'non_taxable' => ['sometimes', 'boolean'],
             'lines' => ['required', 'array', 'min:1'],
             'lines.*.item_id' => ['required', 'exists:items,id'],
             'lines.*.item_unit_id' => ['nullable', 'integer', 'exists:item_units,id'],
@@ -250,9 +253,10 @@ class SalesReturnController extends Controller
 
         try {
             SalesReturn::postUnlinked(
-                Arr::except($data, ['lines']),
+                Arr::except($data, ['lines', 'non_taxable']),
                 $data['lines'],
                 $request->user(),
+                filter_var($data['non_taxable'] ?? false, FILTER_VALIDATE_BOOLEAN),
             );
         } catch (InvalidArgumentException|AuthorizationException $e) {
             return $this->failed($e);

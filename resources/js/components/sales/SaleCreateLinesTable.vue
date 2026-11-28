@@ -22,12 +22,41 @@ const props = defineProps({
     selectItem: { type: Function, required: true },
     selectUnit: { type: Function, required: true },
     applyMrp: { type: Function, required: true },
+    // Same switches as SaleCreateStagingRow: quotations store a flat rupee
+    // line discount and a strictly positive quantity.
+    allowPercentDiscount: { type: Boolean, default: true },
+    allowNegativeQuantity: { type: Boolean, default: true },
+    // What the lines belong to, for the heading and hints ("bill", "quotation").
+    documentLabel: { type: String, default: 'bill' },
+    // Opt-in extras (quotations), all off by default so the sale's markup and
+    // behaviour are untouched: showLineErrors shows the server's
+    // `lines.N.discount` error, flags invalid fields (aria-invalid, red
+    // border) and announces every line error as an alert; scrollable scrolls the grid sideways on a narrow screen;
+    // blockEnterSubmit stops Enter in an item search with nothing highlighted
+    // from submitting the form.
+    showLineErrors: { type: Boolean, default: false },
+    scrollable: { type: Boolean, default: false },
+    blockEnterSubmit: { type: Boolean, default: false },
 });
 
 defineEmits(['remove']);
 
 // "Stock (this branch):" in a multi-branch company, plain "Stock:" otherwise.
 const { withStockScope } = useStockScopeLabel();
+
+// Narrow screens (opt-in): the grids keep this width and the wrapper scrolls.
+const scrollClass = computed(() => {
+    if (!props.scrollable) return undefined;
+
+    return props.showLineExtras ? 'min-w-[58rem]' : 'min-w-[46rem]';
+});
+
+/** Stops Enter in an item search box submitting the form (opt-in). */
+function onItemEnter(event) {
+    if (props.blockEnterSubmit && event.target?.tagName === 'INPUT') {
+        event.preventDefault();
+    }
+}
 
 const lineGridColumns = computed(() =>
     props.showLineExtras
@@ -74,17 +103,18 @@ function onLineEnter(index, field) {
         <div class="my-4 border-t border-border" />
 
         <div class="mb-3 flex items-center gap-1.5">
-            <span class="text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">On this bill</span>
+            <span class="text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">On this {{ documentLabel }}</span>
             <span class="bg-primary-tint px-2 py-0.5 text-[11px] font-bold text-primary">{{ lines.length }}</span>
         </div>
 
         <p v-if="lines.length === 0" class="py-6 text-center text-sm text-text-faint">
-            No items yet. Search or scan an item above, enter quantity and rate, then press "Add item" (or Enter) to put it on the bill.
+            No items yet. Search or scan an item above, enter quantity and rate, then press "Add item" (or Enter) to put it on the {{ documentLabel }}.
         </p>
 
-        <div v-else ref="linesEl">
+        <div v-else ref="linesEl" :class="scrollable ? '-mx-1 overflow-x-auto px-1' : undefined">
             <div
                 class="mb-2 grid gap-2 text-[10px] font-bold tracking-[.8px] text-text-muted uppercase transition-[grid-template-columns] duration-150"
+                :class="scrollClass"
                 :style="{ gridTemplateColumns: lineGridColumns }"
             >
                 <span>Item</span>
@@ -104,11 +134,13 @@ function onLineEnter(index, field) {
                 v-for="(line, index) in lines"
                 :key="index"
                 class="mb-2 grid items-start gap-2 transition-[grid-template-columns] duration-150"
+                :class="scrollClass"
                 :style="{ gridTemplateColumns: lineGridColumns }"
             >
-                <div>
+                <div @keydown.enter="onItemEnter">
                     <Combobox
                         :model-value="line.item_id"
+                        :aria-label="`Item for line ${index + 1}`"
                         :options="itemOptions"
                         placeholder="Select item"
                         @update:model-value="(v) => selectItem(line, v)"
@@ -143,7 +175,7 @@ function onLineEnter(index, field) {
                             </template>
                         </span>
                     </p>
-                    <p v-if="errors[`lines.${index}.item_id`]" class="mt-1 text-xs text-danger">
+                    <p v-if="errors[`lines.${index}.item_id`]" class="mt-1 text-xs text-danger" :role="showLineErrors ? 'alert' : undefined">
                         {{ errors[`lines.${index}.item_id`] }}
                     </p>
                 </div>
@@ -151,25 +183,30 @@ function onLineEnter(index, field) {
                     <Select
                         v-if="itemsById[line.item_id]?.units?.length"
                         :model-value="line.item_unit_id"
+                        :aria-label="`Unit for line ${index + 1}`"
                         :options="unitOptionsFor(itemsById[line.item_id])"
                         @update:model-value="(v) => selectUnit(line, v)"
                     />
                     <span v-else class="block pt-2 text-xs text-text-muted">{{ itemsById[line.item_id]?.unit ?? '-' }}</span>
                 </div>
-                <!-- No min="0": a negative quantity is a valid in-bill
+                <!-- No min by default: a negative quantity is a valid in-bill
                      return/adjustment line (see SaleController::store()'s
-                     validation comment). -->
+                     validation comment). A document that cannot carry one
+                     (a quotation) turns allowNegativeQuantity off. -->
                 <div :data-line-field="`quantity-${index}`">
                     <Input
                         v-model="line.quantity"
+                        :aria-label="`Quantity for line ${index + 1}`"
+                        :aria-invalid="showLineErrors && errors[`lines.${index}.quantity`] ? 'true' : undefined"
                         class="text-right"
                         type="number"
+                        :min="allowNegativeQuantity ? undefined : 0"
                         step="0.0001"
                         placeholder="0"
                         required
                         @keydown.enter.prevent="onLineEnter(index, 'quantity')"
                     />
-                    <p v-if="errors[`lines.${index}.quantity`]" class="mt-1 text-xs text-danger">
+                    <p v-if="errors[`lines.${index}.quantity`]" class="mt-1 text-xs text-danger" :role="showLineErrors ? 'alert' : undefined">
                         {{ errors[`lines.${index}.quantity`] }}
                     </p>
                 </div>
@@ -213,6 +250,8 @@ function onLineEnter(index, field) {
                 <div :data-line-field="`rate-${index}`">
                     <Input
                         v-model="line.rate"
+                        :aria-label="`Rate for line ${index + 1}`"
+                        :aria-invalid="showLineErrors && errors[`lines.${index}.rate`] ? 'true' : undefined"
                         class="text-right"
                         type="number"
                         min="0"
@@ -221,13 +260,15 @@ function onLineEnter(index, field) {
                         required
                         @keydown.enter.prevent="onLineEnter(index, 'rate')"
                     />
-                    <p v-if="errors[`lines.${index}.rate`]" class="mt-1 text-xs text-danger">
+                    <p v-if="errors[`lines.${index}.rate`]" class="mt-1 text-xs text-danger" :role="showLineErrors ? 'alert' : undefined">
                         {{ errors[`lines.${index}.rate`] }}
                     </p>
                 </div>
                 <div :data-line-field="`discount-${index}`">
                     <Input
                         v-model="line.discount"
+                        :aria-label="`Discount for line ${index + 1}`"
+                        :aria-invalid="showLineErrors && errors[`lines.${index}.discount`] ? 'true' : undefined"
                         class="text-right"
                         type="number"
                         min="0"
@@ -236,7 +277,7 @@ function onLineEnter(index, field) {
                         :placeholder="line.discount_type === 'percentage' ? '%' : 'Rs'"
                         @keydown.enter.prevent="onLineEnter(index, 'discount')"
                     >
-                        <template #addon>
+                        <template v-if="allowPercentDiscount" #addon>
                             <button
                                 type="button"
                                 class="flex h-9 w-9 shrink-0 items-center justify-center text-[10px] font-bold text-text-muted hover:text-primary"
@@ -248,6 +289,9 @@ function onLineEnter(index, field) {
                             </button>
                         </template>
                     </Input>
+                    <p v-if="showLineErrors && errors[`lines.${index}.discount`]" class="mt-1 text-xs text-danger" role="alert">
+                        {{ errors[`lines.${index}.discount`] }}
+                    </p>
                 </div>
                 <span class="block pt-2 text-right text-[13px] font-semibold text-text-strong">
                     {{ lineTotal(index) === null ? '-' : formatMoney(lineTotal(index)) }}
@@ -255,7 +299,7 @@ function onLineEnter(index, field) {
                 <button
                     type="button"
                     class="mt-2 flex h-7 w-7 items-center justify-center text-text-muted transition-colors duration-150 hover:text-danger"
-                    :aria-label="`Remove ${itemsById[line.item_id]?.name ?? 'item'} (line ${index + 1}) from bill`"
+                    :aria-label="`Remove ${itemsById[line.item_id]?.name ?? 'item'} (line ${index + 1}) from ${documentLabel}`"
                     :title="`Remove line ${index + 1}`"
                     @click="$emit('remove', index)"
                 >

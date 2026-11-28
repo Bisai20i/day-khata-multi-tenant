@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { Plus } from '@lucide/vue';
 import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
@@ -22,9 +22,26 @@ const props = defineProps({
     selectItem: { type: Function, required: true },
     selectUnit: { type: Function, required: true },
     applyMrp: { type: Function, required: true },
+    // False for documents that only store a flat rupee line discount
+    // (quotations): hides the %/Rs switch so a percentage can never be typed.
+    allowPercentDiscount: { type: Boolean, default: true },
+    // False for documents that cannot carry a negative quantity (quotations).
+    allowNegativeQuantity: { type: Boolean, default: true },
+    // False where the "+" quick-add item modal is not wired up.
+    allowAddItem: { type: Boolean, default: true },
+    // Opt-in (quotations): scroll the entry row sideways on a narrow screen
+    // instead of letting it overflow. Off by default so the sale's markup and
+    // focus rings are untouched.
+    scrollable: { type: Boolean, default: false },
+    // Opt-in (quotations): Enter in the item search with nothing highlighted
+    // must not submit the whole form. A highlighted option is still selected
+    // (reka handles and stops that Enter itself).
+    blockEnterSubmit: { type: Boolean, default: false },
 });
 
-const emit = defineEmits(['add', 'add-item']);
+// 'dirty-change' (boolean) is only listened to by documents that warn about an
+// unadded item (quotations); the sale ignores it.
+const emit = defineEmits(['add', 'add-item', 'dirty-change']);
 
 const { can } = usePermissions();
 
@@ -54,6 +71,19 @@ function applyStagingMrp(mrp) {
 
 function toggleStagingDiscountType() {
     toggleDiscountTypeOn(stagingLine.value);
+}
+
+/** True while an item or quantity is typed but not yet added to the document. */
+const isStagingDirty = computed(() => !!stagingLine.value.item_id || stagingLine.value.quantity !== '');
+watch(isStagingDirty, (dirty) => emit('dirty-change', dirty));
+// Leaving with an item still typed must not leave the parent believing it is.
+onBeforeUnmount(() => emit('dirty-change', false));
+
+/** Stops Enter in the item search box submitting the form (opt-in). */
+function onItemEnter(event) {
+    if (props.blockEnterSubmit && event.target?.tagName === 'INPUT') {
+        event.preventDefault();
+    }
 }
 
 /** Item + quantity is enough to commit a line; everything else can stay blank. */
@@ -87,6 +117,7 @@ function onStagingEnter(field) {
 
     addStagingLine();
 }
+
 function stage(itemId, unitId = '') {
     props.selectItem(stagingLine.value, itemId);
     if (unitId !== '' && unitId !== null) {
@@ -99,9 +130,9 @@ defineExpose({ stage });
 </script>
 
 <template>
-    <div>
-        <div ref="stagingLineEl" class="grid grid-cols-[2.2fr_1fr_0.8fr_1fr_1.2fr] items-end gap-3">
-            <div ref="stagingItemEl">
+    <div :class="scrollable ? '-m-1 overflow-x-auto p-1' : undefined">
+        <div ref="stagingLineEl" class="grid grid-cols-[2.2fr_1fr_0.8fr_1fr_1.2fr] items-end gap-3" :class="scrollable ? 'min-w-[44rem]' : undefined">
+            <div ref="stagingItemEl" @keydown.enter="onItemEnter">
                 <Label class="mb-1">Item or scan barcode</Label>
                 <Combobox
                     :model-value="stagingLine.item_id"
@@ -109,7 +140,7 @@ defineExpose({ stage });
                     placeholder="Search or scan barcode"
                     @update:model-value="selectStagingItem"
                 >
-                    <template v-if="can('items.create')" #addon>
+                    <template v-if="allowAddItem && can('items.create')" #addon>
                         <button
                             type="button"
                             class="flex items-center justify-center text-text-muted hover:text-primary"
@@ -137,6 +168,7 @@ defineExpose({ stage });
                 <Input
                     v-model="stagingLine.quantity"
                     type="number"
+                    :min="allowNegativeQuantity ? undefined : 0"
                     step="0.0001"
                     placeholder="0"
                     @keydown.enter.prevent="onStagingEnter('quantity')"
@@ -165,7 +197,7 @@ defineExpose({ stage });
                         :placeholder="stagingLine.discount_type === 'percentage' ? '%' : 'Rs'"
                         @keydown.enter.prevent="onStagingEnter('discount')"
                     >
-                        <template #addon>
+                        <template v-if="allowPercentDiscount" #addon>
                             <button
                                 type="button"
                                 class="flex h-9 w-9 shrink-0 items-center justify-center text-[10px] font-bold text-text-muted hover:text-primary"
@@ -185,7 +217,7 @@ defineExpose({ stage });
         </div>
 
         <Transition name="extras">
-            <div v-if="showLineExtras" class="mt-3 grid grid-cols-2 gap-3 sm:[grid-template-columns:2.2fr_1fr_0.8fr_1fr_1.2fr]">
+            <div v-if="showLineExtras" class="mt-3 grid grid-cols-2 gap-3 sm:[grid-template-columns:2.2fr_1fr_0.8fr_1fr_1.2fr]" :class="scrollable ? 'min-w-[44rem]' : undefined">
                 <div class="sm:col-start-3">
                     <Label class="mb-1">Bonus</Label>
                     <Input

@@ -96,7 +96,7 @@ class PurchaseController extends Controller
             // (CONTRACTS C5); the page hides it for everyone else rather
             // than offering a 403.
             'canCancel' => (bool) $request->user()?->can('purchases.cancel'),
-            'suppliers' => Supplier::query()->orderBy('name')->get(['id', 'name', 'mobile_no', 'is_vat_registered', 'area_id']),
+            'suppliers' => Supplier::query()->withCombinedFlag(['id', 'name', 'mobile_no', 'is_vat_registered', 'area_id'])->orderBy('name')->get(),
             'areas' => Area::options(),
             // Inactive items are deliberately withheld: an item that has been
             // retired must not be purchasable again from the form, and showing

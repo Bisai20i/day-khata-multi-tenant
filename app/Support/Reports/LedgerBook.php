@@ -119,6 +119,7 @@ final class LedgerBook
             $row = [
                 'date' => $voucher->date->toDateString(),
                 'dateBs' => NepaliCalendar::formatBs($voucher->date),
+                'voucherId' => (int) $voucher->id,
                 'voucherType' => $voucher->voucher_type->value,
                 'voucherNumber' => $voucher->displayNumber(),
                 'narration' => $lineNarration === null && $subAccountTag === '' ? null : $lineNarration.$subAccountTag,

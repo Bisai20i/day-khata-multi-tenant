@@ -55,7 +55,7 @@ class FixedAssetController extends Controller
             // less the inter-branch control accounts only the system posts
             // (BranchAccounts).
             'accounts' => BranchAccounts::exclude(Account::query())->orderBy('name')->get(['id', 'code', 'name']),
-            'suppliers' => Supplier::query()->orderBy('name')->get(['id', 'name']),
+            'suppliers' => Supplier::query()->withCombinedFlag(['id', 'name'])->orderBy('name')->get(),
             'pools' => collect(DepreciationPool::cases())->map(fn (DepreciationPool $pool) => [
                 'value' => $pool->value,
                 'label' => $pool->value,

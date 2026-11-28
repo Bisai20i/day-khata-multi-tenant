@@ -39,6 +39,7 @@ class LedgerExport implements FromCollection, ShouldAutoSize, WithColumnFormatti
      * @param  string|null  $periodLabel  Printable period, else null (no heading row)
      * @param  string|null  $projectLabel  "CODE - Name" of the project filter, else null (no heading row)
      * @param  array{rows: list<array<string, mixed>>, total: array<string, mixed>|null}  $subLedgerSummary  SubLedgerSummary::build() result; an empty `rows` writes no block
+     * @param  array<string, mixed>|null  $combinedSummary  CombinedPartySummary::build() result (decimal strings); null (not a combined party) writes no block
      */
     public function __construct(
         private readonly array $entries,
@@ -53,6 +54,7 @@ class LedgerExport implements FromCollection, ShouldAutoSize, WithColumnFormatti
         private readonly ?string $periodLabel = null,
         private readonly ?string $projectLabel = null,
         private readonly array $subLedgerSummary = ['rows' => [], 'total' => null],
+        private readonly ?array $combinedSummary = null,
     ) {}
 
     public function collection(): Collection
@@ -84,7 +86,77 @@ class LedgerExport implements FromCollection, ShouldAutoSize, WithColumnFormatti
             $rows->push($row);
         }
 
+        foreach ($this->combinedSummaryRows() as $row) {
+            $rows->push($row);
+        }
+
         return $rows;
+    }
+
+    /**
+     * The customer and supplier summary block of a combined party, as the page
+     * and the PDF show it: a blank row, the title, then label / amount rows. The
+     * label sits in the Particulars column (E) and the amount in the ledger's
+     * Balance column (J, number formatted) with its Receivable / Payable word in
+     * K. Empty when the account is not a combined party.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function combinedSummaryRows(): array
+    {
+        $summary = $this->combinedSummary;
+
+        // The block's columns line up under the full eleven-column ledger.
+        if (empty($summary) || ! $this->showsParticulars()) {
+            return [];
+        }
+
+        $rows = [
+            $this->rawRow(array_fill(0, 11, '')),
+            $this->rawRow(['', '', '', '', 'Customer & supplier summary', '', '', '', '', '', ''], bold: true),
+        ];
+
+        $opening = Money::of((string) $summary['opening_net']);
+
+        if (! $opening->isZero()) {
+            $rows[] = $this->combinedSummaryCells('Opening Balance', $opening->abs()->toFloat(), $opening->isNegative() ? 'Payable' : 'Receivable');
+        }
+
+        $lines = [
+            'Total Receivable (Sales) - Dr' => 'total_receivable',
+            'Less: Sales Returns - Cr' => 'sales_returns',
+            'Total Payable (Purchases) - Cr' => 'total_payable',
+            'Less: Purchase Returns - Dr' => 'purchase_returns',
+            'Settlements / Adjustments - Dr' => 'settlements_dr',
+            'Settlements / Adjustments - Cr' => 'settlements_cr',
+        ];
+
+        foreach ($lines as $label => $key) {
+            $rows[] = $this->combinedSummaryCells($label, Money::of((string) $summary[$key])->toFloat());
+        }
+
+        $net = Money::of((string) $summary['net']);
+        $sideWord = match ($summary['side'] ?? null) {
+            'receivable' => 'Receivable',
+            'payable' => 'Payable',
+            default => 'Settled',
+        };
+
+        $rows[] = $this->combinedSummaryCells('Net Outstanding', $net->isZero() ? '' : $net->abs()->toFloat(), $sideWord, bold: true);
+
+        if (($summary['footing_ok'] ?? null) === false) {
+            $rows[] = $this->rawRow(['', '', '', '', 'Summary does not foot with the ledger totals - please review.', '', '', '', '', '', ''], bold: true);
+        }
+
+        return $rows;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function combinedSummaryCells(string $label, string|float $amount, string $word = '', bool $bold = false): array
+    {
+        return $this->rawRow(['', '', '', '', $label, '', '', '', '', $amount, $word], bold: $bold);
     }
 
     /**

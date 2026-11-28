@@ -27,7 +27,13 @@ const props = defineProps({
 
 const emit = defineEmits(['cancel', 'posted']);
 
-const customerOptions = computed(() => props.customers.map((c) => ({ value: c.id, label: c.name })));
+const customerOptions = computed(() => props.customers.map((c) => ({
+    value: c.id,
+    label: c.name,
+    // A customer whose ledger account is shared with a supplier.
+    meta: c.is_combined ? 'Both' : undefined,
+    metaClass: 'text-primary',
+})));
 const accountOptions = computed(() =>
     props.accounts.map((account) => ({
         value: account.id,

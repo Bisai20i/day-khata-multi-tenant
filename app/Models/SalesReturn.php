@@ -393,6 +393,8 @@ class SalesReturn extends Model
 
             $prepared = static::prepareLines($sale, $lines);
 
+            static::assertComponentsSumToTotal($prepared['taxable'], $prepared['nontaxable'], $prepared['vat'], $prepared['roundOff'], $prepared['total']);
+
             if (isset($data['expected_total']) && $data['expected_total'] !== ''
                 && ! $prepared['total']->isEqualTo(Money::of($data['expected_total']))) {
                 throw new InvalidArgumentException('The credit note total changed. Please review it before saving.');
@@ -491,12 +493,18 @@ class SalesReturn extends Model
      * Goods only ever move INTO stock on a return, so - unlike a sale -
      * there is no negative-stock check to make.
      *
+     * `$nonTaxable` records the return the way a PAN sale is recorded: the
+     * calculator's `force_non_taxable` zeroes the VAT rate and marks every
+     * line non-taxable, so no VAT is reversed (no LIA20 debit), the whole
+     * amount lands in `nontaxable_amount`, `vat_rate` is stored as 0 and
+     * every return line is stored with `vatable` false.
+     *
      * @param  array{customer_id: int, date: string, reason?: string|null, store_id?: int|null, branch_id?: int|null, project_id?: int|null, refund_account_id?: int|null, refund_cash_amount?: string|null, refund_bank_amount?: string|null, expected_total?: string|null}  $data
      * @param  array<int, array{item_id: int, item_unit_id?: int|null, quantity: string|float, rate: string|float, bonus_quantity?: string|float}>  $lines
      */
-    public static function postUnlinked(array $data, array $lines, User $actor): self
+    public static function postUnlinked(array $data, array $lines, User $actor, bool $nonTaxable = false): self
     {
-        return DB::transaction(function () use ($data, $lines, $actor) {
+        return DB::transaction(function () use ($data, $lines, $actor, $nonTaxable) {
             $customer = Customer::findOrFail($data['customer_id']);
             $date = static::validatedUnlinkedDate($data['date'], $actor);
             // No parent to inherit from: placed like a fresh sale.
@@ -515,8 +523,11 @@ class SalesReturn extends Model
 
             $totals = DocumentCalculator::calculate($calculatorLines, [
                 'vat_rate' => $settings->default_vat_rate,
+                'force_non_taxable' => $nonTaxable,
                 'expected_total' => $data['expected_total'] ?? null,
             ]);
+
+            static::assertComponentsSumToTotal($totals->taxableAmount, $totals->nontaxableAmount, $totals->vatAmount, $totals->roundOff, $totals->total);
 
             // Under the item locks taken above, before the voucher takes the
             // fiscal year (MC3/MC8).
@@ -727,6 +738,30 @@ class SalesReturn extends Model
     }
 
     /**
+     * Defensive guard run before a return is persisted or posted: the
+     * credit note's components must add up to its total to the paisa. The
+     * computations already build the total from these very parts, so this
+     * never fires in practice; if it ever does, refusing the return beats
+     * posting a voucher whose header and ledger disagree.
+     */
+    private static function assertComponentsSumToTotal(Money $taxable, Money $nontaxable, Money $vat, Money $roundOff, Money $total): void
+    {
+        $sum = $taxable->plus($nontaxable)->plus($vat)->plus($roundOff);
+
+        if (! $sum->isEqualTo($total)) {
+            throw new InvalidArgumentException(sprintf(
+                'The credit note does not add up: taxable %s + non-taxable %s + VAT %s + round off %s = %s, but the total is %s.',
+                $taxable->toString(),
+                $nontaxable->toString(),
+                $vat->toString(),
+                $roundOff->toString(),
+                $sum->toString(),
+                $total->toString(),
+            ));
+        }
+    }
+
+    /**
      * Approves a 'pending' request(): NOW it posts, exactly what post()
      * itself does in one step for a direct return - a journal voucher, one
      * ItemStockMovement per line that moved stock on the way out, and the
@@ -775,6 +810,8 @@ class SalesReturn extends Model
                     'net' => Money::of($line->net_amount),
                 ])->all(),
             ];
+
+            static::assertComponentsSumToTotal($prepared['taxable'], $prepared['nontaxable'], $prepared['vat'], $prepared['roundOff'], $prepared['total']);
 
             $movedStock = static::saleLinesThatMovedStock($storedLines->pluck('sale_line_id')->all());
             static::lockReturnedItems($storedLines

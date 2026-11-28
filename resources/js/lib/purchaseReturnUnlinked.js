@@ -4,6 +4,8 @@
  * component state.
  */
 
+import { formatQuantity } from './money.js';
+
 /** A blank line: no item, base unit, no rate (valued at average cost). */
 export function blankUnlinkedLine() {
     return { item_id: null, item_unit_id: null, quantity: '', rate: '' };
@@ -12,6 +14,21 @@ export function blankUnlinkedLine() {
 /** A line the server should price: it names an item and a non-zero quantity. */
 export function isFilledUnlinkedLine(line) {
     return !!line.item_id && line.quantity !== '' && line.quantity !== null && line.quantity !== '0';
+}
+
+/**
+ * What a COMMITTED line still lacks before it can be priced and posted, or null
+ * when it is complete. Same rule as isFilledUnlinkedLine; a blank rate is legal
+ * (the line is valued at the item's average cost), so rate is never checked.
+ *
+ * @returns {?string}
+ */
+export function unlinkedLineHint(line) {
+    if (isFilledUnlinkedLine(line)) {
+        return null;
+    }
+
+    return line.item_id ? 'Enter a quantity' : 'Pick an item';
 }
 
 /**
@@ -64,4 +81,78 @@ export function unlinkedQuoteQuery(header, lines) {
     });
 
     return params.toString();
+}
+
+/** Text of the base-unit choice, also the unit select's placeholder (value null). */
+export function unlinkedBaseUnitLabel(item) {
+    return item?.unit ? `${item.unit} (base)` : 'Base unit';
+}
+
+/**
+ * Unit choices of a line: the item's base unit first (no item_unit_id, factor
+ * 1), then its alternate units with their conversion factor.
+ *
+ * @param {?{ unit: string, units?: Array<{ id: number, name: string, conversion_factor: string }> }} item
+ * @returns {Array<{ value: ?number, label: string }>}
+ */
+export function unlinkedUnitOptions(item) {
+    if (!item) {
+        return [];
+    }
+
+    return [
+        { value: null, label: unlinkedBaseUnitLabel(item) },
+        ...(item.units ?? []).map((unit) => ({ value: unit.id, label: `${unit.name} (x${formatQuantity(unit.conversion_factor)})` })),
+    ];
+}
+
+/**
+ * The first reason Save is off, in the same order the form's canSubmit checks
+ * its conditions (pricing, total, reason, cash + bank split, incomplete rows),
+ * so the screen-reader hint beside the disabled button always names the first
+ * blocker rather than only the last one.
+ *
+ * @param {{
+ *   quoting: boolean,
+ *   hasTotal: boolean,
+ *   quoteError: ?string,
+ *   incompleteMessage: string,
+ *   reasonFilled: boolean,
+ *   splitError: ?string,
+ * }} state
+ * @returns {?string} null when nothing blocks Save
+ */
+export function unlinkedBlockedHint({ quoting, hasTotal, quoteError, incompleteMessage, reasonFilled, splitError }) {
+    if (quoting) {
+        return 'Working out the total...';
+    }
+
+    if (!hasTotal) {
+        return incompleteMessage || quoteError || 'Add an item and a quantity to see the total.';
+    }
+
+    if (!reasonFilled) {
+        return 'Enter the reason for the return to save.';
+    }
+
+    if (splitError) {
+        return splitError;
+    }
+
+    return incompleteMessage || null;
+}
+
+/**
+ * Bring a refused post's message into view: the banner when there is one,
+ * otherwise the first visible field error (`[role="alert"]`) inside `root`.
+ * Null-safe, and honours the reduced-motion preference.
+ *
+ * @param {?Element} banner
+ * @param {?Element} root
+ */
+export function scrollToServerError(banner, root) {
+    const target = banner ?? root?.querySelector?.('[role="alert"]') ?? null;
+    const reduceMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    target?.scrollIntoView?.({ block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
 }

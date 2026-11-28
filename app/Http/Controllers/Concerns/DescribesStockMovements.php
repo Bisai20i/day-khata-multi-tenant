@@ -70,7 +70,7 @@ trait DescribesStockMovements
             StockMovementType::Purchase => 'Purchase',
             StockMovementType::Sale => 'Sale',
             StockMovementType::PurchaseReturn => 'Purchase Return',
-            StockMovementType::SaleReturn => 'Sale Return',
+            StockMovementType::SaleReturn => 'Sales Return',
             StockMovementType::Opening => 'Opening',
             StockMovementType::AdjustmentIn => 'Adjustment In',
             StockMovementType::AdjustmentOut => 'Adjustment Out',

@@ -22,6 +22,7 @@ use App\Support\Branches\BranchStock;
 use App\Support\Inventory\StockCosting;
 use App\Support\Money\Money;
 use App\Support\Money\Quantity;
+use App\Support\Parties\CombinedParty;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Carbon\Carbon;
@@ -209,11 +210,11 @@ class DashboardController extends Controller
         }
 
         if ($can('receivables_reports.view')) {
-            $kpis['debtors'] = $this->subgroupBalance($filter, 'Sundry Debtors', $fiscalYear, creditNormal: false)->toString();
+            $kpis['debtors'] = $this->subgroupBalance($filter, 'Sundry Debtors', $fiscalYear, creditNormal: false, splitCombined: true)->toString();
         }
 
         if ($can('payables_reports.view')) {
-            $kpis['creditors'] = $this->subgroupBalance($filter, 'Sundry Creditors', $fiscalYear, creditNormal: true)->toString();
+            $kpis['creditors'] = $this->subgroupBalance($filter, 'Sundry Creditors', $fiscalYear, creditNormal: true, splitCombined: true)->toString();
         }
 
         if ($can('tax_reports.view')) {
@@ -595,19 +596,60 @@ class DashboardController extends Controller
      * liability-side subgroups, where a credit balance is the normal,
      * positive-looking one.
      */
-    private function subgroupBalance(BranchFilter $filter, string $subgroupName, ?FiscalYear $fiscalYear, bool $creditNormal): Money
+    private function subgroupBalance(BranchFilter $filter, string $subgroupName, ?FiscalYear $fiscalYear, bool $creditNormal, bool $splitCombined = false): Money
     {
         if ($fiscalYear === null) {
             return Money::zero();
         }
 
+        // Combined (customer + supplier) accounts are placed by the sign of
+        // their own net, not by subgroup: they leave the subgroup sum and
+        // each one is added back to the side its net falls on. With none
+        // flagged this is exactly the plain subgroup sum.
+        $combinedIds = $splitCombined ? CombinedParty::combinedAccountIds() : [];
+
         $net = $this->ledgerNet(
             $filter,
-            JournalVoucherLine::query()->whereHas('account.subgroup', fn ($query) => $query->where('name', $subgroupName)),
+            JournalVoucherLine::query()
+                ->whereHas('account.subgroup', fn ($query) => $query->where('name', $subgroupName))
+                ->when($combinedIds !== [], fn ($query) => $query->whereNotIn('account_id', $combinedIds)),
             $fiscalYear,
         );
+        $balance = $creditNormal ? $net->negated() : $net;
 
-        return $creditNormal ? $net->negated() : $net;
+        foreach ($this->combinedNets($filter, $fiscalYear, $combinedIds) as $combinedNet) {
+            $onThisSide = $creditNormal ? $combinedNet->negated() : $combinedNet;
+
+            if ($onThisSide->isPositive()) {
+                $balance = $balance->plus($onThisSide);
+            }
+        }
+
+        return $balance;
+    }
+
+    /**
+     * Net (debit - credit) per combined account for one fiscal year, under
+     * the same branch narrowing as ledgerNet().
+     *
+     * @param  list<int>  $combinedIds
+     * @return array<int, Money>
+     */
+    private function combinedNets(BranchFilter $filter, FiscalYear $fiscalYear, array $combinedIds): array
+    {
+        if ($combinedIds === []) {
+            return [];
+        }
+
+        $rows = $filter->applyToLines(JournalVoucherLine::query()->whereIn('account_id', $combinedIds))
+            ->whereHas('journalVoucher', fn ($voucher) => $voucher->where('fiscal_year_id', $fiscalYear->id))
+            ->groupBy('account_id')
+            ->selectRaw(
+                'account_id, COALESCE(SUM('.$this->scaledMoney('debit').'), 0) - COALESCE(SUM('.$this->scaledMoney('credit').'), 0) as net_scaled'
+            )
+            ->pluck('net_scaled', 'account_id');
+
+        return $rows->map(fn ($scaled): Money => $this->fromScaled($scaled))->all();
     }
 
     /**

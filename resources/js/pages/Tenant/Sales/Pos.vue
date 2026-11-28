@@ -103,7 +103,13 @@ const { confirm } = useConfirm();
 // single Combobox field covers both by feeding mobile_no into searchValue
 // alongside the label, so typing a phone number still finds the customer.
 const customerOptions = computed(() =>
-    props.customers.map((c) => ({ value: c.id, label: c.name, searchValue: `${c.name} ${c.mobile_no ?? ''}`.trim() })),
+    props.customers.map((c) => ({
+        value: c.id,
+        label: c.name,
+        searchValue: `${c.name} ${c.mobile_no ?? ''}`.trim(),
+        meta: c.is_combined ? 'Both' : undefined,
+        metaClass: 'text-primary',
+    })),
 );
 const bankAccountOptions = computed(() =>
     props.bankAccounts.map((a) => ({ value: a.id, label: a.code ? `${a.code} - ${a.name}` : a.name })),

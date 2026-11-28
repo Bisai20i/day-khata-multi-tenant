@@ -23,7 +23,12 @@ const props = defineProps({
 
 defineEmits(['select-supplier', 'add-supplier']);
 
-const supplierOptions = computed(() => props.suppliers.map((s) => ({ value: s.id, label: s.name })));
+const supplierOptions = computed(() => props.suppliers.map((s) => ({
+    value: s.id,
+    label: s.name,
+    meta: s.is_combined ? 'Both' : undefined,
+    metaClass: 'text-primary',
+})));
 </script>
 
 <template>

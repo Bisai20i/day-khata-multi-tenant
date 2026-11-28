@@ -99,7 +99,7 @@ const voucherTypeLabels = {
     sale: 'Sale',
     sale_abbreviated: 'Sale (Abbreviated)',
     sale_pan: 'Sale (PAN)',
-    sale_return: 'Sale Return',
+    sale_return: 'Sales Return',
     purchase: 'Purchase',
     purchase_return: 'Purchase Return',
     capital_sale: 'Capital Sale',

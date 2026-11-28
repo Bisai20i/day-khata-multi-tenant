@@ -13,6 +13,7 @@ import Label from '@/components/ui/Label.vue';
 import LedgerEntriesTable from '@/components/accounting/LedgerEntriesTable.vue';
 import StaffLedgerSection from '@/components/accounting/StaffLedgerSection.vue';
 import SubLedgerSummaryTable from '@/components/accounting/SubLedgerSummaryTable.vue';
+import CombinedPartySummary from '@/components/reports/CombinedPartySummary.vue';
 import { formatMoney } from '@/lib/money.js';
 import { usePermissions } from '@/composables/usePermissions';
 import { useBranchReportFilter } from '@/composables/useBranchReportFilter';
@@ -58,6 +59,8 @@ const props = defineProps({
     projectId: { type: [Number, null], default: null },
     // Branch filter; null when the company has no branches.
     branchReport: { type: [Object, null], default: null },
+    // Receivable/payable summary for a combined customer+supplier account; null otherwise.
+    combinedSummary: { type: [Object, null], default: null },
 });
 
 useLayoutChrome('Account Ledger');
@@ -423,6 +426,8 @@ const exportUrl = () => reportUrl('/reports/ledger/export');
                     <p class="text-xs text-text-muted">Current running balance</p>
                 </Card>
             </div>
+
+            <CombinedPartySummary v-if="combinedSummary" :summary="combinedSummary" />
 
             <!-- Sub-ledger summary: one row per sub-ledger, ties to the ledger below with sub-ledgers included -->
             <Card v-if="subLedgerSummary.rows.length > 0" variant="panel">

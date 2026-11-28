@@ -44,6 +44,6 @@ const projectOptions = computed(() =>
             placeholder="No project"
             @update:model-value="(value) => emit('update:modelValue', value ?? null)"
         />
-        <p v-if="error" class="mt-1 text-sm text-danger">{{ error }}</p>
+        <p v-if="error" class="mt-1 text-sm text-danger" role="alert">{{ error }}</p>
     </div>
 </template>

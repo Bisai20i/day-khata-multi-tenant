@@ -24,6 +24,7 @@ use App\Support\Branches\BranchContext;
 use App\Support\Branches\BranchFilter;
 use App\Support\Money\Money;
 use App\Support\NepaliCalendar;
+use App\Support\Parties\CombinedParty;
 use App\Support\Reports\LedgerBook;
 use App\Support\Reports\LedgerStatement;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -69,6 +70,14 @@ class AccountController extends Controller
      * closing position.
      */
     private const OPENING_BALANCE_IMPORT_NARRATION = 'Opening balance import';
+
+    /**
+     * The account form's shared party details (account column => party column);
+     * the account keeps the mobile number in `phone`.
+     *
+     * @var array<string, string>
+     */
+    private const SHARED_ACCOUNT_COLUMNS = ['name' => 'name', 'phone' => 'mobile_no', 'address' => 'address'];
 
     /**
      * Accounts an opening-balance import may never touch.
@@ -183,12 +192,182 @@ class AccountController extends Controller
         $data = $this->validated($request, $account);
 
         try {
-            $account->update($data);
+            DB::transaction(function () use ($request, $account, $data): void {
+                // Read under a row lock BEFORE the update: the combined-party
+                // guard compares the incoming values with what is stored now.
+                $stored = DB::table('accounts')->where('id', $account->getKey())->lockForUpdate()->first();
+                $this->assertCombinedPartyKeepsHeading($stored, $data);
+
+                $changed = $this->changedSharedDetails($stored, $data);
+
+                $this->assertMayEditSharedDetails($request, $changed);
+
+                // A fresh model per attempt: after a rolled-back attempt the route-bound one would
+                // already look saved and the retry's update would silently do nothing.
+                $fresh = Account::query()->whereKey($account->getKey())->firstOrFail();
+                $fresh->update($data);
+                $this->mirrorCombinedPartyDetails($fresh, $changed);
+            }, 3);
         } catch (InvalidArgumentException $e) {
             throw ValidationException::withMessages(['account' => $e->getMessage()]);
         }
 
         return redirect()->route('tenant.accounts.index')->with('status', 'Account updated.');
+    }
+
+    /**
+     * A combined (customer + supplier) party's account must keep its ledger
+     * group / subgroup: the Customers and Suppliers pages and every net-by-sign
+     * report place the party by it, and un-ticking "Both" needs the subgroup to
+     * still be Sundry Debtors or Sundry Creditors. The incoming values are
+     * compared with the locked stored row, so an unchanged form passes. A
+     * non-combined account is never affected.
+     *
+     * @param  array<string, mixed>  $data  the validated account fields
+     */
+    private function assertCombinedPartyKeepsHeading(?object $stored, array $data): void
+    {
+        if ($stored === null || ! (bool) ($stored->is_combined_party ?? false)) {
+            return;
+        }
+
+        $asId = static fn (mixed $value): ?int => $value === null || $value === '' ? null : (int) $value;
+
+        $errors = [];
+
+        foreach (['account_group_id', 'account_subgroup_id'] as $column) {
+            if (! array_key_exists($column, $data)) {
+                continue;
+            }
+
+            if ($asId($data[$column]) !== $asId($stored->{$column} ?? null)) {
+                $errors[$column] = 'This account is both a customer and a supplier; its group and subgroup cannot be changed. Un-tick "Both" on the Customers or Suppliers page first.';
+            }
+        }
+
+        if ($errors !== []) {
+            throw ValidationException::withMessages($errors);
+        }
+    }
+
+    /**
+     * The shared party details (account column => new normalised value, blank
+     * as null) the form is actually changing on a combined party's account.
+     * Empty for a non-combined account, so the guard and the mirror below are
+     * no-ops for ordinary accounts.
+     *
+     * @param  array<string, mixed>  $data  the validated account fields
+     * @return array<string, string|null>
+     */
+    private function changedSharedDetails(?object $stored, array $data): array
+    {
+        if ($stored === null || ! (bool) ($stored->is_combined_party ?? false)) {
+            return [];
+        }
+
+        $normalise = static function (mixed $value): ?string {
+            $value = $value === null ? '' : trim((string) $value);
+
+            return $value === '' ? null : $value;
+        };
+
+        $changed = [];
+
+        foreach (self::SHARED_ACCOUNT_COLUMNS as $accountColumn => $partyColumn) {
+            if (! array_key_exists($accountColumn, $data)) {
+                continue;
+            }
+
+            $new = $normalise($data[$accountColumn]);
+
+            // `name` is NOT NULL on the party tables, so a blank name is never mirrored.
+            if ($new === null && $partyColumn === 'name') {
+                continue;
+            }
+
+            if ($new !== $normalise($stored->{$accountColumn} ?? null)) {
+                $changed[$accountColumn] = $new;
+            }
+        }
+
+        return $changed;
+    }
+
+    /**
+     * Changing a combined party's shared details (name, phone, address) is
+     * mirrored onto BOTH its customer and its supplier row, so it needs
+     * customers.edit AND suppliers.edit - the rule Customer/SupplierController
+     * apply - not just accounts.edit. Only a field that actually changes counts;
+     * the error is keyed by the first changed field of the account form.
+     *
+     * @param  array<string, string|null>  $changed
+     */
+    private function assertMayEditSharedDetails(Request $request, array $changed): void
+    {
+        if ($changed === []) {
+            return;
+        }
+
+        $user = $request->user();
+
+        if ($user?->can('customers.edit') && $user->can('suppliers.edit')) {
+            return;
+        }
+
+        throw ValidationException::withMessages([
+            array_key_first($changed) => 'This account is a combined customer and supplier; changing its shared details needs both the customers.edit and suppliers.edit permissions.',
+        ]);
+    }
+
+    /**
+     * A combined party's account is shared by one customer row and one supplier
+     * row that both carry its name / mobile number / address. Editing the
+     * account directly must not let the three drift apart, so the CHANGED values
+     * are copied onto both party rows (an unchanged form never rewrites a
+     * sibling). Written with DB::table (no model events) so HasLedgerAccount's
+     * hooks cannot recurse; the mobile number must stay unique in each party
+     * table (ValidationException keyed `phone` on a clash, which rolls the
+     * account update back). A sibling row that does not exist is skipped, never
+     * compared or written.
+     *
+     * @param  array<string, string|null>  $changed  from changedSharedDetails()
+     */
+    private function mirrorCombinedPartyDetails(Account $account, array $changed): void
+    {
+        if ($changed === []) {
+            return;
+        }
+
+        $values = [];
+
+        foreach ($changed as $accountColumn => $value) {
+            $values[self::SHARED_ACCOUNT_COLUMNS[$accountColumn]] = $value;
+        }
+
+        $parties = [];
+
+        foreach (['customers' => 'customer', 'suppliers' => 'supplier'] as $table => $label) {
+            $id = DB::table($table)->where('account_id', $account->getKey())->value('id');
+
+            if ($id !== null) {
+                $parties[$table] = ['id' => (int) $id, 'label' => $label];
+            }
+        }
+
+        if (($values['mobile_no'] ?? null) !== null) {
+            try {
+                foreach ($parties as $table => $party) {
+                    CombinedParty::assertMobileFree($table, $party['id'], $values['mobile_no'], $party['label']);
+                }
+            } catch (ValidationException $e) {
+                // The account form's field is `phone`, not `mobile_no`.
+                throw ValidationException::withMessages(['phone' => $e->errors()['mobile_no'][0] ?? $e->getMessage()]);
+            }
+        }
+
+        foreach ($parties as $table => $party) {
+            DB::table($table)->where('id', $party['id'])->update($values + ['updated_at' => now()]);
+        }
     }
 
     public function destroy(Account $account): RedirectResponse

@@ -76,7 +76,7 @@ class PosController extends Controller
         });
 
         return Inertia::render('Tenant/Sales/Pos', [
-            'customers' => Customer::query()->orderBy('name')->get(['id', 'name', 'mobile_no', 'area_id']),
+            'customers' => Customer::query()->withCombinedFlag(['id', 'name', 'mobile_no', 'area_id'])->orderBy('name')->get(),
             'areas' => Area::options(),
             'items' => $items,
             // What the tile badges cover; null when not multi-branch.

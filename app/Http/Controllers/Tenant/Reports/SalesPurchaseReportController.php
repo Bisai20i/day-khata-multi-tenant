@@ -35,10 +35,12 @@ use App\Support\Branches\BranchStock;
 use App\Support\Branches\PartyBranchBalances;
 use App\Support\Money\Money;
 use App\Support\NepaliCalendar;
+use App\Support\Parties\CombinedParty;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Carbon\CarbonInterface;
+use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
@@ -916,9 +918,12 @@ class SalesPurchaseReportController extends Controller
      * Debtors subgroup (customers' own accounts, plus any non-party account
      * or sub-account a user filed there) that carries a non-zero balance in
      * the selected fiscal year. Unlike the ageing report this owes nothing to
-     * invoices. With no area filter its total is the Sundry Debtors line of
-     * the Balance Sheet and the dashboard's Debtors figure for the same year
-     * and branch filter, as legacy's debtors() sums the whole subgroup.
+     * invoices. With no area filter and no combined (customer + supplier)
+     * party its total is the Sundry Debtors line of the Balance Sheet and the
+     * dashboard's Debtors figure for the same year and branch filter, as
+     * legacy's debtors() sums the whole subgroup. A combined party is listed by
+     * the sign of its net, so the Balance Sheet (which files it under one
+     * subgroup) can differ by that party's balance.
      */
     public function debtors(Request $request): Response
     {
@@ -1129,9 +1134,25 @@ class SalesPurchaseReportController extends Controller
 
         $rows = [];
         $advances = Money::zero();
+        // A combined account holds both receivable and payable postings; its
+        // net on this report's side decides whether it belongs here. A
+        // negative balance is the other side's outstanding, not an advance.
+        $combinedIds = CombinedParty::combinedAccountIds();
+        $combined = array_flip($combinedIds);
+        // A settled (zero-net) combined account belongs only to the report of
+        // its home subgroup - the same rule partyBalancePayload() applies via
+        // keepCombinedOnThisSide() - so it never lands on the "wrong" report.
+        $homeIds = $combinedIds === []
+            ? []
+            : $this->combinedHomeIds($combinedIds, fn (Builder $subgroup) => $subgroup->where('name', $receivable ? 'Sundry Debtors' : 'Sundry Creditors'));
 
         foreach ($ledger as $accountId => $entry) {
             $balance = Money::sum(array_column($entry['debits'], 'amount'))->minus($entry['credit']);
+
+            if (isset($combined[$accountId]) && ($balance->isNegative() || ($balance->isZero() && ! isset($homeIds[$accountId])))) {
+                // Negative: the other side's outstanding. Settled (zero): kept only on its home side's report.
+                continue;
+            }
 
             if ($balance->isNegative()) {
                 $advances = $advances->plus($balance->negated());
@@ -1392,11 +1413,28 @@ class SalesPurchaseReportController extends Controller
         $subgroupName = $creditNormal ? 'Sundry Creditors' : 'Sundry Debtors';
         $inSubgroup = fn (Builder $subgroup) => $subgroup->where('name', $subgroupName);
 
+        // A combined (customer + supplier) account sits on the side of its net
+        // balance, not of its subgroup, so every flagged account is a
+        // candidate here and is settled by sign after the balances are known.
+        $combinedIds = CombinedParty::combinedAccountIds();
+
         $accounts = Account::query()
-            ->whereHas('subgroup', $inSubgroup)
+            ->when(
+                $combinedIds === [],
+                fn (Builder $query) => $query->whereHas('subgroup', $inSubgroup),
+                fn (Builder $query) => $query->where(fn (Builder $either) => $either
+                    ->whereHas('subgroup', $inSubgroup)
+                    ->orWhereIn('id', $combinedIds)),
+            )
             ->get(['id', 'name', 'address', 'phone']);
         $partiesByAccount = $partyClass::query()
-            ->whereHas('account.subgroup', $inSubgroup)
+            ->when(
+                $combinedIds === [],
+                fn (Builder $query) => $query->whereHas('account.subgroup', $inSubgroup),
+                fn (Builder $query) => $query->where(fn (Builder $either) => $either
+                    ->whereHas('account.subgroup', $inSubgroup)
+                    ->orWhereIn('account_id', $combinedIds)),
+            )
             ->with('area:id,name')
             ->get(['id', 'name', 'account_id', 'address', 'mobile_no', 'area_id'])
             ->keyBy('account_id');
@@ -1407,6 +1445,10 @@ class SalesPurchaseReportController extends Controller
 
         $branchFilter = BranchFilter::fromRequest($request);
         $balances = $this->ledgerBalances($accounts->modelKeys(), $fiscalYearId, null, $creditNormal, $branchFilter->lineBranchIds());
+
+        if ($combinedIds !== []) {
+            $accounts = $this->keepCombinedOnThisSide($accounts, $combinedIds, $balances, $inSubgroup);
+        }
 
         $rows = $accounts
             ->map(function (Account $account) use ($partiesByAccount, $balances): array {
@@ -1470,6 +1512,56 @@ class SalesPurchaseReportController extends Controller
                 ? 'A supplier shown as Dr was overpaid (a debit balance) and owes money back; it is flagged Overpaid.'
                 : 'A customer shown as Cr overpaid (a credit balance) and is owed money back; it is flagged Overpaid.',
         ];
+    }
+
+    /**
+     * Net-sign placement of combined (customer + supplier) accounts on a
+     * Debtors / Creditors list. $balances are signed on this report's normal
+     * side, so a positive balance belongs here and a negative one on the
+     * other report; a combined account that nets to exactly zero stays only
+     * where its own subgroup puts it, so it never shows on both lists.
+     * Non-combined accounts pass through untouched.
+     *
+     * @param  Collection<int, Account>  $accounts
+     * @param  list<int>  $combinedIds
+     * @param  array<int, Money>  $balances
+     * @return Collection<int, Account>
+     */
+    private function keepCombinedOnThisSide(Collection $accounts, array $combinedIds, array $balances, Closure $inSubgroup): Collection
+    {
+        $homeIds = $this->combinedHomeIds($combinedIds, $inSubgroup);
+        $combined = array_flip($combinedIds);
+
+        return $accounts
+            ->filter(function (Account $account) use ($combined, $homeIds, $balances): bool {
+                if (! isset($combined[$account->id])) {
+                    return true;
+                }
+
+                $balance = $balances[$account->id] ?? Money::zero();
+
+                return $balance->isPositive() || ($balance->isZero() && isset($homeIds[$account->id]));
+            })
+            ->values();
+    }
+
+    /**
+     * The combined accounts whose own subgroup is this report's subgroup
+     * (Sundry Debtors for the customer-side reports, Sundry Creditors for the
+     * supplier side), as account id => index, ready for isset(). A combined
+     * account that nets to exactly zero is shown only on that home side.
+     *
+     * @param  list<int>  $combinedIds
+     * @return array<int, int>
+     */
+    private function combinedHomeIds(array $combinedIds, Closure $inSubgroup): array
+    {
+        return array_flip(Account::query()
+            ->whereIn('id', $combinedIds)
+            ->whereHas('subgroup', $inSubgroup)
+            ->pluck('id')
+            ->map(fn ($id): int => (int) $id)
+            ->all());
     }
 
     /**

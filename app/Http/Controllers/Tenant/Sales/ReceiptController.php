@@ -49,7 +49,26 @@ class ReceiptController extends Controller
         // where an allocation lands. A tenant that is not multi-branch gets
         // the same query and payload as before.
         $isMultiBranch = ActiveBranchSelection::isMultiBranch($request);
+
+        // Optional inclusive date range on the receipt date.
+        $toRules = ['nullable', 'date'];
+
+        if ($request->filled('from')) {
+            $toRules[] = 'after_or_equal:from';
+        }
+
+        $validated = $request->validate([
+            'from' => ['nullable', 'date'],
+            'to' => $toRules,
+        ]);
+        $filters = [
+            'from' => ! empty($validated['from']) ? $validated['from'] : null,
+            'to' => ! empty($validated['to']) ? $validated['to'] : null,
+        ];
+
         $receipts = BranchListFilter::apply(Receipt::query(), $request)
+            ->when($filters['from'], fn ($query, string $from) => $query->whereDate('date', '>=', $from))
+            ->when($filters['to'], fn ($query, string $to) => $query->whereDate('date', '<=', $to))
             ->with(['customer:id,name', 'allocations.sale:id,total,invoice_number', 'project:id,code,name'])
             ->when(BranchListFilter::columnVisible($request), fn ($query) => $query->with('branch:id,name,code'))
             ->orderByDesc('date')
@@ -63,7 +82,10 @@ class ReceiptController extends Controller
 
         return Inertia::render('Tenant/Sales/Receipts/Index', [
             'receipts' => $receipts,
-            'customers' => Customer::query()->orderBy('name')->get(['id', 'name']),
+            'filters' => $filters,
+            // `is_combined` tags a customer whose ledger account is shared with
+            // a supplier so the picker can show "Both".
+            'customers' => Customer::query()->withCombinedFlag(['id', 'name'])->orderBy('name')->get(),
             // Only balance sheet accounts (Assets, Liabilities, Capital), excluding party and control accounts.
             'accounts' => Receipt::settlementAccountQuery()->orderBy('name')->get(['id', 'code', 'name']),
             // Optional cost centre for a new receipt (receipts are never

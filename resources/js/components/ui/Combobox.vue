@@ -19,6 +19,11 @@ const props = defineProps({
     modelValue: { type: [String, Number, null], default: null },
     // Goes on the text input, so a <label for> focuses it.
     id: { type: String, default: undefined },
+    // Declared so `aria-describedby` (kebab-case) lands on the text input
+    // instead of falling through to the root wrapper element.
+    ariaDescribedby: { type: String, default: undefined },
+    // Same for `aria-label`: a per-row name for pickers that have no visible label.
+    ariaLabel: { type: String, default: undefined },
     options: { type: Array, default: () => [] },
     placeholder: { type: String, default: 'Search…' },
     disabled: { type: Boolean, default: false },
@@ -63,6 +68,8 @@ function searchText(option) {
         >
             <ComboboxInput
                 :id="id"
+                :aria-describedby="ariaDescribedby"
+                :aria-label="ariaLabel"
                 :display-value="displayValue"
                 :placeholder="placeholder"
                 :disabled="disabled"

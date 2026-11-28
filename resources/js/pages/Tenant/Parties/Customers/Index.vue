@@ -1,9 +1,9 @@
 <script setup>
-import { computed, h, ref, toRef, watch } from 'vue';
+import { computed, h, nextTick, ref, toRef, watch } from 'vue';
 import { router, useForm, usePage } from '@inertiajs/vue3';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useLayoutChrome } from '@/composables/useLayoutChrome';
-import { Plus, Upload } from '@lucide/vue';
+import { Merge, Plus, Upload } from '@lucide/vue';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import Card from '@/components/ui/Card.vue';
 import Button from '@/components/ui/Button.vue';
@@ -11,11 +11,14 @@ import Input from '@/components/ui/Input.vue';
 import InfoTip from '@/components/ui/InfoTip.vue';
 import Modal from '@/components/ui/Modal.vue';
 import DataTable from '@/components/ui/DataTable.vue';
+import DropdownMenuItem from '@/components/ui/DropdownMenuItem.vue';
 import RowActions from '@/components/ui/RowActions.vue';
 import Label from '@/components/ui/Label.vue';
 import AreaFilterBar from '@/components/parties/AreaFilterBar.vue';
 import AreaSelect from '@/components/parties/AreaSelect.vue';
 import PartyAreaBulkBar from '@/components/parties/PartyAreaBulkBar.vue';
+import MergePartyModal from '@/components/parties/MergePartyModal.vue';
+import BothPartyToggle from '@/components/parties/BothPartyToggle.vue';
 import { usePartyAreaBulk } from '@/composables/usePartyAreaBulk';
 import { useToast } from '@/composables/useToast';
 import { useConfirm } from '@/composables/useConfirm';
@@ -73,6 +76,16 @@ watch(
     { immediate: true },
 );
 
+// destroy() refuses a combined (customer + supplier) party with a `customer`
+// error that no form field owns. Watching the errors bag (a fresh object on
+// every visit) rather than the string means a repeated refusal still toasts.
+watch(
+    () => page.props.errors,
+    (bag) => {
+        if (bag?.customer) toast({ message: bag.customer, variant: 'danger' });
+    },
+);
+
 const modalOpen = ref(false);
 const editing = ref(null);
 
@@ -127,11 +140,60 @@ const form = useForm({
     tpin: '',
     citizenship: '',
     area_id: null,
+    also_supplier: false,
+    was_combined: false,
+    confirm_both_duplicate: false,
 });
+
+// Linking to a supplier needs suppliers.create; unlinking a combined party
+// needs suppliers.delete. The walk-in customer can never be combined.
+const showBothToggle = computed(() => {
+    if (editing.value) {
+        if (editing.value.is_walk_in) return false;
+
+        return editing.value.account?.is_combined_party ? can('suppliers.delete') : can('suppliers.create');
+    }
+
+    return can('suppliers.create');
+});
+
+// The toggle fields are only sent when the toggle is shown: an absent field
+// means "no change" on the server.
+form.transform((data) => {
+    if (showBothToggle.value) return data;
+
+    const rest = { ...data };
+    delete rest.also_supplier;
+    delete rest.was_combined;
+    delete rest.confirm_both_duplicate;
+
+    return rest;
+});
+
+const bothToggleHint = computed(() =>
+    editing.value?.account?.is_combined_party
+        ? 'Unticking removes this party from the other list. It is refused if the other side has transactions.'
+        : null,
+);
+
+// A duplicate confirmation only covers the name/TPIN it was given for.
+watch(
+    () => [form.name, form.tpin],
+    () => {
+        form.confirm_both_duplicate = false;
+        form.clearErrors('both_duplicate');
+    },
+);
+
+function confirmBothDuplicate() {
+    form.confirm_both_duplicate = true;
+    submit();
+}
 
 function openCreate() {
     editing.value = null;
     form.reset();
+    form.was_combined = false;
     form.clearErrors();
     modalOpen.value = true;
 }
@@ -146,6 +208,9 @@ function openEdit(customer) {
     form.tpin = customer.tpin ?? '';
     form.citizenship = customer.citizenship ?? '';
     form.area_id = customer.area_id ?? null;
+    form.also_supplier = Boolean(customer.account?.is_combined_party);
+    form.was_combined = Boolean(customer.account?.is_combined_party);
+    form.confirm_both_duplicate = false;
     modalOpen.value = true;
 }
 
@@ -164,11 +229,18 @@ function onModalOpenChange(value) {
     }
 }
 
+// A refused unlink leaves the party combined, so the checkbox goes back to ticked.
+function onSubmitError(errors) {
+    if (errors.also_supplier && editing.value?.account?.is_combined_party) {
+        form.also_supplier = true;
+    }
+}
+
 function submit() {
     if (editing.value) {
-        form.put(`/customers/${editing.value.id}`, { onSuccess: closeModal });
+        form.put(`/customers/${editing.value.id}`, { onSuccess: closeModal, onError: onSubmitError });
     } else {
-        form.post('/customers', { onSuccess: closeModal });
+        form.post('/customers', { onSuccess: closeModal, onError: onSubmitError });
     }
 }
 
@@ -177,9 +249,39 @@ async function destroyCustomer(customer) {
     router.delete(`/customers/${customer.id}`);
 }
 
+// Merge with a supplier: both permissions are needed because the merge edits
+// both party records, and accounts.delete because one ledger account is retired.
+// Combined parties (already one ledger) cannot merge again.
+const mergeOpen = ref(false);
+const mergeParty = ref(null);
+const canMerge = (row) => can('customers.edit') && can('suppliers.edit') && can('accounts.delete') && !row.account?.is_combined_party && !row.is_walk_in;
+
+// Called from a row's "More" dropdown item. The dropdown is modal (it sets
+// body pointer-events:none and returns focus to its trigger as it closes), so
+// the dialog is opened only once the menu has unmounted: mounting the dialog
+// in the same tick could capture the dropdown's "none" as the body's original
+// pointer-events and leave the page unclickable after the dialog closes.
+function openMerge(row) {
+    if (mergeOpen.value) return;
+
+    mergeParty.value = { id: row.id, name: row.name, mobile_no: row.mobile_no ?? null };
+    nextTick(() => setTimeout(() => { mergeOpen.value = true; }, 0));
+}
+
 const columns = [
     ...(can('customers.edit') ? [bulk.selectionColumn()] : []),
-    { accessorKey: 'name', header: 'Customer name' },
+    {
+        accessorKey: 'name',
+        header: 'Customer name',
+        numeric: false,
+        cell: ({ row }) =>
+            row.original.account?.is_combined_party
+                ? h('span', { class: 'inline-flex items-center gap-2' }, [
+                      row.original.name,
+                      h('span', { class: 'bg-primary-tint px-1.5 py-0.5 text-[10.5px] font-bold uppercase text-primary', title: 'Both a customer and a supplier, with one ledger' }, 'Both'),
+                  ])
+                : row.original.name,
+    },
     {
         accessorKey: 'mobile_no',
         header: 'Mobile no.',
@@ -221,10 +323,20 @@ const columns = [
             can('customers.edit') || can('customers.delete')
                 ? h(RowActions, {
                       canEdit: can('customers.edit'),
-                      canDelete: can('customers.delete') && !row.original.is_walk_in,
+                      canDelete: can('customers.delete') && !row.original.is_walk_in && !row.original.account?.is_combined_party,
                       onEdit: () => openEdit(row.original),
                       onDelete: () => destroyCustomer(row.original),
-                  })
+                      moreLabel: 'Merge with a supplier',
+                  }, canMerge(row.original)
+                      ? {
+                            more: () => [
+                                h(DropdownMenuItem, { key: 'merge', onSelect: () => openMerge(row.original) }, () => [
+                                    h(Merge, { class: 'size-3.5', 'aria-hidden': 'true' }),
+                                    'Merge with a supplier',
+                                ]),
+                            ],
+                        }
+                      : undefined)
                 : null,
     },
 ];
@@ -328,6 +440,18 @@ const columns = [
                     <Input id="citizenship" v-model="form.citizenship" type="text" placeholder="Citizenship number" />
                     <p v-if="form.errors.citizenship" class="mt-1 text-sm text-danger">{{ form.errors.citizenship }}</p>
                 </div>
+
+                <BothPartyToggle
+                    v-if="showBothToggle"
+                    id="also_supplier"
+                    v-model="form.also_supplier"
+                    label="Also a supplier"
+                    :hint="bothToggleHint"
+                    :error="form.errors.also_supplier"
+                    :duplicate-warning="form.errors.both_duplicate"
+                    :disabled="form.processing"
+                    @confirm-duplicate="confirmBothDuplicate"
+                />
             </form>
 
             <template #footer>
@@ -418,5 +542,7 @@ const columns = [
                 </template>
             </template>
         </Modal>
+
+        <MergePartyModal :open="mergeOpen" type="customer" :party="mergeParty" @close="mergeOpen = false" />
     </div>
 </template>

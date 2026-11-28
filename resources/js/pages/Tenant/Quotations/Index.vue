@@ -39,6 +39,8 @@ const props = defineProps({
     // Branch picker of the create form (BranchFormOptions::props()).
     branchOptions: { type: Array, default: () => [] },
     defaultBranchId: { type: Number, default: null },
+    // The company's default VAT rate: where a new quotation's rate starts.
+    defaultVatRate: { type: String, default: '13' },
 });
 
 const { branchColumns } = useBranchListColumn();
@@ -301,11 +303,12 @@ function moreActionsFor(quotation) {
 </script>
 
 <template>
-    <div>
+    <div class="flex min-h-full flex-col">
         <template v-if="showCreateForm">
             <Create
                 :customers="customers"
                 :items="items"
+                :default-vat-rate="defaultVatRate"
                 :branch-options="branchOptions"
                 :default-branch-id="defaultBranchId"
                 @cancel="closeForms"
@@ -314,7 +317,7 @@ function moreActionsFor(quotation) {
         </template>
 
         <template v-else-if="editingQuotation">
-            <Create :customers="customers" :items="items" :quotation="editingQuotation" @cancel="closeForms" @saved="closeForms" />
+            <Create :customers="customers" :items="items" :quotation="editingQuotation" :default-vat-rate="defaultVatRate" @cancel="closeForms" @saved="closeForms" />
         </template>
 
         <template v-else>

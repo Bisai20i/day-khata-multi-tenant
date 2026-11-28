@@ -63,9 +63,67 @@
         }
     </style>
 
+    @if(!empty($combinedSummary ?? null))
+        @php
+            $combinedNet = Money::of($combinedSummary['net']);
+            $combinedSideWord = match ($combinedSummary['side']) {
+                'receivable' => 'Receivable',
+                'payable' => 'Payable',
+                default => 'Settled',
+            };
+            // Opening is signed debit-positive: above zero the party owes us.
+            $combinedOpening = Money::of($combinedSummary['opening_net']);
+            $combinedOpeningWord = $combinedOpening->isNegative() ? 'Payable' : 'Receivable';
+        @endphp
+        <div style="margin-bottom: 4px; font-weight: bold; font-size: 9px;">Customer &amp; supplier summary</div>
+        <table class="items-table ledger-table" style="margin-bottom: 12px; width: 60%;">
+            <tbody>
+                @if(! $combinedOpening->isZero())
+                    <tr>
+                        <td style="width: 60%;">Opening Balance</td>
+                        <td class="text-right">{{ $combinedOpening->abs()->format().' '.$combinedOpeningWord }}</td>
+                    </tr>
+                @endif
+                <tr>
+                    <td style="width: 60%;">Total Receivable (Sales) - Dr</td>
+                    <td class="text-right">{{ $money($combinedSummary['total_receivable']) }}</td>
+                </tr>
+                <tr>
+                    <td>Less: Sales Returns - Cr</td>
+                    <td class="text-right">{{ $money($combinedSummary['sales_returns']) }}</td>
+                </tr>
+                <tr>
+                    <td>Total Payable (Purchases) - Cr</td>
+                    <td class="text-right">{{ $money($combinedSummary['total_payable']) }}</td>
+                </tr>
+                <tr>
+                    <td>Less: Purchase Returns - Dr</td>
+                    <td class="text-right">{{ $money($combinedSummary['purchase_returns']) }}</td>
+                </tr>
+                <tr>
+                    <td>Settlements / Adjustments - Dr</td>
+                    <td class="text-right">{{ $money($combinedSummary['settlements_dr']) }}</td>
+                </tr>
+                <tr>
+                    <td>Settlements / Adjustments - Cr</td>
+                    <td class="text-right">{{ $money($combinedSummary['settlements_cr']) }}</td>
+                </tr>
+                <tr style="background: #f0f0f0; font-weight: bold;">
+                    <td><strong>Net Outstanding</strong></td>
+                    <td class="text-right"><strong>{{ $combinedNet->isZero() ? $combinedSideWord : $combinedNet->abs()->format().' '.$combinedSideWord }}</strong></td>
+                </tr>
+            </tbody>
+        </table>
+        @if(($combinedSummary['footing_ok'] ?? null) === false)
+            <div style="margin-bottom: 12px; font-size: 8px; color: #b91c1c;">Summary does not foot with the ledger totals - please review.</div>
+        @endif
+    @endif
+
     {{-- Particulars is dropped when no entry carries it (the party ledger of a user without the general ledger permission), as on screen. --}}
-    @php($showParticulars = empty($entries) || array_key_exists('particulars', $entries[array_key_first($entries)]))
-    @php($columnCount = $showParticulars ? 10 : 9)
+    @php
+        $showParticulars = empty($entries) || array_key_exists('particulars', $entries[array_key_first($entries)]);
+        $columnCount = $showParticulars ? 10 : 9;
+    @endphp
     <table class="items-table ledger-table">
         <thead>
             <tr>
@@ -151,7 +209,9 @@
                     </tr>
                 @endforeach
                 @if(!empty($subLedgerSummary['total']))
-                    @php($summaryTotal = $subLedgerSummary['total'])
+                    @php
+                        $summaryTotal = $subLedgerSummary['total'];
+                    @endphp
                     <tr style="background: #f0f0f0; font-weight: bold;">
                         <td><strong>Total</strong></td>
                         <td class="text-right"><strong>{{ $sideText($summaryTotal['openingBalance'], $summaryTotal['openingSide']) }}</strong></td>

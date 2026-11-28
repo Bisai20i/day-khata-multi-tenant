@@ -3,21 +3,20 @@ import { computed, ref, watch } from 'vue';
 import { useForm } from '@inertiajs/vue3';
 import Card from '@/components/ui/Card.vue';
 import Button from '@/components/ui/Button.vue';
-import Input from '@/components/ui/Input.vue';
-import InfoTip from '@/components/ui/InfoTip.vue';
-import Combobox from '@/components/ui/Combobox.vue';
-import NepaliDateInput from '@/components/ui/NepaliDateInput.vue';
-import Label from '@/components/ui/Label.vue';
+import SaleReturnCreateHeaderCard from '@/components/sales/SaleReturnCreateHeaderCard.vue';
 import SaleReturnCreateLinkedLines from '@/components/sales/SaleReturnCreateLinkedLines.vue';
 import SaleReturnCreateRefundFields from '@/components/sales/SaleReturnCreateRefundFields.vue';
 import SaleReturnCreateSalePicker from '@/components/sales/SaleReturnCreateSalePicker.vue';
+import SaleReturnCreateTotalsBar from '@/components/sales/SaleReturnCreateTotalsBar.vue';
 import SaleReturnCreateUnlinkedFields from '@/components/sales/SaleReturnCreateUnlinkedFields.vue';
+import { useSaleReturnCreateGate } from '@/composables/useSaleReturnCreateGate';
 import { useSaleReturnCreateLinked } from '@/composables/useSaleReturnCreateLinked';
+import { useSaleReturnCreateRefund } from '@/composables/useSaleReturnCreateRefund';
 import { useSaleReturnCreateSalePicker } from '@/composables/useSaleReturnCreateSalePicker';
 import { useSaleReturnCreateUnlinked } from '@/composables/useSaleReturnCreateUnlinked';
-import { addMoney, formatMoney, moneyEquals, parseMoney } from '@/lib/money';
+import { useSaleReturnServerErrors } from '@/composables/useSaleReturnServerErrors';
 import { todayInKathmandu } from '@/lib/format';
-import BranchBadge from '@/components/branch/BranchBadge.vue';
+import { useConfirm } from '@/composables/useConfirm';
 import { useDocumentBranchStore } from '@/composables/useDocumentBranchStore';
 
 const props = defineProps({
@@ -58,6 +57,7 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['cancel', 'posted']);
+const { confirm } = useConfirm();
 
 const { saleRows, searchTerm, searching, searchSales, goToPage, pickSale, clearSale } = useSaleReturnCreateSalePicker(props);
 
@@ -74,6 +74,8 @@ const form = useForm({
     store_id: null,
     customer_id: null,
     project_id: null,
+    // Unlinked returns only: a PAN return carries no VAT at all.
+    non_taxable: false,
 });
 
 // A linked return starts on its sale's project; the user may change or clear it.
@@ -81,6 +83,8 @@ watch(
     () => props.selectedSale?.id ?? null,
     () => {
         form.project_id = props.selectedSale?.project_id ?? null;
+        // A refusal of the previous invoice must not follow the user to the next one.
+        form.clearErrors('sale_id');
     },
     { immediate: true },
 );
@@ -106,21 +110,20 @@ const {
     itemOptions,
     customerOptions,
     unitOptionsFor,
+    unitLabelFor,
     addUnlinkedLine,
     removeUnlinkedLine,
     onUnlinkedItemPicked,
     unlinkedPayloadLines,
     unlinkedTotals,
+    hasIncompleteLine,
+    incompleteLineCount,
+    unlinkedLineErrors,
 } = useSaleReturnCreateUnlinked(props, form);
 
 const { quantities, bonusQuantities, credits, bonuses, lineErrors, totals, payloadLines } = useSaleReturnCreateLinked(props, form);
 
-const refundAccountOptions = computed(() =>
-    props.refundAccounts.map((account) => ({
-        value: account.id,
-        label: account.code ? `${account.code} - ${account.name}` : account.name,
-    })),
-);
+const { bannerEl, formEl, linkedLineErrors, revealServerError } = useSaleReturnServerErrors(form, payloadLines);
 
 // Branches (plan 12, BR12). An unlinked return picks its branch and the
 // store follows it. A linked return has no picker: it always lands in its
@@ -169,50 +172,7 @@ const refundDue = computed(() => {
     return totals.value.credited;
 });
 
-// The sale's signed Round Off share this return gives back: a separate cell
-// before the total only when it is not zero. It is already inside the total.
-const signedRoundOff = computed(() => {
-    const amount = totals.value.roundOff;
-
-    return moneyEquals(amount, '0.00') ? null : (amount[0] === '-' ? '' : '+') + formatMoney(amount);
-});
-
-const hasRefundSplit = computed(
-    () => String(form.refund_cash_amount).trim() !== '' || String(form.refund_bank_amount).trim() !== '',
-);
-
-/**
- * The cash+bank split must cover the refund due exactly, with neither leg
- * negative (C3's assertExactSplit, mirrored here so the form says so before
- * the round trip). Leaving both boxes blank is not a split at all: the
- * chosen account then refunds the whole amount, exactly as before.
- */
-const refundSplitError = computed(() => {
-    if (!hasRefundSplit.value) {
-        return null;
-    }
-
-    const cash = parseMoney(String(form.refund_cash_amount).trim() === '' ? '0' : form.refund_cash_amount);
-    const bank = parseMoney(String(form.refund_bank_amount).trim() === '' ? '0' : form.refund_bank_amount);
-
-    if (!cash.ok || !bank.ok) {
-        return 'Enter refund amounts with at most 2 decimals.';
-    }
-
-    if (cash.value.startsWith('-') || bank.value.startsWith('-')) {
-        return 'A refund amount cannot be negative.';
-    }
-
-    if (!moneyEquals(addMoney(cash.value, bank.value), refundDue.value)) {
-        return `Cash and bank must add up to the refund due, ${formatMoney(refundDue.value)}.`;
-    }
-
-    if (!moneyEquals(bank.value, '0.00') && !form.refund_account_id) {
-        return 'Choose the bank account the bank portion is paid out of.';
-    }
-
-    return null;
-});
+const { refundAccountOptions, hasRefundSplit, refundSplitError, refundPayload } = useSaleReturnCreateRefund(props, form, refundDue);
 
 const submitUrl = computed(() => {
     if (props.mode === 'request') return '/sales-returns/request';
@@ -229,34 +189,64 @@ const heading = computed(() => {
 });
 
 const submitLabel = computed(() => (props.mode === 'request' ? 'Submit for approval' : 'Post sales return'));
+const processingLabel = computed(() => (props.mode === 'request' ? 'Submitting...' : 'Posting...'));
 
-const canSubmit = computed(() => {
-    if (form.processing || !form.date || refundSplitError.value) {
-        return false;
-    }
-
-    if (isUnlinked.value) {
-        return (
-            !!form.customer_id &&
-            unlinkedPayloadLines.value.length > 0 &&
-            !!unlinkedTotals.value &&
-            !unlinkedTotals.value.error
-        );
-    }
-
-    return !!props.selectedSale && payloadLines.value.length > 0 && lineErrors.value.length === 0;
+const { totalCells, canSubmit, blockedReason } = useSaleReturnCreateGate(props, form, {
+    isUnlinked,
+    totals,
+    payloadLines,
+    lineErrors,
+    unlinkedTotals,
+    unlinkedPayloadLines,
+    hasIncompleteLine,
+    incompleteLineCount,
+    refundSplitError,
 });
 
-/**
- * Both shapes send the same optional refund split; blanks stay blank so the
- * server reads them as "not given" rather than as a zero.
- */
-function refundPayload(data) {
-    return {
-        refund_account_id: data.refund_account_id || null,
-        refund_cash_amount: String(data.refund_cash_amount).trim() === '' ? null : String(data.refund_cash_amount).trim(),
-        refund_bank_amount: String(data.refund_bank_amount).trim() === '' ? null : String(data.refund_bank_amount).trim(),
-    };
+// The refund panel is open by default (a refund is a main decision on a
+// return); when it is folded away its errors surface above the form instead.
+const showMoreOptions = ref(true);
+const optionsError = computed(
+    () =>
+        refundSplitError.value ||
+        form.errors.refund_account_id ||
+        form.errors.refund_cash_amount ||
+        form.errors.refund_bank_amount ||
+        null,
+);
+
+// The unlinked staging row holds a typed-but-not-added item.
+const stagingDirty = ref(false);
+
+/** Anything typed that a cancel would throw away (the form's own defaults do not count). */
+const hasEntries = computed(
+    () =>
+        stagingDirty.value ||
+        String(form.reason).trim() !== '' ||
+        !!form.refund_account_id ||
+        hasRefundSplit.value ||
+        unlinkedLines.length > 0 ||
+        Object.values(quantities).some((value) => String(value ?? '').trim() !== '') ||
+        Object.values(bonusQuantities).some((value) => String(value ?? '').trim() !== ''),
+);
+
+/** Cancel straight away when nothing was entered, otherwise ask before discarding. */
+async function requestCancel() {
+    if (hasEntries.value) {
+        const discard = await confirm({
+            title: 'Discard this return?',
+            message: 'The items and details you entered have not been saved and will be lost.',
+            tone: 'danger',
+            confirmLabel: 'Discard return',
+            cancelLabel: 'Keep editing',
+        });
+
+        if (!discard) {
+            return;
+        }
+    }
+
+    emit('cancel');
 }
 
 function submit() {
@@ -268,6 +258,7 @@ function submit() {
                 reason: data.reason || null,
                 store_id: data.store_id || null,
                 project_id: data.project_id ?? null,
+                non_taxable: data.non_taxable === true,
                 ...refundPayload(data),
                 // The server recomputes and refuses a total that no longer
                 // matches what was previewed here (C8).
@@ -283,6 +274,7 @@ function submit() {
             .post(submitUrl.value, {
                 preserveScroll: true,
                 onSuccess: () => emit('posted'),
+                onError: revealServerError,
             });
 
         return;
@@ -302,170 +294,140 @@ function submit() {
         .post(submitUrl.value, {
             preserveScroll: true,
             onSuccess: () => emit('posted'),
+            onError: revealServerError,
         });
 }
 </script>
 
 <template>
-    <div>
+    <div class="flex flex-1 flex-col">
         <div class="mb-4 flex items-center justify-between">
             <div>
                 <h3 class="text-base font-bold text-text-strong">{{ heading }}</h3>
-                <p class="mt-0.5 text-sm text-text-muted">
+                <p class="mt-0.5 text-xs text-text-muted">
                     <template v-if="mode === 'request'">Sends the return to an approver. Nothing is posted until it is approved.</template>
                     <template v-else-if="mode === 'unlinked'">For goods returned with no bill from this system. Posts immediately as a credit note.</template>
                     <template v-else>Pick the original bill, then enter how many units came back. Posting adds the stock back and credits the customer.</template>
+                    Fields marked * are required.
                 </p>
             </div>
-            <Button variant="secondary" tone="purple" type="button" @click="emit('cancel')">Cancel</Button>
+            <Button variant="secondary" tone="purple" type="button" @click="requestCancel">Cancel</Button>
         </div>
 
-        <p v-if="form.errors.lines" class="mb-4 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger">
-            {{ form.errors.lines }}
-        </p>
-        <p v-if="form.errors.expected_total" class="mb-4 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger">
-            {{ form.errors.expected_total }}
-        </p>
-        <p v-if="form.errors.branch_id" class="mb-4 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger" role="alert">
-            {{ form.errors.branch_id }}
-        </p>
+        <div ref="bannerEl">
+            <p v-if="form.errors.lines" class="mb-4 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger" role="alert">
+                {{ form.errors.lines }}
+            </p>
+            <p v-if="form.errors.expected_total" class="mb-4 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger" role="alert">
+                {{ form.errors.expected_total }}
+            </p>
+            <!-- The picked bill was refused: the picker is gone, so say so here. -->
+            <p v-if="selectedSale && form.errors.sale_id" class="mb-4 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger" role="alert">
+                {{ form.errors.sale_id }}
+            </p>
+            <!-- Branch refusal: shown here whenever the picker is not on screen. -->
+            <p v-if="!showBranchPicker && form.errors.branch_id" class="mb-4 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger" role="alert">
+                {{ form.errors.branch_id }}
+            </p>
+            <p v-if="!showMoreOptions && optionsError" class="mb-4 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger" role="alert">
+                {{ optionsError }}
+            </p>
+        </div>
 
-        <form class="flex flex-col gap-4" @submit.prevent="submit">
+        <form ref="formEl" class="flex flex-1 flex-col gap-4" @submit.prevent="submit">
             <SaleReturnCreateSalePicker
                 v-if="!isUnlinked && !selectedSale"
                 v-model:search-term="searchTerm"
                 :sales="sales"
                 :sale-rows="saleRows"
                 :searching="searching"
+                :error="form.errors.sale_id"
                 @search="searchSales"
                 @page="goToPage"
                 @pick="pickSale"
             />
 
-            <template v-else-if="!isUnlinked">
-                <Card variant="panel" class="flex flex-col gap-4 !p-4">
-                <div class="flex items-center justify-between">
-                    <div class="text-sm">
-                        <span class="font-bold text-text-strong">{{ selectedSale.invoice_number ?? `#${selectedSale.id}` }}</span>
-                        <span class="text-text-muted"> - {{ selectedSale.customer ?? '-' }} - {{ selectedSale.date }} - {{ formatMoney(selectedSale.total) }}</span>
-                        <BranchBadge :branch-id="selectedSale.branch_id ?? null" class="ml-2" />
-                    </div>
-                    <Button variant="secondary" tone="purple" type="button" @click="clearSale">Change invoice</Button>
-                </div>
-
-                <div class="grid grid-cols-2 gap-4">
-                    <div>
-                        <div class="mb-1 flex items-center gap-1">
-                            <Label>Return date <span class="text-danger">*</span></Label>
-                            <InfoTip :text="`On or after the invoice date ${selectedSale.date}.`" />
-                        </div>
-                        <NepaliDateInput v-model="form.date" required />
-                        <p v-if="form.errors.date" class="mt-1 text-sm text-danger">{{ form.errors.date }}</p>
-                    </div>
-                    <div>
-                        <Label class="mb-1">Reason</Label>
-                        <Input v-model="form.reason" type="text" placeholder="Optional" />
-                        <p v-if="form.errors.reason" class="mt-1 text-sm text-danger">{{ form.errors.reason }}</p>
-                    </div>
-                </div>
-                </Card>
-
-                <Card variant="panel" title="Items" class="flex flex-col gap-4 !p-4">
-                <SaleReturnCreateLinkedLines
-                    :lines="selectedSale.lines"
-                    :quantities="quantities"
-                    :bonus-quantities="bonusQuantities"
-                    :credits="credits"
-                    :bonuses="bonuses"
-                    @update:quantity="(saleLineId, value) => (quantities[saleLineId] = value)"
-                    @update:bonus-quantity="(saleLineId, value) => (bonusQuantities[saleLineId] = value)"
+            <template v-else>
+                <SaleReturnCreateHeaderCard
+                    v-model:branch-id="branchId"
+                    :form="form"
+                    :is-unlinked="isUnlinked"
+                    :selected-sale="selectedSale"
+                    :invoice-settings="invoiceSettings"
+                    :customer-options="customerOptions"
+                    :store-options="storeOptions"
+                    :project-options="projectOptions"
+                    :show-project="projectOptions.length > 1"
+                    :branch-options="branchOptions"
+                    :show-branch-picker="showBranchPicker"
+                    @change-sale="clearSale"
                 />
 
-                <div class="grid grid-cols-2 gap-4">
-                    <div>
-                        <Label class="mb-1">Store</Label>
-                        <Combobox
-                            :model-value="form.store_id"
-                            :options="storeOptions"
-                            placeholder="Store the invoice went out of"
-                            @update:model-value="(value) => (form.store_id = value)"
-                        />
-                        <p v-if="form.errors.store_id" class="mt-1 text-sm text-danger">{{ form.errors.store_id }}</p>
-                    </div>
-                </div>
-                </Card>
+                <SaleReturnCreateUnlinkedFields
+                    v-if="isUnlinked"
+                    :item-options="itemOptions"
+                    :unlinked-lines="unlinkedLines"
+                    :unlinked-totals="unlinkedTotals"
+                    :unit-options-for="unitOptionsFor"
+                    :unit-label-for="unitLabelFor"
+                    :line-errors="unlinkedLineErrors"
+                    @add-line="addUnlinkedLine"
+                    @remove-line="removeUnlinkedLine"
+                    @item-picked="onUnlinkedItemPicked"
+                    @staging-dirty="(dirty) => (stagingDirty = dirty)"
+                />
 
-                <Card variant="panel" :class="signedRoundOff === null ? 'grid-cols-5' : 'grid-cols-6'" class="grid gap-3 !p-4 text-sm">
-                    <div>
-                        <p class="text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">Taxable</p>
-                        <p class="font-bold text-text-strong">{{ formatMoney(totals.taxable) }}</p>
-                    </div>
-                    <div>
-                        <p class="text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">Non-taxable</p>
-                        <p class="font-bold text-text-strong">{{ formatMoney(totals.nontaxable) }}</p>
-                    </div>
-                    <div>
-                        <p class="text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">VAT reversed</p>
-                        <p class="font-bold text-text-strong">{{ formatMoney(totals.vat) }}</p>
-                    </div>
-                    <div>
-                        <p class="text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">TDS reversed</p>
-                        <p class="font-bold text-text-strong">{{ formatMoney(totals.tds) }}</p>
-                    </div>
-                    <div v-if="signedRoundOff !== null">
-                        <p class="text-[10px] font-bold tracking-[.8px] text-text-muted uppercase" title="Share of the invoice's signed rounding adjustment">Round off</p>
-                        <p class="font-bold text-text-strong">{{ signedRoundOff }}</p>
-                    </div>
-                    <div>
-                        <p class="text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">Credit note total</p>
-                        <p class="font-bold text-text-strong">{{ formatMoney(totals.total) }}</p>
-                    </div>
-                </Card>
-            </template>
-
-            <SaleReturnCreateUnlinkedFields
-                v-if="isUnlinked"
-                :form="form"
-                :invoice-settings="invoiceSettings"
-                :customer-options="customerOptions"
-                :store-options="storeOptions"
-                :item-options="itemOptions"
-                :unlinked-lines="unlinkedLines"
-                :unlinked-totals="unlinkedTotals"
-                :unit-options-for="unitOptionsFor"
-                @add-line="addUnlinkedLine"
-                @remove-line="removeUnlinkedLine"
-                @item-picked="onUnlinkedItemPicked"
-            />
-
-            <div v-if="(isUnlinked || selectedSale) && projectOptions.length > 1" class="grid grid-cols-2 gap-4">
-                <div>
-                    <Label for="sales-return-project" class="mb-1">Project</Label>
-                    <Combobox
-                        id="sales-return-project"
-                        :model-value="form.project_id"
-                        :options="projectOptions"
-                        placeholder="No project"
-                        @update:model-value="(value) => (form.project_id = value)"
+                <Card v-else variant="panel" title="Items" class="!p-4">
+                    <SaleReturnCreateLinkedLines
+                        :lines="selectedSale.lines"
+                        :quantities="quantities"
+                        :bonus-quantities="bonusQuantities"
+                        :credits="credits"
+                        :bonuses="bonuses"
+                        :line-errors="linkedLineErrors"
+                        @update:quantity="(saleLineId, value) => (quantities[saleLineId] = value)"
+                        @update:bonus-quantity="(saleLineId, value) => (bonusQuantities[saleLineId] = value)"
                     />
-                    <p v-if="form.errors.project_id" class="mt-1 text-sm text-danger">{{ form.errors.project_id }}</p>
-                </div>
-            </div>
+                </Card>
 
-            <SaleReturnCreateRefundFields
-                v-if="isUnlinked || selectedSale"
-                :form="form"
-                :refund-account-options="refundAccountOptions"
-                :refund-due="refundDue"
-                :refund-split-error="refundSplitError"
-            />
+                <Transition name="extras">
+                    <SaleReturnCreateRefundFields
+                        v-if="showMoreOptions"
+                        :form="form"
+                        :refund-account-options="refundAccountOptions"
+                        :refund-due="refundDue"
+                        :refund-split-error="refundSplitError"
+                    />
+                </Transition>
 
-            <div class="flex items-center justify-end gap-2">
-                <Button variant="secondary" tone="purple" type="button" @click="emit('cancel')">Cancel</Button>
-                <Button variant="primary" tone="purple" type="submit" :disabled="!canSubmit" :loading="form.processing">
-                    {{ submitLabel }}
-                </Button>
-            </div>
+                <SaleReturnCreateTotalsBar
+                    v-model:show-more-options="showMoreOptions"
+                    :cells="totalCells"
+                    :can-submit="canSubmit"
+                    :processing="form.processing"
+                    :submit-label="submitLabel"
+                    :processing-label="processingLabel"
+                    :blocked-reason="blockedReason"
+                    :staging-pending="stagingDirty"
+                    @cancel="requestCancel"
+                />
+            </template>
         </form>
     </div>
 </template>
+
+<style scoped>
+/* The refund panel pops in/out via v-if; without this it would snap
+   instantly and read as a layout jump rather than an intentional toggle. */
+.extras-enter-active,
+.extras-leave-active {
+    transition:
+        opacity 150ms ease,
+        transform 150ms ease;
+}
+.extras-enter-from,
+.extras-leave-to {
+    opacity: 0;
+    transform: translateY(-4px);
+}
+</style>

@@ -20,7 +20,16 @@ defineEmits(['add-customer']);
 // lookup item 3), so the "+" is hidden from a user who would get a 403.
 const { can } = usePermissions();
 
-const customerOptions = computed(() => props.customers.map((c) => ({ value: c.id, label: c.name })));
+// is_combined marks a customer that is also a supplier (shared account), so the
+// picker shows a "Both" tag next to it.
+const customerOptions = computed(() =>
+    props.customers.map((c) => ({
+        value: c.id,
+        label: c.name,
+        meta: c.is_combined ? 'Both' : undefined,
+        metaClass: 'text-primary',
+    })),
+);
 </script>
 
 <template>

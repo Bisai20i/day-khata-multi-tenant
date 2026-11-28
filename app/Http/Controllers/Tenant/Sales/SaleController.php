@@ -122,7 +122,7 @@ class SaleController extends Controller
             // totals row always ties to what is actually on screen (audit
             // section 4 polish, "list ... totals row").
             'totals' => $this->filteredTotals($filters, $request),
-            'customers' => Customer::query()->orderBy('name')->get(['id', 'name', 'mobile_no', 'area_id']),
+            'customers' => Customer::query()->withCombinedFlag(['id', 'name', 'mobile_no', 'area_id'])->orderBy('name')->get(),
             'areas' => Area::options(),
             'items' => $this->itemsForPicker($stockDisplay),
             'itemCategories' => ItemCategory::query()->orderBy('name')->get(['id', 'name']),

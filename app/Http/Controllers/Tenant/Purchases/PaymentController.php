@@ -30,6 +30,14 @@ class PaymentController extends Controller
 {
     public function index(Request $request): Response
     {
+        // Optional inclusive date range (AD dates; the picker is BS-aware).
+        $filters = $request->validate([
+            'from' => ['nullable', 'date'],
+            'to' => ['nullable', 'date', 'after_or_equal:from'],
+        ]);
+        $from = ! empty($filters['from']) ? $filters['from'] : null;
+        $to = ! empty($filters['to']) ? $filters['to'] : null;
+
         return Inertia::render('Tenant/Purchases/Payments/Index', [
             // Paginated like receipts (flags G-17): the whole payment history
             // used to load on every visit.
@@ -37,13 +45,17 @@ class PaymentController extends Controller
             // names each row's branch only when several can appear. A tenant
             // that is not multi-branch gets the same query as before.
             'payments' => BranchListFilter::apply(Payment::query(), $request)
+                ->when($from, fn ($query, string $date) => $query->whereDate('date', '>=', $date))
+                ->when($to, fn ($query, string $date) => $query->whereDate('date', '<=', $date))
                 ->with(['supplier:id,name', 'allocations:id,payment_id,amount', 'project:id,code,name'])
                 ->when(BranchListFilter::columnVisible($request), fn ($query) => $query->with('branch:id,name,code'))
                 ->orderByDesc('date')
                 ->orderByDesc('id')
                 ->paginate(25)
                 ->withQueryString(),
-            'suppliers' => Supplier::query()->orderBy('name')->get(['id', 'name']),
+            'filters' => ['from' => $from, 'to' => $to],
+            // "Both" tag in the picker for a supplier that is also a customer.
+            'suppliers' => Supplier::query()->orderBy('name')->withCombinedFlag(['id', 'name'])->get(),
             // Balance sheet accounts money can leave through (Assets, Liabilities, Capital),
             // excluding party ledgers and inter-branch control accounts.
             'bankAccounts' => BranchAccounts::exclude(Account::query())

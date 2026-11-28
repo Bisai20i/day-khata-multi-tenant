@@ -68,8 +68,19 @@ class QuotationController extends Controller
                 'to' => $to,
                 'customer_id' => $customerId,
             ],
-            'customers' => Customer::query()->orderBy('name')->get(['id', 'name']),
-            'items' => Item::query()->where('is_active', true)->orderBy('name')->get(['id', 'name', 'unit', 'is_vatable']),
+            'customers' => Customer::query()->withCombinedFlag(['id', 'name'])->orderBy('name')->get(),
+            // sale_rate pre-fills a line's rate and barcode lets a scanner pick
+            // the item, exactly as on the sale form.
+            // Items since deactivated stay in the list when a listed quotation
+            // still has them on a line: editing it must price (and VAT-split)
+            // that line the way the server will, not as an unknown item.
+            'items' => Item::query()
+                ->where(fn ($query) => $query
+                    ->where('is_active', true)
+                    ->orWhereIn('id', $quotations->getCollection()->flatMap(fn (Quotation $quotation) => $quotation->lines->pluck('item_id'))->unique()->values()))
+                ->orderBy('name')
+                ->get(['id', 'name', 'unit', 'is_vatable', 'barcode', 'sale_rate']),
+            'defaultVatRate' => (string) CompanySetting::current()->default_vat_rate,
             ...BranchFormOptions::props($request),
         ]);
     }
@@ -169,6 +180,14 @@ class QuotationController extends Controller
         try {
             $sale = $quotation->convertToSale($request->user());
         } catch (InvalidArgumentException $e) {
+            // A sale is always billed at the company's current VAT rate. A
+            // quotation saved at another rate (the rate changed since) can
+            // never match, so say what to do instead of a bare totals error.
+            if (str_contains($e->getMessage(), 'the sale it would create')
+                && (string) $quotation->vat_rate !== (string) CompanySetting::current()->default_vat_rate) {
+                return back()->withErrors(['quotation' => 'The VAT rate has changed since this quotation was saved. Open the quotation and save it again, then convert it.']);
+            }
+
             return back()->withErrors(['quotation' => $e->getMessage()]);
         }
 

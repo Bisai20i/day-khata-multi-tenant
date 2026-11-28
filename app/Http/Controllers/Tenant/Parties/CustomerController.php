@@ -5,22 +5,29 @@ namespace App\Http\Controllers\Tenant\Parties;
 use App\Exports\Samples\CustomerSampleExport;
 use App\Http\Controllers\Concerns\HandlesPartyAreas;
 use App\Http\Controllers\Concerns\ImportsCsv;
-use Maatwebsite\Excel\Facades\Excel;
 use App\Http\Controllers\Controller;
 use App\Models\Area;
 use App\Models\Customer;
+use App\Support\Parties\CombinedParty;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use Maatwebsite\Excel\Facades\Excel;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class CustomerController extends Controller
 {
     use HandlesPartyAreas, ImportsCsv;
+
+    /** Attempts for the edit transaction: an edit racing another edit of the same combined party may deadlock once. */
+    private const UPDATE_ATTEMPTS = 3;
+
+    private const COMBINED_DELETE_MESSAGE = 'This party is both a customer and a supplier with one shared ledger and cannot be deleted from one side.';
 
     /**
      * Columns of the bulk-import template, in the order they're written to
@@ -34,34 +41,107 @@ class CustomerController extends Controller
     public function index(): Response
     {
         return Inertia::render('Tenant/Parties/Customers/Index', [
-            'customers' => Customer::query()->with(['account:id,code', 'area:id,name'])->latest()->get(),
+            'customers' => Customer::query()->with(['account:id,code,is_combined_party', 'area:id,name'])->latest()->get(),
             'areas' => Area::options(),
         ]);
     }
 
     public function store(Request $request): RedirectResponse
     {
-        Customer::create($this->validated($request));
+        $validated = $this->validated($request);
+        $data = $this->withoutBothFields($validated);
+
+        // Field absent or false: exactly the plain customer create.
+        if ($this->bothIntent($validated) !== true) {
+            Customer::create($data);
+
+            return redirect()->route('tenant.customers.index')->with('status', 'Customer added.');
+        }
+
+        $this->assertMayLinkSupplier($request, $data, $this->bothDuplicateConfirmed($validated));
+
+        // One transaction: a failed link (e.g. a supplier mobile clash) must not leave a plain customer behind.
+        DB::transaction(function () use ($data): void {
+            CombinedParty::linkSibling(Customer::create($data));
+        });
 
         return redirect()->route('tenant.customers.index')->with('status', 'Customer added.');
     }
 
     public function update(Request $request, Customer $customer): RedirectResponse
     {
-        $data = $this->validated($request, $customer);
+        $validated = $this->validated($request, $customer);
+        $data = $this->withoutBothFields($validated);
+        $alsoSupplier = $this->bothIntent($validated);
 
-        // The walk-in customer is a system default with no real address.
-        if ($customer->is_walk_in) {
-            unset($data['area_id']);
+        if ($alsoSupplier === true && $customer->is_walk_in) {
+            throw ValidationException::withMessages([
+                'also_supplier' => 'The walk-in customer cannot also be a supplier.',
+            ]);
         }
 
-        $customer->update($data);
+        // An ordinary customer is saved exactly as before (no extra lock held while its account is
+        // updated, so an edit can never deadlock against a sale being posted for the same customer).
+        if (! CombinedParty::customerIsCombined($customer) && $alsoSupplier !== true) {
+            // The walk-in customer is a system default with no real address.
+            if ($customer->is_walk_in) {
+                unset($data['area_id']);
+            }
+
+            $customer->update($data);
+
+            return redirect()->route('tenant.customers.index')->with('status', 'Customer updated.');
+        }
+
+        // A combined party: one transaction for the row, its account (HasLedgerAccount `updated`
+        // hook) and the mirrored supplier row, so a failure leaves nothing half-saved. The
+        // row is re-read under lock so the combined checks see what a concurrent merge left; the
+        // callback re-checks everything it uses, which makes a deadlock retry safe.
+        $duplicateConfirmed = $this->bothDuplicateConfirmed($validated);
+
+        DB::transaction(function () use ($request, $customer, $data, $alsoSupplier, $duplicateConfirmed): void {
+            $locked = Customer::query()->whereKey($customer->getKey())->lockForUpdate()->firstOrFail();
+            $isCombined = CombinedParty::customerIsCombined($locked);
+
+            // Turning "also a supplier" on: checked before anything is written.
+            if ($alsoSupplier === true && ! $isCombined) {
+                $this->assertMayLinkSupplier($request, $data, $duplicateConfirmed, $locked);
+            }
+
+            // Turning it off: only the supplier-delete permission may remove the supplier side. The
+            // supplier row is removed BEFORE the customer row is saved, so the save is not mirrored
+            // onto (or mobile-checked against) a row that is about to disappear, and the shared-field
+            // guards below, which protect that row, do not apply.
+            if ($alsoSupplier === false && $isCombined) {
+                $this->assertMayUnlinkSupplier($request);
+                CombinedParty::unlinkSibling($locked, 'also_supplier');
+                $isCombined = false;
+            } else {
+                $this->assertMayEditSharedDetails($request, $locked, $data);
+                $this->assertSiblingMobileFree($locked, $data['mobile_no'] ?? null);
+            }
+
+            // The walk-in customer is a system default with no real address.
+            if ($locked->is_walk_in) {
+                unset($data['area_id']);
+            }
+
+            $locked->update($data);
+
+            if ($alsoSupplier === true && ! $isCombined) {
+                CombinedParty::linkSibling($locked->refresh());
+            }
+        }, self::UPDATE_ATTEMPTS);
 
         return redirect()->route('tenant.customers.index')->with('status', 'Customer updated.');
     }
 
     public function destroy(Customer $customer): RedirectResponse
     {
+        if (CombinedParty::customerIsCombined($customer)) {
+            return back()->withErrors(['customer' => self::COMBINED_DELETE_MESSAGE]);
+        }
+
         // The walk-in customer is a system default every POS sale and
         // abbreviated invoice can fall back to (audit section 3 "Sales");
         // deleting it would break that default for every future sale.
@@ -78,10 +158,11 @@ class CustomerController extends Controller
      * Downloads a blank CSV template with the exact header this app's import
      * expects, plus one example row.
      */
-        public function importSampleExcel()
+    public function importSampleExcel()
     {
-        return Excel::download(new CustomerSampleExport(), 'customer-import-sample.xlsx');
+        return Excel::download(new CustomerSampleExport, 'customer-import-sample.xlsx');
     }
+
     public function importTemplate(): StreamedResponse
     {
         return response()->streamDownload(function (): void {
@@ -197,11 +278,153 @@ class CustomerController extends Controller
     }
 
     /**
+     * Editing a combined party's shared details (name, mobile, address, email,
+     * TPIN) is mirrored onto its supplier row, so it also needs the suppliers.edit
+     * permission. Only a shared field that actually changes counts; non-combined
+     * customers are never affected.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function assertMayEditSharedDetails(Request $request, Customer $customer, array $data): void
+    {
+        if ($request->user()?->can('suppliers.edit') || ! CombinedParty::customerIsCombined($customer)) {
+            return;
+        }
+
+        $normalise = fn (mixed $value): ?string => ($value = trim((string) $value)) === '' ? null : $value;
+
+        foreach (['name', 'mobile_no', 'address', 'email', 'tpin'] as $field) {
+            if (array_key_exists($field, $data) && $normalise($data[$field]) !== $normalise($customer->{$field})) {
+                throw ValidationException::withMessages([
+                    $field => 'This party is also a supplier; changing its shared details needs the suppliers.edit permission.',
+                ]);
+            }
+        }
+    }
+
+    /**
+     * A combined party mirrors its mobile number into the supplier row that shares
+     * its account, so the suppliers table's uniqueness must hold too. Rejects up-front
+     * with a friendly message; non-combined customers are never checked here.
+     */
+    private function assertSiblingMobileFree(Customer $customer, ?string $mobileNo): void
+    {
+        if ($mobileNo === null || $mobileNo === '' || ! CombinedParty::customerIsCombined($customer)) {
+            return;
+        }
+
+        $clash = DB::table('suppliers')
+            ->where('mobile_no', $mobileNo)
+            ->where('account_id', '!=', $customer->account_id)
+            ->exists();
+
+        if ($clash) {
+            throw ValidationException::withMessages([
+                'mobile_no' => 'This mobile number already belongs to another supplier record.',
+            ]);
+        }
+    }
+
+    /**
+     * The "Both customer and supplier" checkbox: null when the field was not sent (no change
+     * at all), otherwise the requested state.
+     *
+     * @param  array<string, mixed>  $validated
+     */
+    private function bothIntent(array $validated): ?bool
+    {
+        if (! array_key_exists('also_supplier', $validated) || $validated['also_supplier'] === null) {
+            return null;
+        }
+
+        $wanted = filter_var($validated['also_supplier'], FILTER_VALIDATE_BOOLEAN);
+
+        // A form opened on a plain customer always posts `false`. If the customer was linked in the
+        // meantime that `false` is stale, not a request to unlink: only unlink when the form saw it combined.
+        if ($wanted === false && array_key_exists('was_combined', $validated)
+            && ! filter_var($validated['was_combined'], FILTER_VALIDATE_BOOLEAN)) {
+            return null;
+        }
+
+        return $wanted;
+    }
+
+    /**
+     * @param  array<string, mixed>  $validated
+     */
+    private function bothDuplicateConfirmed(array $validated): bool
+    {
+        return filter_var($validated['confirm_both_duplicate'] ?? false, FILTER_VALIDATE_BOOLEAN);
+    }
+
+    /**
+     * Drops the two form-only flags so they never reach Customer::create()/update().
+     *
+     * @param  array<string, mixed>  $validated
+     * @return array<string, mixed>
+     */
+    private function withoutBothFields(array $validated): array
+    {
+        unset($validated['also_supplier'], $validated['confirm_both_duplicate'], $validated['was_combined']);
+
+        return $validated;
+    }
+
+    /**
+     * Guards turning a customer into a combined party: not the walk-in customer, needs the
+     * suppliers.create permission, and a same-name/TPIN separate supplier asks for confirmation
+     * first (reported on `both_duplicate`; the form resubmits with confirm_both_duplicate).
+     *
+     * @param  array<string, mixed>  $data  The customer's validated details (without the form-only flags).
+     */
+    private function assertMayLinkSupplier(Request $request, array $data, bool $duplicateConfirmed, ?Customer $existing = null): void
+    {
+        if ($existing?->is_walk_in) {
+            throw ValidationException::withMessages([
+                'also_supplier' => 'The walk-in customer cannot also be a supplier.',
+            ]);
+        }
+
+        if (! $request->user()?->can('suppliers.create')) {
+            throw ValidationException::withMessages([
+                'also_supplier' => 'You need the suppliers.create permission to also add this party as a supplier.',
+            ]);
+        }
+
+        if ($duplicateConfirmed) {
+            return;
+        }
+
+        $warning = CombinedParty::duplicateWarning(
+            'customer',
+            (string) $data['name'],
+            $data['tpin'] ?? null,
+            $existing?->account_id,
+        );
+
+        if ($warning !== null) {
+            throw ValidationException::withMessages(['both_duplicate' => $warning]);
+        }
+    }
+
+    private function assertMayUnlinkSupplier(Request $request): void
+    {
+        if (! $request->user()?->can('suppliers.delete')) {
+            throw ValidationException::withMessages([
+                'also_supplier' => 'You need the suppliers.delete permission to remove the supplier side of this party.',
+            ]);
+        }
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function validated(Request $request, ?Customer $customer = null): array
     {
         return $request->validate([
+            'also_supplier' => ['sometimes', 'nullable', 'boolean'],
+            'confirm_both_duplicate' => ['sometimes', 'nullable', 'boolean'],
+            'was_combined' => ['sometimes', 'nullable', 'boolean'],
             'name' => ['required', 'string', 'max:255'],
             'address' => ['nullable', 'string', 'max:255'],
             'mobile_no' => ['nullable', 'string', 'max:20', Rule::unique('customers')->ignore($customer)],
