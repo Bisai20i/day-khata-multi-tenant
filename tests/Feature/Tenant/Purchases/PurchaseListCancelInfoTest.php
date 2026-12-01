@@ -125,7 +125,7 @@ test('a cancelled capital purchase stays listed but does not move the totals row
     $tenant->delete();
 });
 
-test('the purchase list shows who cancelled a bill, when and why, and so does its export', function () {
+test('the cancelled purchases page shows who cancelled a bill, when and why, and the main list and export leave it out', function () {
     $domain = 'purchase-cancel-info.tenant-test';
     $tenant = provisionPurchaseCancelInfoTenant($domain);
 
@@ -140,6 +140,16 @@ test('the purchase list shows who cancelled a bill, when and why, and so does it
         ->assertOk()
         ->assertInertia(fn ($page) => $page
             ->where('totals.total', '100.00')
+            ->where('purchases.total', 1)
+            ->where('purchases.data', fn ($rows) => collect($rows)->doesntContain(
+                fn ($row) => $row['id'] === $ids['purchaseId'],
+            )));
+
+    $this->get("http://{$domain}/purchases/cancelled")
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('Tenant/Purchases/Cancelled')
+            ->where('purchases.total', 1)
             ->where('purchases.data', fn ($rows) => collect($rows)->contains(
                 fn ($row) => $row['id'] === $ids['purchaseId']
                     && $row['cancel_reason'] === 'Duplicate bill'
@@ -159,11 +169,12 @@ test('the purchase list shows who cancelled a bill, when and why, and so does it
     Excel::fake();
     $this->get("http://{$domain}/purchases/export")->assertOk();
 
+    // Cancelled bills are hidden from the list, so the export no longer
+    // carries them; the Reason column stays.
     Excel::assertDownloaded('purchases.xlsx', function (PurchaseListExport $export) {
-        $cancelled = $export->collection()->firstWhere('status', 'Cancelled');
-
-        return $cancelled['cancelled_by'] === 'Asha Admin'
-            && $cancelled['cancel_reason'] === 'Duplicate bill'
+        return $export->collection()->firstWhere('status', 'Cancelled') === null
+            && $export->collection()->count() === 2
+            && $export->collection()->last()['total'] === '100.00'
             && $export->headings()[array_key_last($export->headings())] === 'Reason';
     });
 

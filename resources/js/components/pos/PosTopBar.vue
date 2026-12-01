@@ -5,6 +5,10 @@ import { ChevronLeft, CircleHelp, Maximize2, Merge, Minimize2, Plus, X } from '@
 import Button from '@/components/ui/Button.vue';
 import Tooltip from '@/components/ui/Tooltip.vue';
 import NepaliDateInput from '@/components/ui/NepaliDateInput.vue';
+import { todayInKathmandu } from '@/lib/format';
+
+// Bills cannot be dated in the future (Nepal calendar day).
+const maxDate = todayInKathmandu();
 
 /**
  * POS top bar: dashboard exit, FY badge, shortcuts button, bill date, invoice
@@ -77,7 +81,7 @@ const headerTitle = computed(() => [props.companyName, props.branchName].filter(
         <div class="pos-bar-divider" />
         <div class="pos-date-box">
             <label>DATE</label>
-            <NepaliDateInput :model-value="date" required class="pos-date-input" @update:model-value="(v) => emit('update:date', v)" />
+            <NepaliDateInput :model-value="date" :max="maxDate" required class="pos-date-input" @update:model-value="(v) => emit('update:date', v)" />
         </div>
         <div class="pos-bar-divider" />
         <div class="flex items-center gap-1">

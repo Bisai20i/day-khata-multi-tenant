@@ -8,13 +8,13 @@ import { useSaleEstimate } from '@/composables/useSaleEstimate';
  * post (toSalePayload) and pointed at `POST /pos/estimate`, the route a
  * cashier holding only pos.view can reach.
  */
-export function usePosEstimate({ form, totals, previewError, resolvedPaymentMode, toast }) {
+export function usePosEstimate({ form, totals, previewError, resolvedPaymentMode, roundOffEnabled = { value: false }, toast }) {
     return useSaleEstimate({
         form,
         totals,
         previewError,
         toast,
         url: '/pos/estimate',
-        buildPayload: () => toSalePayload(form.data(), resolvedPaymentMode.value),
+        buildPayload: () => toSalePayload(form.data(), resolvedPaymentMode.value, roundOffEnabled.value),
     });
 }

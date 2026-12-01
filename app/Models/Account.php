@@ -306,6 +306,13 @@ class Account extends Model
      * Accounts that represent bank accounts (Assets / Liabilities balance sheet accounts,
      * excluding control accounts, party subgroups, and non-bank categories).
      *
+     * Loan accounts never qualify: an account named "...loan..." is always out,
+     * and one filed under a loan-named group/subgroup/parent is out unless its
+     * own name marks it as an overdraft. A Liabilities-head account must carry
+     * "bank" (or a BANK code) in its own name - a bank-named group alone
+     * is not enough there - and is out when its name mentions "payable" or
+     * "interest" ("Bank Interest Payable", "Bank Charges Payable").
+     *
      * @return Builder<Account>
      */
     public static function bankAccountQuery(): Builder
@@ -337,7 +344,7 @@ class Account extends Model
                         ->orWhereRaw('LOWER(name) LIKE ?', ['%bank%']);
                 })
                     ->orWhereHas('group', function (Builder $gq) {
-                        $gq->whereIn('name', ['Bank Accounts', 'Bank Account', 'Bank', 'Banks', 'Bank Loans'])
+                        $gq->whereIn('name', ['Bank Accounts', 'Bank Account', 'Bank', 'Banks'])
                             ->orWhereRaw('LOWER(name) LIKE ?', ['%bank%']);
                     })
                     ->orWhereRaw('LOWER(name) LIKE ?', ['%bank%'])
@@ -346,6 +353,71 @@ class Account extends Model
                         $pq->whereRaw('LOWER(name) LIKE ?', ['%bank%'])
                             ->orWhere('code', 'like', 'BANK%');
                     });
-            });
+            })
+            ->whereRaw('LOWER(name) NOT LIKE ?', ['%loan%'])
+            ->where(fn (Builder $q) => $q
+                ->where(fn (Builder $od) => static::whereNamedAsOverdraft($od))
+                ->orWhere(fn (Builder $nonLoan) => $nonLoan
+                    ->whereDoesntHave('group', fn (Builder $gq) => $gq->whereRaw('LOWER(name) LIKE ?', ['%loan%']))
+                    ->whereDoesntHave('subgroup', fn (Builder $sq) => $sq->whereRaw('LOWER(name) LIKE ?', ['%loan%']))
+                    ->whereDoesntHave('parent', fn (Builder $pq) => $pq->whereRaw('LOWER(name) LIKE ?', ['%loan%']))
+                    ->where(fn (Builder $own) => $own
+                        ->where(fn (Builder $notLiability) => static::whereNotUnderLiabilities($notLiability))
+                        ->orWhereRaw('LOWER(name) LIKE ?', ['%bank%'])
+                        ->orWhere('code', 'like', 'BANK%')
+                    )
+                )
+            )
+            ->where(fn (Builder $q) => $q
+                ->where(fn (Builder $notLiability) => static::whereNotUnderLiabilities($notLiability))
+                ->orWhere(fn (Builder $notPayable) => $notPayable
+                    ->whereRaw('LOWER(name) NOT LIKE ?', ['%payable%'])
+                    ->whereRaw('LOWER(name) NOT LIKE ?', ['%interest%'])
+                )
+            );
+    }
+
+    /**
+     * Constrains to accounts that sit under neither a group nor a subgroup
+     * whose account head is Liabilities.
+     *
+     * @param  Builder<Account>  $query
+     * @return Builder<Account>
+     */
+    private static function whereNotUnderLiabilities(Builder $query): Builder
+    {
+        return $query
+            ->whereDoesntHave('group.accountHead', fn (Builder $h) => $h->where('name', 'Liabilities'))
+            ->whereDoesntHave('subgroup.accountGroup.accountHead', fn (Builder $h) => $h->where('name', 'Liabilities'));
+    }
+
+    /**
+     * Constrains to accounts whose own name marks them as a bank overdraft
+     * ("... Overdraft", "Bank OD", "OD - Nabil", "Bank O/D") - a running bank
+     * facility that settles receipts/payments even when filed under a
+     * liability or loans group.
+     *
+     * "OD" / "O/D" only count as a whole word: preceded by the start of the
+     * name or a space, and followed by the end of the name, a space, or
+     * punctuation - so "Period", "Product" or "Odisha" never match.
+     *
+     * @param  Builder<Account>  $query
+     * @return Builder<Account>
+     */
+    private static function whereNamedAsOverdraft(Builder $query): Builder
+    {
+        $query->whereRaw('LOWER(name) LIKE ?', ['%overdraft%']);
+
+        foreach (['od', 'o/d'] as $token) {
+            foreach (['', '% '] as $before) {
+                $query->orWhereRaw('LOWER(name) LIKE ?', [$before.$token]);
+
+                foreach ([' ', '-', '.', ',', ':', ';', ')', '/'] as $after) {
+                    $query->orWhereRaw('LOWER(name) LIKE ?', [$before.$token.$after.'%']);
+                }
+            }
+        }
+
+        return $query;
     }
 }

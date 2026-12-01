@@ -98,6 +98,27 @@ watch(
 
 const showCreateForm = ref(false);
 
+// The form's option lists arrive with the list page, so re-request them when
+// the form opens (a supplier or account added elsewhere would be missing).
+// Fire-and-forget: the form shows at once, typed state is kept, and a second
+// click while one is in flight does not stack another request.
+let refreshingCreateOptions = false;
+
+function refreshCreateOptions() {
+    if (refreshingCreateOptions) return;
+    refreshingCreateOptions = true;
+    router.reload({
+        only: ['suppliers', 'bankAccounts', 'projects'],
+        preserveScroll: true,
+        onFinish: () => (refreshingCreateOptions = false),
+    });
+}
+
+function openCreateForm() {
+    showCreateForm.value = true;
+    refreshCreateOptions();
+}
+
 const statusVariants = {
     posted: 'success',
     cancelled: 'danger',
@@ -224,7 +245,7 @@ const columns = [
 
         <template v-else>
             <PageHeader title="Supplier payments" description="Money paid to suppliers against their bills. Cancel a payment entered in error.">
-                <Button v-if="hasOpenFiscalYear && canCreatePayment" variant="primary" tone="purple" @click="showCreateForm = true">
+                <Button v-if="hasOpenFiscalYear && canCreatePayment" variant="primary" tone="purple" @click="openCreateForm">
                     <Plus class="size-4" aria-hidden="true" />
                     New payment
                 </Button>
@@ -258,7 +279,7 @@ const columns = [
                 <div v-else-if="payments.data.length === 0" class="flex flex-col items-center gap-3 py-10 text-center">
                     <p class="text-sm font-semibold text-text-strong">No payments yet</p>
                     <p v-if="hasOpenFiscalYear && canCreatePayment" class="text-xs text-text-muted">Record the first payment you made to a supplier and it will be listed here.</p>
-                    <Button v-if="hasOpenFiscalYear && canCreatePayment" variant="primary" tone="purple" @click="showCreateForm = true">
+                    <Button v-if="hasOpenFiscalYear && canCreatePayment" variant="primary" tone="purple" @click="openCreateForm">
                         <Plus class="size-4" aria-hidden="true" />
                         New payment
                     </Button>

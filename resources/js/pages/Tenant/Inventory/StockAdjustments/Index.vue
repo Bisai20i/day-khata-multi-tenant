@@ -63,6 +63,27 @@ watch(
 
 const showCreateForm = ref(false);
 
+// The form's option lists arrive with the list page, so re-request them when
+// the form opens (an item or store added elsewhere would be missing).
+// Fire-and-forget: the form shows at once, typed state is kept, and a second
+// click while one is in flight does not stack another request.
+let refreshingCreateOptions = false;
+
+function refreshCreateOptions() {
+    if (refreshingCreateOptions) return;
+    refreshingCreateOptions = true;
+    router.reload({
+        only: ['items', 'stores', 'correctionFiscalYear'],
+        preserveScroll: true,
+        onFinish: () => (refreshingCreateOptions = false),
+    });
+}
+
+function openCreateForm() {
+    showCreateForm.value = true;
+    refreshCreateOptions();
+}
+
 // The list is filtered on the server (the payload would otherwise grow
 // without bound), so changing a date reloads the page rather than filtering
 // in place.
@@ -174,6 +195,16 @@ function onImportModalOpenChange(value) {
     } else {
         closeImportModal();
     }
+}
+
+// A rejected file (any bad row blocks the whole import) goes back to the
+// upload step with the modal still open: only the chosen file is cleared -
+// the file input is re-created empty by the v-if branch - while date and
+// store keep what the user picked.
+function retryImport() {
+    importForm.file = null;
+    importForm.clearErrors();
+    importResult.value = null;
 }
 
 function onImportFileChange(event) {
@@ -336,7 +367,7 @@ const columns = [
 
         <template v-else>
             <PageHeader title="Stock Adjustments" description="Stock adjustments: correct stock after a count, damage or loss.">
-                <Button v-if="hasOpenFiscalYear && can('stock_adjustments.create')" variant="primary" tone="purple" @click="showCreateForm = true">
+                <Button v-if="hasOpenFiscalYear && can('stock_adjustments.create')" variant="primary" tone="purple" @click="openCreateForm">
                     <Plus class="size-4" />
                     New adjustment
                 </Button>
@@ -404,7 +435,7 @@ const columns = [
                     <template v-else>
                         <p class="text-sm font-semibold text-text-strong">No stock adjustments yet</p>
                         <p v-if="hasOpenFiscalYear && can('stock_adjustments.create')" class="text-xs text-text-muted">Record your first adjustment and it will be listed here.</p>
-                        <Button v-if="hasOpenFiscalYear && can('stock_adjustments.create')" variant="primary" tone="purple" @click="showCreateForm = true">
+                        <Button v-if="hasOpenFiscalYear && can('stock_adjustments.create')" variant="primary" tone="purple" @click="openCreateForm">
                             <Plus class="size-4" />
                             New adjustment
                         </Button>
@@ -439,9 +470,10 @@ const columns = [
                 <p class="text-[13px] text-text-muted">
                     Download the template, fill in one item per row (items are matched by exact name), then
                     upload the completed CSV file. Every row is posted as an "opening" stock adjustment line on
-                    the date and store below, and the total is posted to the ledger as Opening Stock. Rows with
-                    an unknown item, a non-stockable item, an invalid quantity, or a repeated item are skipped
-                    and reported after import.
+                    the date and store below, and the total is posted to the ledger as Opening Stock. The file is
+                    imported all-or-nothing: if any row has an unknown item, a non-stockable item, an invalid
+                    quantity or cost, or a repeated item, nothing is imported and every problem row is listed
+                    so you can fix the file and upload it again.
                 </p>
                 <p
                     v-if="hasOpeningStockImport"
@@ -504,9 +536,12 @@ const columns = [
             </div>
 
             <div v-else class="flex flex-col gap-4">
-                <p class="text-[13px] font-semibold text-text-base">
-                    Imported opening stock for {{ importResult.imported }} of
-                    {{ importResult.imported + importResult.skipped.length }} row(s).
+                <p v-if="importResult.skipped.length" class="text-[13px] font-semibold text-danger">
+                    Nothing was imported. Fix the {{ importResult.skipped.length }} row(s) below, then choose
+                    "Try again" to upload the corrected file - your previous opening stock is unchanged.
+                </p>
+                <p v-else class="text-[13px] font-semibold text-text-base">
+                    Imported opening stock for {{ importResult.imported }} item(s).
                 </p>
                 <p v-if="importResult.replaced" class="text-[13px] text-text-muted">
                     The previous opening stock import (#{{ importResult.replaced }}) was cancelled and replaced.
@@ -546,6 +581,15 @@ const columns = [
                     </Button>
                 </template>
                 <template v-else>
+                    <Button
+                        v-if="importResult.skipped.length"
+                        variant="secondary"
+                        tone="neutral"
+                        type="button"
+                        @click="retryImport"
+                    >
+                        Try again
+                    </Button>
                     <Button variant="primary" tone="purple" type="button" @click="closeImportModal">Done</Button>
                 </template>
             </template>

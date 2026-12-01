@@ -116,6 +116,7 @@ final class RoleTemplates
         'items.edit',
         'items.import',
         'items.print',
+        'items.export',
         'brands.view',
         'brands.manage',
         'item_categories.view',

@@ -62,6 +62,27 @@ watch(
 
 const showCreateForm = ref(false);
 
+// The form's option lists arrive with the list page, so re-request them when
+// the form opens (a customer or account added elsewhere would be missing).
+// Fire-and-forget: the form shows at once, typed state is kept, and a second
+// click while one is in flight does not stack another request.
+let refreshingCreateOptions = false;
+
+function refreshCreateOptions() {
+    if (refreshingCreateOptions) return;
+    refreshingCreateOptions = true;
+    router.reload({
+        only: ['customers', 'accounts', 'projects', 'outstandingSales'],
+        preserveScroll: true,
+        onFinish: () => (refreshingCreateOptions = false),
+    });
+}
+
+function openCreateForm() {
+    showCreateForm.value = true;
+    refreshCreateOptions();
+}
+
 const filterState = reactive({
     from: props.filters.from ?? '',
     to: props.filters.to ?? '',
@@ -231,7 +252,7 @@ const columns = [
                 title="Receipts"
                 description="Money received from customers. Each receipt reduces what the customer owes you and can be matched to their unpaid bills."
             >
-                <Button v-if="hasOpenFiscalYear && can('receipts.create')" variant="primary" tone="purple" @click="showCreateForm = true">
+                <Button v-if="hasOpenFiscalYear && can('receipts.create')" variant="primary" tone="purple" @click="openCreateForm">
                     <Plus class="size-4" aria-hidden="true" />
                     New receipt
                 </Button>
@@ -276,7 +297,7 @@ const columns = [
                 <div v-else-if="receipts.data.length === 0" class="flex flex-col items-center gap-3 py-10 text-center">
                     <p class="text-sm font-semibold text-text-strong">No receipts yet</p>
                     <p class="text-xs text-text-muted">Record money received from a customer and it will be listed here.</p>
-                    <Button v-if="hasOpenFiscalYear && can('receipts.create')" variant="primary" tone="purple" @click="showCreateForm = true">
+                    <Button v-if="hasOpenFiscalYear && can('receipts.create')" variant="primary" tone="purple" @click="openCreateForm">
                         <Plus class="size-4" aria-hidden="true" />
                         New receipt
                     </Button>

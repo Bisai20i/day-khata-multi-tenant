@@ -101,7 +101,8 @@ export function navGroups() {
             items: [
                 { label: 'POS', href: '/pos', icon: ScanBarcode, permission: 'pos.view' },
                 { label: 'Quotations', href: '/quotations', icon: FileSignature, permission: 'quotations.view' },
-                { label: 'Sales', href: '/sales', icon: ShoppingCart, permission: 'sales.view' },
+                { label: 'Sales', href: '/sales', icon: ShoppingCart, permission: 'sales.view', exact: true },
+                { label: 'Cancelled Sales', href: '/sales/cancelled', icon: FileText, permission: 'sales.view' },
                 { label: 'Capital Sales', href: '/capital-sales', icon: Landmark, permission: 'capital_sales.view' },
                 { label: 'Sales Returns', href: '/sales-returns', icon: Undo2, permission: 'sales_returns.view' },
             ],
@@ -109,7 +110,8 @@ export function navGroups() {
         {
             label: 'PURCHASE',
             items: [
-                { label: 'Purchases', href: '/purchases', icon: PackageSearch, permission: 'purchases.view' },
+                { label: 'Purchases', href: '/purchases', icon: PackageSearch, permission: 'purchases.view', exact: true },
+                { label: 'Cancelled Purchases', href: '/purchases/cancelled', icon: PackageX, permission: 'purchases.view' },
                 { label: 'Capital & Service', href: '/capital-purchases', icon: Wrench, permission: 'capital_purchases.view' },
                 { label: 'Purchase Returns', href: '/purchase-returns', icon: PackageX, permission: 'purchase_returns.view' },
             ],
@@ -126,7 +128,6 @@ export function navGroups() {
             label: 'INVENTORY',
             items: [
                 { label: 'Items', href: '/items', icon: Package, permission: 'items.view' },
-                { label: 'Import Opening Stock', href: '/stock-adjustments?import=true', icon: Upload, permission: 'opening_stock.import' },
                 { label: 'Stock Adjustments', href: '/stock-adjustments', icon: ClipboardPen, permission: 'stock_adjustments.view' },
                 { label: 'Stock Transfers', href: '/stock-transfers', icon: ArrowLeftRight, permission: 'stock_transfers.view' },
                 { label: 'Refining & Repackaging', href: '/stock-conversions', icon: Replace, permission: 'stock_conversions.view' },
@@ -193,6 +194,12 @@ export function navGroups() {
                         { label: 'Item Subcategories', href: '/item-subcategories', icon: Tag, permission: 'item_categories.view' },
                         { label: 'Item Varieties', href: '/item-varieties', icon: Shapes, permission: 'item_varieties.view' },
                         { label: 'Brands', href: '/brands', icon: Award, permission: 'brands.view' },
+                    ],
+                },
+                {
+                    label: 'Data Import',
+                    items: [
+                        { label: 'Import Opening Stock', href: '/stock-adjustments?import=true', icon: Upload, permission: 'opening_stock.import' },
                     ],
                 },
                 {

@@ -10,7 +10,6 @@ use App\Models\PrintLog;
 use App\Models\Project;
 use App\Models\Receipt;
 use App\Models\Sale;
-use App\Rules\AccountUnderHead;
 use App\Rules\OpenProject;
 use App\Support\AmountInWords;
 use App\Support\Branches\ActiveBranchSelection;
@@ -87,7 +86,7 @@ class ReceiptController extends Controller
             // a supplier so the picker can show "Both".
             'customers' => Customer::query()->withCombinedFlag(['id', 'name'])->orderBy('name')->get(),
             // Only balance sheet accounts (Assets, Liabilities, Capital), excluding party and control accounts.
-            'accounts' => Receipt::settlementAccountQuery()->orderBy('name')->get(['id', 'code', 'name']),
+            'accounts' => Account::bankAccountQuery()->orderBy('name')->get(['id', 'code', 'name']),
             // Optional cost centre for a new receipt (receipts are never
             // edited, so only active projects are offered).
             'projects' => Project::query()->active()->orderBy('name')->get(['id', 'code', 'name']),
@@ -150,7 +149,7 @@ class ReceiptController extends Controller
             'date' => ['required', 'date'],
             'amount' => ['required', 'numeric', 'decimal:0,2', 'min:0.01'],
             'payment_mode' => ['required', 'in:cash,bank'],
-            'bank_account_id' => ['nullable', 'integer', 'exists:accounts,id', new AccountUnderHead(['Assets', 'Liabilities', 'Capital'])],
+            'bank_account_id' => ['nullable', 'integer', Rule::in(Account::bankAccountQuery()->pluck('id')->all())],
             'reference_number' => ['nullable', 'string', 'max:255'],
             'narration' => ['nullable', 'string', 'max:255'],
             // Where the money came in (plan 12, BR07); Receipt::post()

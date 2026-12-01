@@ -98,6 +98,32 @@ watch(
 const showCreateForm = ref(false);
 const showCashBankForm = ref(false);
 
+// The forms' option lists arrive with the list page, so re-request them when
+// a form opens (an account added elsewhere would be missing). Fire-and-forget:
+// the form shows at once, typed state is kept, and a second click while one is
+// in flight does not stack another request.
+let refreshingCreateOptions = false;
+
+function refreshCreateOptions() {
+    if (refreshingCreateOptions) return;
+    refreshingCreateOptions = true;
+    router.reload({
+        only: ['accounts', 'projects', 'correctionFiscalYear'],
+        preserveScroll: true,
+        onFinish: () => (refreshingCreateOptions = false),
+    });
+}
+
+function openCreateForm() {
+    showCreateForm.value = true;
+    refreshCreateOptions();
+}
+
+function openCashBankForm() {
+    showCashBankForm.value = true;
+    refreshCreateOptions();
+}
+
 // Every App\Enums\VoucherType case - vouchers posted by other modules
 // (sales, purchases, receipts, ...) are listed here too.
 const voucherTypeLabels = {
@@ -497,11 +523,11 @@ function iconAction(action) {
         <template v-else>
             <PageHeader title="Journal Vouchers" description="The record of every accounting entry. Post a journal voucher for general adjustments, or a cash/bank voucher for simple money in and out. Entries from sales and purchases also appear here.">
                 <template v-if="hasOpenFiscalYear">
-                    <Button v-if="canCreateCashBank" variant="secondary" tone="neutral" @click="showCashBankForm = true">
+                    <Button v-if="canCreateCashBank" variant="secondary" tone="neutral" @click="openCashBankForm">
                         <Plus class="size-4" />
                         New cash/bank voucher
                     </Button>
-                    <Button v-if="canCreateJournal" variant="primary" tone="purple" @click="showCreateForm = true">
+                    <Button v-if="canCreateJournal" variant="primary" tone="purple" @click="openCreateForm">
                         <Plus class="size-4" />
                         New journal voucher
                     </Button>
@@ -592,7 +618,7 @@ function iconAction(action) {
                     <template v-else>
                         <p class="text-sm font-semibold text-text-strong">No vouchers yet</p>
                         <p v-if="canCreateJournal && hasOpenFiscalYear" class="text-xs text-text-muted">Post your first entry and it will be listed here.</p>
-                        <Button v-if="canCreateJournal && hasOpenFiscalYear" variant="primary" tone="purple" @click="showCreateForm = true">
+                        <Button v-if="canCreateJournal && hasOpenFiscalYear" variant="primary" tone="purple" @click="openCreateForm">
                             <Plus class="size-4" />
                             New journal voucher
                         </Button>

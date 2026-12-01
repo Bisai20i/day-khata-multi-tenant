@@ -24,8 +24,9 @@ import { usePosShortcuts } from '@/composables/usePosShortcuts';
 import { usePosSplit } from '@/composables/usePosSplit';
 import { usePosTotals } from '@/composables/usePosTotals';
 import { usePosBranch } from '@/composables/usePosBranch';
+import { usePosRefresh } from '@/composables/usePosRefresh';
 import { useStockScopeLabel } from '@/composables/useStockScopeLabel';
-import { formatQuantity } from '@/lib/money';
+import { compareMoney, formatQuantity } from '@/lib/money';
 import { addQuantity, compareQuantity, stepQuantity } from '@/lib/quantity';
 
 /**
@@ -34,13 +35,12 @@ import { addQuantity, compareQuantity, stepQuantity } from '@/lib/quantity';
  * store()) - see resources/js/pages/Tenant/Sales/Create.vue for the same
  * payload shape this page mirrors. No new backend endpoint exists for this
  * page; both the sale itself and "+ New customer" below submit through the
- * app's existing /sales and /customers routes, which always redirect back to
- * their own index pages on success. To keep the cashier on /pos afterward
- * (and to show a receipt / auto-select a newly created customer), this page
- * stashes a small snapshot in sessionStorage right before each of those
- * submits and bounces back to /pos once the redirect lands - a frontend-only
- * bridge across an unavoidable server redirect, not a new backend feature
- * (see usePosCheckout and usePosCustomerBridge).
+ * app's existing /sales and /customers routes. POST /sales redirects to its
+ * own index, so to keep the cashier on /pos (and show a receipt) this page
+ * stashes a small snapshot in sessionStorage right before submitting and
+ * bounces back once the redirect lands (see usePosCheckout). "+ New customer"
+ * posts with `quick_add`, so /customers redirects straight back here and the
+ * page stays mounted (see usePosCustomerBridge).
  *
  * The layout, cart-line editing, payment panel, and cart-tab workflow are a
  * close, IA-level replica of the legacy day_khata POS
@@ -88,6 +88,8 @@ const props = defineProps({
             default_vat_rate: '13.00',
             default_store_id: null,
             active_invoice_type: 'full',
+            round_off_enabled: false,
+            round_off_precision: '1',
         }),
     },
     // The terminal's branch (BranchFormOptions::props(), see usePosBranch).
@@ -345,6 +347,9 @@ const {
     isPanInvoice,
     preview,
     totals,
+    roundOffEnabled,
+    roundOffPrecision,
+    totalBeforeRoundOff,
     isRateMissing,
     previewError,
     settlementDue,
@@ -359,6 +364,9 @@ const {
     resolvedPaymentMode,
     showBankAccountField,
     paymentBalanced,
+    quickPayFullCash,
+    quickPayFullBank,
+    quickPayReset,
 } = usePosTotals({ props, form, itemsById, activeInvoiceType });
 
 /**
@@ -397,26 +405,6 @@ function toggleHeaderDiscountType() {
     form.discount_type = 'percent';
 }
 
-// Quick payment buttons, mirroring legacy's "Full Cash" / "Full Bank" /
-// "Reset" row above the Cash Paid / Bank Paid fields. They fill the exact
-// settlement due, to the paisa.
-function quickPayFullCash() {
-    if (!settlementDue.value) return;
-    form.cash_amount = settlementDue.value;
-    form.bank_amount = '0';
-}
-
-function quickPayFullBank() {
-    if (!settlementDue.value) return;
-    form.bank_amount = settlementDue.value;
-    form.cash_amount = '0';
-}
-
-function quickPayReset() {
-    form.cash_amount = '';
-    form.bank_amount = '';
-}
-
 // --- Split a cart line into a new cart tab ---------------------------------
 const { splitModalOpen, splitLineIndex, splitQuantity, openSplitModal, closeSplitModal, confirmSplit } = usePosSplit({
     form,
@@ -438,7 +426,7 @@ function closeMergeModal() {
 
 // --- Customer picker + quick "+ New customer" -----------------------------
 const customerFieldWrapper = ref(null);
-const { customerModalOpen, openCustomerModal, onCustomerCreated, applyPendingCustomer } = usePosCustomerBridge({
+const { customerModalOpen, openCustomerModal, onCustomerCreated } = usePosCustomerBridge({
     props,
     form,
     toast,
@@ -450,6 +438,7 @@ const { receiptOpen, receipt, completeSale, applyPendingReceipt, closeReceipt } 
     totals,
     cashReceived,
     resolvedPaymentMode,
+    roundOffEnabled,
     searchQuery,
     syncActiveCartFromForm,
     persistCartsNow,
@@ -462,12 +451,13 @@ const { estimateOpen, estimateUrl, estimateLoading, openEstimate, closeEstimate 
     totals,
     previewError,
     resolvedPaymentMode,
+    roundOffEnabled,
     toast,
 });
 
 /** Plain-words reason Complete sale is disabled, or '' when it can proceed. */
 const submitBlockedReason = computed(() => {
-    if (activeInvoiceType.value === 'abbreviated' && totals.value && Number(totals.value.total) > 10000) {
+    if (activeInvoiceType.value === 'abbreviated' && totals.value && compareMoney(totals.value.total, '10000.00') > 0) {
         return 'ABIT bills cannot exceed NPR 10,000.00 per IRD regulations. Please switch to TAX invoice.';
     }
     if (form.processing) return '';
@@ -509,6 +499,9 @@ const { shortcutsOpen, shortcutList, attachShortcuts, detachShortcuts } = usePos
     holdCarts,
 });
 
+// Re-pulls items/stock/customers on focus and every minute; never mid-sale.
+usePosRefresh({ blockers: [() => form.processing, receiptOpen, customerModalOpen] });
+
 // --- Focus mode / full screen ------------------------------------------------
 // `layoutChrome.fullscreen` (hides Day Khata's own sidebar and top navbar so
 // the POS content fills the whole viewport, closest this Inertia-page-
@@ -545,7 +538,6 @@ onMounted(() => {
     layoutChrome.padded = false;
     restoreCartsFromStorage();
     revalidateAndTell();
-    applyPendingCustomer();
     applyPendingReceipt();
     attachShortcuts();
     document.addEventListener('fullscreenchange', onFullscreenChange);
@@ -645,6 +637,9 @@ onUnmounted(() => {
                     :store-options="storeOptions"
                     :submit-blocked-reason="submitBlockedReason"
                     :can-submit="canSubmit"
+                    :round-off-enabled="roundOffEnabled"
+                    :round-off-precision="roundOffPrecision"
+                    :total-before-round-off="totalBeforeRoundOff"
                     @quick-pay-full-cash="quickPayFullCash"
                     @quick-pay-full-bank="quickPayFullBank"
                     @quick-pay-reset="quickPayReset"

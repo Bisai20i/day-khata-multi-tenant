@@ -7,6 +7,10 @@ import Combobox from '@/components/ui/Combobox.vue';
 import InfoTip from '@/components/ui/InfoTip.vue';
 import NepaliDateInput from '@/components/ui/NepaliDateInput.vue';
 import Label from '@/components/ui/Label.vue';
+import { todayInKathmandu } from '@/lib/format';
+
+// Bills cannot be dated in the future (Nepal calendar day).
+const maxDate = todayInKathmandu();
 
 // Mirrors SaleCreateCustomerCard: who the bill is from, when, and the number
 // printed on it. The PAN / non-VAT toggle sits here rather than behind
@@ -69,7 +73,7 @@ const supplierOptions = computed(() => props.suppliers.map((s) => ({
                     <Label for="purchase-date">Purchase date (BS) <span class="text-danger" aria-hidden="true">*</span></Label>
                     <InfoTip text="Bikram Sambat date printed on the supplier's bill." />
                 </div>
-                <NepaliDateInput v-model="form.date" required aria-describedby="purchase-date-help purchase-date-error" />
+                <NepaliDateInput v-model="form.date" :max="maxDate" required aria-describedby="purchase-date-help purchase-date-error" />
                 <p id="purchase-date-help" class="sr-only">Bikram Sambat date printed on the supplier's bill.</p>
                 <p v-if="form.errors.date" id="purchase-date-error" class="mt-1 text-sm text-danger" role="alert">{{ form.errors.date }}</p>
             </div>

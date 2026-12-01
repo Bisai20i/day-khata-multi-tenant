@@ -27,6 +27,9 @@ Route::name('tenant.')->group(function () {
     Route::prefix('sales')->name('sales.')->group(function () {
         Route::get('/', [SaleController::class, 'index'])->middleware('can:sales.view')->name('index');
         Route::get('/export', [SaleController::class, 'export'])->middleware('can:sales.export')->name('export');
+        // Read-only list of cancelled sales (they are hidden from the main
+        // list). Declared ahead of /{sale} so "cancelled" is never read as an id.
+        Route::get('/cancelled', [SaleController::class, 'cancelled'])->middleware('can:sales.view')->name('cancelled');
         Route::post('/', [SaleController::class, 'store'])->middleware('can:sales.create')->name('store');
         // The sale form's "Estimate" preview: the same action as POST
         // /pos/estimate (nothing is posted), on sales.create because this

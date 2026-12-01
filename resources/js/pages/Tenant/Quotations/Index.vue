@@ -116,20 +116,6 @@ watch(
 // a sale (QuotationController::convertToSale() checks both).
 const { can } = usePermissions();
 const canConvert = computed(() => can('quotations.edit') && can('sales.create'));
-const printKeyByType = { quotation: 'quotations.print', sale: 'sales.print' };
-
-// C11: the controller flashes the document it just created, so the quotation
-// opens for that exact row instead of the page guessing the newest id. The
-// print view is only opened for a user who may read it.
-watch(
-    () => page.props.flash?.created,
-    (created) => {
-        if (created?.print_url && printKeyByType[created.type] && can(printKeyByType[created.type])) {
-            window.open(created.print_url, '_blank', 'noopener');
-        }
-    },
-    { immediate: true },
-);
 
 const showCreateForm = ref(false);
 const editingQuotation = ref(null);
@@ -145,6 +131,26 @@ const statusLabels = {
     converted: 'Converted',
     cancelled: 'Cancelled',
 };
+
+// Re-pulls only the create form's option props so records added elsewhere
+// appear without a manual reload; never blocks the form from opening.
+let refreshingCreateOptions = false;
+function refreshCreateOptions() {
+    if (refreshingCreateOptions) return;
+    refreshingCreateOptions = true;
+    router.reload({
+        only: ['customers', 'items', 'defaultVatRate', 'branchOptions', 'defaultBranchId'],
+        preserveScroll: true,
+        onFinish: () => {
+            refreshingCreateOptions = false;
+        },
+    });
+}
+
+function openCreateForm() {
+    showCreateForm.value = true;
+    refreshCreateOptions();
+}
 
 function edit(quotation) {
     editingQuotation.value = quotation;
@@ -322,7 +328,7 @@ function moreActionsFor(quotation) {
 
         <template v-else>
             <PageHeader title="Quotations" description="Price offers you send to customers. Convert a draft into a sale once it is accepted.">
-                <Button v-if="can('quotations.create')" variant="primary" tone="purple" @click="showCreateForm = true">
+                <Button v-if="can('quotations.create')" variant="primary" tone="purple" @click="openCreateForm">
                     <Plus class="size-4" />
                     New quotation
                 </Button>
@@ -388,7 +394,7 @@ function moreActionsFor(quotation) {
                     <template v-else>
                         <p class="text-sm font-semibold text-text-strong">No quotations yet</p>
                         <p class="text-xs text-text-muted">Create your first quotation and it will be listed here.</p>
-                        <Button v-if="can('quotations.create')" variant="primary" tone="purple" @click="showCreateForm = true">
+                        <Button v-if="can('quotations.create')" variant="primary" tone="purple" @click="openCreateForm">
                             <Plus class="size-4" />
                             New quotation
                         </Button>

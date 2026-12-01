@@ -20,6 +20,8 @@ const props = defineProps({
     modelValue: { type: String, default: '' },
     disabled: { type: Boolean, default: false },
     required: { type: Boolean, default: false },
+    // Optional latest selectable date (AD "YYYY-MM-DD"); empty = unbounded.
+    max: { type: String, default: '' },
     class: { type: [String, Array, Object], default: '' },
 });
 
@@ -58,6 +60,28 @@ const viewYear = ref(todayBs.value.year);
 const viewMonth = ref(todayBs.value.month);
 
 const yearGridEl = ref(null);
+
+const maxBs = computed(() => {
+    if (!props.max) {
+        return null;
+    }
+    try {
+        return adToBs(props.max);
+    } catch {
+        return null;
+    }
+});
+
+function isAfterMax(year, month, day) {
+    if (!props.max) {
+        return false;
+    }
+    try {
+        return bsToAdString(year, month, day) > props.max;
+    } catch {
+        return false;
+    }
+}
 
 function formatBs(year, month, day) {
     return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
@@ -192,6 +216,11 @@ function onInput(event) {
         return;
     }
 
+    // A date after `max` is refused: keep the previous value (onBlur snaps back).
+    if (isAfterMax(year, month, day)) {
+        return;
+    }
+
     bsYear.value = year;
     bsMonth.value = month;
     bsDay.value = day;
@@ -215,7 +244,12 @@ function onBlur() {
 const monthLabel = computed(() => `${NEPALI_MONTH_NAMES[viewMonth.value - 1]} ${viewYear.value}`);
 
 const isAtMinMonth = computed(() => viewYear.value <= MIN_BS_YEAR && viewMonth.value <= 1);
-const isAtMaxMonth = computed(() => viewYear.value >= MAX_BS_YEAR && viewMonth.value >= 12);
+const isAtMaxMonth = computed(
+    () =>
+        (viewYear.value >= MAX_BS_YEAR && viewMonth.value >= 12) ||
+        (maxBs.value !== null && (viewYear.value > maxBs.value.year || (viewYear.value === maxBs.value.year && viewMonth.value >= maxBs.value.month))),
+);
+const isAtMaxYear = computed(() => viewYear.value >= MAX_BS_YEAR || (maxBs.value !== null && viewYear.value >= maxBs.value.year));
 
 const leadingBlanks = computed(() => {
     try {
@@ -273,6 +307,10 @@ function shiftYear(delta) {
 }
 
 function pickDay(day) {
+    if (isAfterMax(viewYear.value, viewMonth.value, day)) {
+        return;
+    }
+
     bsYear.value = viewYear.value;
     bsMonth.value = viewMonth.value;
     bsDay.value = day;
@@ -359,8 +397,10 @@ function pickYear(year) {
                                         'flex h-8 w-8 items-center justify-center text-[12.5px] font-medium text-text-base transition-colors duration-150 hover:bg-primary-tint hover:text-primary',
                                         isSelectedDay(cell) && 'bg-primary font-semibold text-white hover:bg-primary hover:text-white',
                                         isToday(cell) && !isSelectedDay(cell) && 'text-primary font-semibold ring-1 ring-primary ring-inset',
+                                        isAfterMax(viewYear, viewMonth, cell) && 'cursor-not-allowed opacity-40 hover:bg-transparent hover:text-text-base',
                                     )
                                 "
+                                :disabled="isAfterMax(viewYear, viewMonth, cell)"
                                 @click="pickDay(cell)"
                             >
                                 {{ cell }}
@@ -377,7 +417,7 @@ function pickYear(year) {
                         <button type="button" :class="headerButtonClass" @click="view = 'year'">
                             {{ viewYear }}
                         </button>
-                        <button type="button" :class="navButtonClass" :disabled="viewYear >= MAX_BS_YEAR" aria-label="Next year" @click="shiftYear(1)">
+                        <button type="button" :class="navButtonClass" :disabled="isAtMaxYear" aria-label="Next year" @click="shiftYear(1)">
                             <ChevronRight class="h-3.5 w-3.5" />
                         </button>
                     </div>

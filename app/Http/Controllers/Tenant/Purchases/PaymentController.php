@@ -8,19 +8,17 @@ use App\Models\Payment;
 use App\Models\Project;
 use App\Models\Purchase;
 use App\Models\Supplier;
-use App\Rules\AccountUnderHead;
 use App\Rules\OpenProject;
 use App\Support\Branches\ActiveBranchSelection;
-use App\Support\Branches\BranchAccounts;
 use App\Support\Branches\BranchFormOptions;
 use App\Support\Branches\BranchListFilter;
 use App\Support\Money\Money;
 use Illuminate\Auth\Access\AuthorizationException;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -56,16 +54,8 @@ class PaymentController extends Controller
             'filters' => ['from' => $from, 'to' => $to],
             // "Both" tag in the picker for a supplier that is also a customer.
             'suppliers' => Supplier::query()->orderBy('name')->withCombinedFlag(['id', 'name'])->get(),
-            // Balance sheet accounts money can leave through (Assets, Liabilities, Capital),
-            // excluding party ledgers and inter-branch control accounts.
-            'bankAccounts' => BranchAccounts::exclude(Account::query())
-                ->where(function (Builder $query) {
-                    $query->whereHas('group.accountHead', fn (Builder $head) => $head->where('is_profit_and_loss', false))
-                        ->orWhereHas('subgroup.accountGroup.accountHead', fn (Builder $head) => $head->where('is_profit_and_loss', false));
-                })
-                ->whereDoesntHave('subgroup', fn (Builder $subgroup) => $subgroup->whereIn('name', ['Sundry Debtors', 'Sundry Creditors', 'Sales Agents']))
-                ->orderBy('name')
-                ->get(['id', 'code', 'name']),
+            // Bank accounts only.
+            'bankAccounts' => Account::bankAccountQuery()->orderBy('name')->get(['id', 'code', 'name']),
             // Only for the supplier being paid, and only when the form asks
             // for it (a partial reload with supplier_id); it used to price
             // every posted bill in the system on every page load.
@@ -86,7 +76,7 @@ class PaymentController extends Controller
             'date' => ['required', 'date'],
             'amount' => ['required', 'numeric', 'min:0.01', 'decimal:0,2'],
             'payment_mode' => ['required', 'in:cash,bank'],
-            'bank_account_id' => ['nullable', 'exists:accounts,id', new AccountUnderHead(['Assets', 'Liabilities', 'Capital'])],
+            'bank_account_id' => ['nullable', 'integer', Rule::in(Account::bankAccountQuery()->pluck('id')->all())],
             'reference_number' => ['nullable', 'string', 'max:255'],
             'narration' => ['nullable', 'string', 'max:255'],
             // Where the money went out (plan 12, BR07); Payment::post()

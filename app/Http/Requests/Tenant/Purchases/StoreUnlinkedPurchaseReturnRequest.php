@@ -2,9 +2,9 @@
 
 namespace App\Http\Requests\Tenant\Purchases;
 
+use App\Models\Account;
 use App\Models\Item;
 use App\Models\ItemUnit;
-use App\Rules\AccountUnderHead;
 use App\Rules\OpenProject;
 use App\Support\Inventory\StockCosting;
 use App\Support\Money\Quantity;
@@ -42,7 +42,7 @@ class StoreUnlinkedPurchaseReturnRequest extends FormRequest
             'supplier_id' => ['nullable', 'exists:suppliers,id', 'required_if:payment_mode,credit'],
             'vat_rate' => ['nullable', 'numeric', 'min:0', 'max:100', 'decimal:0,2'],
             'payment_mode' => ['required', 'in:cash,bank,partial,credit'],
-            'bank_account_id' => ['nullable', 'exists:accounts,id', new AccountUnderHead('Assets')],
+            'bank_account_id' => ['nullable', 'integer', Rule::in(Account::bankAccountQuery()->pluck('id')->all())],
             'cash_amount' => ['nullable', 'numeric', 'min:0', 'decimal:0,2'],
             'bank_amount' => ['nullable', 'numeric', 'min:0', 'decimal:0,2'],
             'store_id' => ['nullable', 'integer', Rule::exists('stores', 'id')->where('is_active', true)],

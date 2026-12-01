@@ -30,6 +30,7 @@ import { useConfirm } from '@/composables/useConfirm';
 const props = defineProps({
     suppliers: { type: Array, default: () => [] },
     accounts: { type: Array, default: () => [] },
+    bankAccounts: { type: Array, default: () => [] },
     stores: { type: Array, default: () => [] },
     defaultVatRate: { type: String, default: '13.00' },
     depreciationCategories: { type: Array, default: () => [] },
@@ -61,6 +62,12 @@ const supplierOptions = computed(() => props.suppliers.map((s) => ({
 const storeOptions = computed(() => storesForBranch(props.stores).map((s) => ({ value: s.id, label: s.name })));
 const accountOptions = computed(() =>
     props.accounts.map((account) => ({
+        value: account.id,
+        label: account.code ? `${account.code} - ${account.name}` : account.name,
+    })),
+);
+const bankAccountOptions = computed(() =>
+    props.bankAccounts.map((account) => ({
         value: account.id,
         label: account.code ? `${account.code} - ${account.name}` : account.name,
     })),
@@ -412,7 +419,7 @@ function submit() {
                             <Combobox
                                 id="cp-bank-account"
                                 :model-value="form.bank_account_id"
-                                :options="accountOptions"
+                                :options="bankAccountOptions"
                                 placeholder="Select bank account"
                                 :aria-describedby="form.errors.bank_account_id ? 'cp-bank-account-error' : undefined"
                                 @update:model-value="(v) => (form.bank_account_id = v)"

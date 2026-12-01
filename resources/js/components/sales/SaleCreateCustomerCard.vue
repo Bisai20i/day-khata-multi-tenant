@@ -8,6 +8,10 @@ import Combobox from '@/components/ui/Combobox.vue';
 import NepaliDateInput from '@/components/ui/NepaliDateInput.vue';
 import Label from '@/components/ui/Label.vue';
 import { usePermissions } from '@/composables/usePermissions';
+import { todayInKathmandu } from '@/lib/format';
+
+// Bills cannot be dated in the future (Nepal calendar day).
+const maxDate = todayInKathmandu();
 
 const props = defineProps({
     form: { type: Object, required: true },
@@ -67,7 +71,7 @@ const customerOptions = computed(() =>
                     <Label for="sale-date">Sale date (BS) <span class="text-danger" aria-hidden="true">*</span></Label>
                     <InfoTip text="Bikram Sambat (Nepali) date of the bill." />
                 </div>
-                <NepaliDateInput v-model="form.date" required aria-describedby="sale-date-help sale-date-error" />
+                <NepaliDateInput v-model="form.date" :max="maxDate" required aria-describedby="sale-date-help sale-date-error" />
                 <p id="sale-date-help" class="sr-only">Bikram Sambat (Nepali) date of the bill.</p>
                 <p v-if="form.errors.date" id="sale-date-error" class="mt-1 text-sm text-danger" role="alert">{{ form.errors.date }}</p>
             </div>

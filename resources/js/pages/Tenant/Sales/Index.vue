@@ -252,14 +252,6 @@ const { can } = usePermissions();
 const canCreateSale = computed(() => hasOpenFiscalYear.value && can('sales.create'));
 const showCreateForm = ref(false);
 
-// Restores an in-progress New sale draft after Create.vue's inline
-// "+ New customer" modal bounces the browser away to /customers and back
-// here (see Create.vue's submitCustomer()) - this component fully
-// unmounts/remounts across that round trip, so the draft is stashed in
-// sessionStorage right before the bounce and picked back up here.
-const DRAFT_KEY = 'sales-create-draft';
-const initialDraft = ref(null);
-
 const viewingSale = ref(null);
 
 function openView(sale) {
@@ -295,32 +287,30 @@ onMounted(() => {
     } catch {
         // Ignore URL parsing errors
     }
-
-    let raw;
-    try {
-        raw = sessionStorage.getItem(DRAFT_KEY);
-    } catch {
-        return;
-    }
-    if (!raw) return;
-
-    try {
-        sessionStorage.removeItem(DRAFT_KEY);
-        initialDraft.value = JSON.parse(raw);
-        showCreateForm.value = canCreateSale.value;
-    } catch {
-        // malformed sessionStorage payload - nothing to recover, ignore.
-    }
 });
+
+// Re-pulls only the create form's option props so records added elsewhere
+// appear without a manual reload; never blocks the form from opening.
+let refreshingCreateOptions = false;
+function refreshCreateOptions() {
+    if (refreshingCreateOptions) return;
+    refreshingCreateOptions = true;
+    router.reload({
+        only: ['customers', 'areas', 'items', 'itemCategories', 'bankAccounts', 'tdsAccounts', 'stores', 'agents', 'projects', 'noteTemplates', 'walkInCustomerId', 'invoiceSettings', 'branchOptions', 'defaultBranchId'],
+        preserveScroll: true,
+        onFinish: () => {
+            refreshingCreateOptions = false;
+        },
+    });
+}
 
 function openCreateForm() {
     if (!canCreateSale.value) return;
-    initialDraft.value = null;
     showCreateForm.value = true;
+    refreshCreateOptions();
 }
 
 function closeCreateForm() {
-    initialDraft.value = null;
     showCreateForm.value = false;
 }
 
@@ -502,7 +492,6 @@ const columns = [
                 :note-templates="noteTemplates"
                 :walk-in-customer-id="walkInCustomerId"
                 :invoice-settings="invoiceSettings"
-                :initial-draft="initialDraft"
                 :branch-options="branchOptions"
                 :default-branch-id="defaultBranchId"
                 @cancel="closeCreateForm"

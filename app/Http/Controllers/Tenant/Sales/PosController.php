@@ -102,6 +102,9 @@ class PosController extends Controller
                 'default_vat_rate' => $settings->default_vat_rate,
                 'default_store_id' => $settings->default_store_id,
                 'active_invoice_type' => $settings->active_invoice_type ?? 'full',
+                // Same Round Off switch and step as SaleController::create().
+                'round_off_enabled' => $settings->round_off_enabled,
+                'round_off_precision' => $settings->round_off_precision,
             ],
             ...BranchFormOptions::props($request),
         ]);

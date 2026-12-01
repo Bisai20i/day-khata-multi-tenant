@@ -39,6 +39,7 @@ const props = defineProps({
     },
     suppliers: { type: Array, default: () => [] },
     accounts: { type: Array, default: () => [] },
+    bankAccounts: { type: Array, default: () => [] },
     stores: { type: Array, default: () => [] },
     defaultVatRate: { type: String, default: '13.00' },
     depreciationCategories: { type: Array, default: () => [] },
@@ -303,6 +304,7 @@ function moreActionsFor(purchase) {
             <Create
                 :suppliers="suppliers"
                 :accounts="accounts"
+                :bank-accounts="bankAccounts"
                 :stores="stores"
                 :default-vat-rate="defaultVatRate"
                 :depreciation-categories="depreciationCategories"
@@ -379,7 +381,7 @@ function moreActionsFor(purchase) {
 
         <CapitalPurchaseSettleModal
             :capital-purchase="settling"
-            :accounts="accounts"
+            :accounts="bankAccounts"
             :can-cancel-settlement="canCancelSettlement"
             :branch-options="branchOptions"
             :default-branch-id="defaultBranchId"

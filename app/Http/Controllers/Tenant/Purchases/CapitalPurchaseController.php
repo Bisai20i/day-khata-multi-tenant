@@ -87,6 +87,8 @@ class CapitalPurchaseController extends Controller
             // The inter-branch control accounts are posted only by the system
             // (BranchAccounts), so the pickers never offer them.
             'accounts' => BranchAccounts::exclude(Account::query())->orderBy('name')->get(['id', 'code', 'name']),
+            // Bank pickers (create form + settlement modal): bank ledgers only.
+            'bankAccounts' => Account::bankAccountQuery()->orderBy('name')->get(['id', 'code', 'name']),
             // Mirrors the capital_purchases.cancel route gate so the page
             // hides Cancel instead of offering a 403.
             'canCancel' => (bool) request()->user()?->can('capital_purchases.cancel'),
@@ -173,7 +175,7 @@ class CapitalPurchaseController extends Controller
             'date' => ['required', 'date'],
             'narration' => ['nullable', 'string', 'max:255'],
             'payment_mode' => ['required', 'in:cash,bank,partial,credit'],
-            'bank_account_id' => ['nullable', 'exists:accounts,id', BranchAccounts::notControlAccountRule()],
+            'bank_account_id' => ['nullable', 'integer', Rule::in(Account::bankAccountQuery()->pluck('id')->all()), BranchAccounts::notControlAccountRule()],
             'store_id' => ['nullable', 'integer', 'exists:stores,id'],
             // Optional (plan 12): CapitalPurchase::post() falls back to the
             // store's branch, then the user's posting branch, and refuses a

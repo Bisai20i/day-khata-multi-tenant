@@ -68,11 +68,6 @@ const props = defineProps({
             round_off_precision: '1',
         }),
     },
-    // Set by the parent Index page when it bounces back here after the
-    // inline "+ New customer" modal redirects away and back (see
-    // useSaleCreateCustomer()) - restores the in-progress draft that would
-    // otherwise be lost when Index re-mounts this component.
-    initialDraft: { type: Object, default: null },
     // Branch picker (BranchFormOptions::props()); empty unless the company
     // runs several branches.
     branchOptions: { type: Array, default: () => [] },
@@ -131,17 +126,7 @@ function defaultFormData() {
     };
 }
 
-// A restored draft may predate the Round Off field or invoice_type.
-const form = useForm(
-    props.initialDraft
-        ? {
-              round_off: '',
-              invoice_type: props.invoiceSettings?.active_invoice_type ?? 'full',
-              project_id: null,
-              ...props.initialDraft,
-          }
-        : defaultFormData(),
-);
+const form = useForm(defaultFormData());
 
 const invoiceType = computed(() => form.invoice_type || props.invoiceSettings?.active_invoice_type || 'full');
 
@@ -178,7 +163,7 @@ const roundOffEnabled = computed(() => !!props.invoiceSettings.round_off_enabled
 
 // Branch of the bill (plan 12, BR12): hidden, and left out of the payload,
 // unless the company runs several branches and the user may pick. The store
-// follows the branch; a restored draft keeps the store it was saved with.
+// follows the branch.
 const { branchId, showPicker, withBranch, storeChoices } = useDocumentBranchStore({
     branchOptions: () => props.branchOptions,
     defaultBranchId: () => props.defaultBranchId,
@@ -188,14 +173,11 @@ const { branchId, showPicker, withBranch, storeChoices } = useDocumentBranchStor
         form.store_id = id;
     },
     preferredStoreId: () => props.invoiceSettings.default_store_id,
-    adoptStoreBranch: props.initialDraft !== null,
 });
 
 // A store the branch picked for a fresh form is not something the user
 // typed, so it must not make Cancel ask about unsaved changes.
-if (!props.initialDraft) {
-    form.defaults('store_id', form.store_id);
-}
+form.defaults('store_id', form.store_id);
 
 // The create payload, with Round Off always '' while the tenant has the
 // feature off so a stale value can never be submitted or estimated.

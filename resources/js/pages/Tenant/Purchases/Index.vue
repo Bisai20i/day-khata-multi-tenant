@@ -1,7 +1,7 @@
 <script setup>
 import { computed, h, onMounted, reactive, ref, watch } from 'vue';
 import { Link, router, useForm, usePage } from '@inertiajs/vue3';
-import { Ban, ChevronDown, ChevronUp, ChevronsUpDown, Download, Plus, Printer, Search, SlidersHorizontal, X } from '@lucide/vue';
+import { Ban, ChevronDown, ChevronUp, ChevronsUpDown, Download, Eye, Plus, Printer, Search, SlidersHorizontal, X } from '@lucide/vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useLayoutChrome } from '@/composables/useLayoutChrome';
 import Card from '@/components/ui/Card.vue';
@@ -10,6 +10,7 @@ import Input from '@/components/ui/Input.vue';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import Tooltip from '@/components/ui/Tooltip.vue';
 import PurchaseStatusCell from '@/components/purchases/PurchaseStatusCell.vue';
+import PurchaseViewModal from '@/components/purchases/PurchaseViewModal.vue';
 import Modal from '@/components/ui/Modal.vue';
 import DataTable from '@/components/ui/DataTable.vue';
 import NepaliDateInput from '@/components/ui/NepaliDateInput.vue';
@@ -229,6 +230,7 @@ useLayoutChrome('Purchases');
 const { can } = usePermissions();
 const canCreatePurchase = computed(() => can('purchases.create'));
 const canPrintPurchase = computed(() => can('purchases.print'));
+const canViewPurchase = computed(() => can('purchases.view'));
 const canExportPurchases = computed(() => can('purchases.export'));
 
 // Store/cancel both redirect back to this same route + component, which
@@ -244,41 +246,62 @@ watch(
 
 const showCreateForm = ref(false);
 
-// Restores an in-progress New purchase draft after Create.vue's inline
-// "+ New supplier" modal bounces the browser away to /suppliers and back
-// here (see Create.vue's submitSupplier()) - this component fully
-// unmounts/remounts across that round trip, so the draft is stashed in
-// sessionStorage right before the bounce and picked back up here. Mirrors
-// Sales/Index.vue's identical bridge exactly.
-const DRAFT_KEY = 'purchases-create-draft';
-const initialDraft = ref(null);
+const viewingPurchase = ref(null);
+
+function openView(purchase) {
+    viewingPurchase.value = purchase;
+}
+
+function onViewOpenChange(value) {
+    if (!value) {
+        viewingPurchase.value = null;
+        try {
+            const url = new URL(window.location.href);
+            if (url.searchParams.has('view')) {
+                url.searchParams.delete('view');
+                window.history.replaceState({}, '', url.toString());
+            }
+        } catch {
+            // Ignore URL mutation errors
+        }
+    }
+}
 
 onMounted(() => {
-    let raw;
+    // ?view=<id> (from the show route's redirect) auto-opens the details.
     try {
-        raw = sessionStorage.getItem(DRAFT_KEY);
+        const viewId = new URLSearchParams(window.location.search).get('view');
+        if (viewId && canViewPurchase.value) {
+            const target = props.purchases?.data?.find((p) => p.id === Number(viewId));
+            if (target) viewingPurchase.value = target;
+        }
     } catch {
-        return;
-    }
-    if (!raw) return;
-
-    try {
-        sessionStorage.removeItem(DRAFT_KEY);
-        initialDraft.value = JSON.parse(raw);
-        showCreateForm.value = hasOpenFiscalYear.value && canCreatePurchase.value;
-    } catch {
-        // malformed sessionStorage payload - nothing to recover, ignore.
+        // Ignore URL parsing errors
     }
 });
 
+// Re-pulls only the create form's option props so records added elsewhere
+// appear without a manual reload; never blocks the form from opening.
+let refreshingCreateOptions = false;
+function refreshCreateOptions() {
+    if (refreshingCreateOptions) return;
+    refreshingCreateOptions = true;
+    router.reload({
+        only: ['suppliers', 'areas', 'items', 'itemCategories', 'bankAccounts', 'tdsAccounts', 'stores', 'projects', 'settings', 'correctionFiscalYear', 'branchOptions', 'defaultBranchId'],
+        preserveScroll: true,
+        onFinish: () => {
+            refreshingCreateOptions = false;
+        },
+    });
+}
+
 function openCreateForm() {
     if (!hasOpenFiscalYear.value || !canCreatePurchase.value) return;
-    initialDraft.value = null;
     showCreateForm.value = true;
+    refreshCreateOptions();
 }
 
 function closeCreateForm() {
-    initialDraft.value = null;
     showCreateForm.value = false;
 }
 
@@ -382,6 +405,20 @@ const columns = [
         numeric: false,
         cell: ({ row }) =>
             h('div', { class: 'flex items-center gap-1' }, [
+                canViewPurchase.value
+                    ? h(Tooltip, { label: 'View purchase' }, () =>
+                          h(
+                              'button',
+                              {
+                                  type: 'button',
+                                  class: 'flex h-[26px] w-[26px] items-center justify-center bg-bg-subtle text-text-faint transition-colors duration-150 hover:bg-primary-tint hover:text-primary',
+                                  'aria-label': 'View purchase',
+                                  onClick: () => openView(row.original),
+                              },
+                              [h(Eye, { class: 'h-[13px] w-[13px]' })],
+                          ),
+                      )
+                    : null,
                 canPrintPurchase.value
                     ? h(Tooltip, { label: 'Print purchase' }, () =>
                           h(
@@ -428,7 +465,6 @@ const columns = [
                 :stores="stores"
                 :settings="settings"
                 :correction-fiscal-year="correctionFiscalYear"
-                :initial-draft="initialDraft"
                 :branch-options="branchOptions"
                 :default-branch-id="defaultBranchId"
                 :areas="areas"
@@ -593,6 +629,12 @@ const columns = [
                 </nav>
             </Card>
         </template>
+
+        <PurchaseViewModal
+            :open="!!viewingPurchase"
+            :purchase="viewingPurchase"
+            @update:open="onViewOpenChange"
+        />
 
         <Modal
             :open="!!cancelling"

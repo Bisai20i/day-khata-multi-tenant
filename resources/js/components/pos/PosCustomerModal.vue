@@ -9,9 +9,10 @@ import AreaSelect from '@/components/parties/AreaSelect.vue';
 
 /**
  * Quick "+ New customer" modal. Reuses the existing POST /customers endpoint
- * exactly as Tenant/Parties/Customers/Index.vue does (same fields, same
- * route); on success it emits `created` with the submitted name/mobile so the
- * page can bounce back to /pos and auto-select the new customer.
+ * (same fields, same route) with `quick_add`, so the controller redirects back
+ * to /pos and the page stays mounted - carts and payment fields intact - while
+ * its props reload with the new customer. On success it emits `created` with
+ * the submitted name so the page can select it; errors keep the modal open.
  */
 const props = defineProps({
     areas: { type: Array, default: () => [] },
@@ -31,10 +32,16 @@ function closeModal() {
 }
 
 function submitCustomer() {
-    const pending = { name: customerForm.name, mobile_no: customerForm.mobile_no, area_id: customerForm.area_id };
+    if (customerForm.processing) {
+        return;
+    }
 
-    customerForm.post('/customers', {
-        onSuccess: () => emit('created', pending),
+    const name = customerForm.name;
+
+    customerForm.transform((data) => ({ ...data, quick_add: true })).post('/customers', {
+        preserveState: true,
+        preserveScroll: true,
+        onSuccess: () => emit('created', name),
     });
 }
 </script>

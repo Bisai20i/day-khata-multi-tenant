@@ -59,8 +59,9 @@ defineExpose({ openImport });
                 <p class="text-[13px] text-text-muted">
                     Download the template, fill in one item per row (category/subcategory are matched by name),
                     then upload the completed CSV file. Rows with a missing name/unit, an unknown category,
-                    subcategory or posting account, or a barcode already in use (or repeated in the file) are
-                    skipped and reported after import. The optional <strong>posting_account</strong> column takes
+                    subcategory or posting account, or a name or barcode already in use (or repeated in the file)
+                    are errors. If any row is invalid, nothing is imported and every problem row is listed so
+                    you can fix the file and upload it again. The optional <strong>posting_account</strong> column takes
                     an expense or fixed asset account code such as EXE8.
                 </p>
                 <div class="flex flex-wrap items-center gap-3">
@@ -93,8 +94,11 @@ defineExpose({ openImport });
             </div>
 
             <div v-else class="flex flex-col gap-4">
-                <p class="text-[13px] font-semibold text-text-base">
-                    Imported {{ importResult.imported }} of {{ importResult.imported + importResult.skipped.length }} row(s).
+                <p v-if="importResult.skipped.length" class="text-[13px] font-semibold text-danger">
+                    Nothing was imported. Fix the {{ importResult.skipped.length }} row(s) below and upload the file again.
+                </p>
+                <p v-else class="text-[13px] font-semibold text-text-base">
+                    Imported {{ importResult.imported }} row(s).
                 </p>
                 <div v-if="importResult.skipped.length" class="max-h-64 overflow-auto border-[1.5px] border-border">
                     <table class="w-full text-left text-[12px]">

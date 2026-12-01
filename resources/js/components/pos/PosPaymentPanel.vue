@@ -1,12 +1,13 @@
 <script setup>
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { ChevronDown, ChevronUp, CirclePause } from '@lucide/vue';
 import Card from '@/components/ui/Card.vue';
 import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
 import Combobox from '@/components/ui/Combobox.vue';
 import Label from '@/components/ui/Label.vue';
-import { addMoney, formatMoney } from '@/lib/money';
+import RoundOffField from '@/components/ui/RoundOffField.vue';
+import { addMoney, formatMoney, isZeroMoney, subtractMoney } from '@/lib/money';
 import { usePermissions } from '@/composables/usePermissions';
 
 /**
@@ -18,7 +19,7 @@ import { usePermissions } from '@/composables/usePermissions';
  * `complete` (with 'save' or 'print'). The root uses `display: contents` so
  * the sticky footer still sticks inside the `.pos-right` scroll column.
  */
-defineProps({
+const props = defineProps({
     form: { type: Object, required: true },
     totals: { type: Object, default: null },
     previewError: { type: String, default: null },
@@ -38,6 +39,10 @@ defineProps({
     branchOptions: { type: Array, default: () => [] },
     submitBlockedReason: { type: String, default: '' },
     canSubmit: { type: Boolean, default: false },
+    // Round Off (usePosTotals): the box only renders while the tenant has it on.
+    roundOffEnabled: { type: Boolean, default: false },
+    roundOffPrecision: { type: String, default: '1' },
+    totalBeforeRoundOff: { type: String, default: null },
 });
 
 const emit = defineEmits([
@@ -52,6 +57,15 @@ const emit = defineEmits([
 const branchId = defineModel('branchId', { type: [Number, null], default: null });
 
 const showAdvanced = ref(false);
+
+// The Round Off the grand total carries, for its own totals row; null when
+// it moves nothing or the box is unreadable (totalBeforeRoundOff null).
+const roundOffAmount = computed(() => {
+    if (!props.roundOffEnabled || !props.totals || props.totalBeforeRoundOff === null) return null;
+    const amount = subtractMoney(props.totals.total, props.totalBeforeRoundOff);
+
+    return isZeroMoney(amount) ? null : amount;
+});
 
 // Save & Print opens GET /sales/{sale}/print (sales.print); hidden without it.
 const { can } = usePermissions();
@@ -112,11 +126,48 @@ const { can } = usePermissions();
             </div>
             <p v-if="form.errors.bank_account_id" class="mt-1 text-sm text-danger">{{ form.errors.bank_account_id }}</p>
 
+            <!-- Discount on the whole bill: always visible (was hidden under More options). -->
+            <div class="mt-2.5">
+                <Label class="mb-1">Discount on whole bill</Label>
+                <div class="flex gap-1.5">
+                    <Input
+                        v-model="form.discount"
+                        type="number"
+                        min="0"
+                        :max="form.discount_type === 'percent' ? 100 : undefined"
+                        :placeholder="form.discount_type === 'percent' ? '%' : '0.00'"
+                        class="!h-8"
+                    />
+                    <button
+                        type="button"
+                        class="flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center border-[1.5px] border-border bg-bg-subtle text-xs font-bold text-text-muted hover:border-primary hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"
+                        title="Click to switch between % and Rs discount"
+                        :aria-label="`Discount type: ${form.discount_type === 'percent' ? 'percent' : 'rupees'}. Click to switch`"
+                        @click="emit('toggle-header-discount-type')"
+                    >
+                        {{ form.discount_type === 'percent' ? '%' : 'Rs' }}
+                    </button>
+                </div>
+                <p v-if="form.errors.discount" class="mt-1 text-sm text-danger">{{ form.errors.discount }}</p>
+            </div>
+
+            <!-- Round Off: same box and Suggested chip as the sales entry form. -->
+            <div v-if="roundOffEnabled" class="mt-2.5">
+                <RoundOffField
+                    id="pos_round_off"
+                    :model-value="form.round_off"
+                    :total-before-round-off="totalBeforeRoundOff"
+                    :precision="roundOffPrecision"
+                    :error="form.errors.round_off"
+                    @update:model-value="(v) => (form.round_off = v)"
+                />
+            </div>
+
             <p v-if="resolvedPaymentMode === 'partial' && !paymentBalanced" class="mt-1 text-xs font-semibold text-danger">
                 Cash + bank must add up to exactly {{ settlementDue ? formatMoney(settlementDue) : '-' }} for a split payment.
             </p>
 
-            <!-- Fields legacy never had at all (store, header discount,
+            <!-- Fields legacy never had at all (store,
                  TDS, chalani number) stay tucked away here - Date moved
                  to the always-visible top bar since legacy shows it
                  there and it's required to submit. -->
@@ -137,27 +188,6 @@ const { can } = usePermissions();
                     </div>
                 </div>
                 <div class="grid grid-cols-2 gap-3">
-                    <div>
-                        <Label class="mb-1">Header discount</Label>
-                        <div class="flex gap-1.5">
-                            <Input
-                                v-model="form.discount"
-                                type="number"
-                                min="0"
-                                :max="form.discount_type === 'percent' ? 100 : undefined"
-                                :placeholder="form.discount_type === 'percent' ? '%' : '0.00'"
-                            />
-                            <button
-                                type="button"
-                                class="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center border-[1.5px] border-border bg-bg-subtle text-xs font-bold text-text-muted hover:border-primary hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"
-                                title="Click to switch between % and Rs discount"
-                                :aria-label="`Discount type: ${form.discount_type === 'percent' ? 'percent' : 'rupees'}. Click to switch`"
-                                @click="emit('toggle-header-discount-type')"
-                            >
-                                {{ form.discount_type === 'percent' ? '%' : 'Rs' }}
-                            </button>
-                        </div>
-                    </div>
                     <div>
                         <Label class="mb-1">TDS account</Label>
                         <Combobox
@@ -197,6 +227,10 @@ const { can } = usePermissions();
                     <dd class="text-right font-medium text-text-strong tabular-nums">{{ formatMoney(totals.nontaxable_amount) }}</dd>
                     <dt class="text-text-muted">VAT ({{ Number(totals.vat_rate) }}%)</dt>
                     <dd class="text-right font-medium text-text-strong tabular-nums">{{ formatMoney(totals.vat_amount) }}</dd>
+                </template>
+                <template v-if="roundOffAmount !== null">
+                    <dt class="text-text-muted">Round off</dt>
+                    <dd class="text-right font-medium text-text-strong tabular-nums">{{ (roundOffAmount[0] === '-' ? '' : '+') + formatMoney(roundOffAmount) }}</dd>
                 </template>
                 <dt class="pos-grand mt-1 border-t border-border pt-2">Grand total</dt>
                 <dd class="pos-grand-amt mt-1 border-t border-border pt-2 text-right tabular-nums">{{ formatMoney(totals.total) }}</dd>

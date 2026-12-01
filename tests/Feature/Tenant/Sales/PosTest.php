@@ -3,6 +3,7 @@
 use App\Enums\FiscalYearStatus;
 use App\Enums\StockMovementType;
 use App\Models\Account;
+use App\Models\AccountGroup;
 use App\Models\CompanySetting;
 use App\Models\Customer;
 use App\Models\FiscalYear;
@@ -158,7 +159,12 @@ test('a POS quick-sale with partial cash/bank payment posts correctly', function
         FiscalYear::create(['name' => 'FY1', 'start_date' => '2026-01-01', 'end_date' => '2026-12-31', 'status' => FiscalYearStatus::Open]);
         $customerId = Customer::factory()->create()->id;
         $itemId = Item::factory()->create(['is_vatable' => false, 'is_stockable' => false])->id;
-        $bankAccountId = Account::factory()->create()->id;
+        $bankAccountId = Account::factory()->create([
+            'account_group_id' => AccountGroup::where('name', 'Current Assets')->firstOrFail()->id,
+            'account_subgroup_id' => null,
+            'code' => 'BANK-POS01',
+            'name' => 'POS Settlement Bank',
+        ])->id;
     });
 
     loginPosTestUser($domain);

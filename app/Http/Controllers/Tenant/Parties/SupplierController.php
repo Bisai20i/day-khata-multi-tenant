@@ -54,7 +54,7 @@ class SupplierController extends Controller
         if ($alsoCustomer !== true) {
             Supplier::create($data);
 
-            return redirect()->route('tenant.suppliers.index')->with('status', 'Supplier added.');
+            return $this->storedRedirect($request, (string) $data['name']);
         }
 
         $this->assertMayAddCustomerSide($request);
@@ -64,6 +64,22 @@ class SupplierController extends Controller
         DB::transaction(function () use ($data): void {
             CombinedParty::linkSibling(Supplier::create($data));
         });
+
+        return $this->storedRedirect($request, (string) $data['name']);
+    }
+
+    /**
+     * A `quick_add` request comes from the "+ New supplier" shortcut on the
+     * Purchase screen, so it returns there - the open bill keeps its state
+     * and the reloaded `suppliers` prop already holds the new row - instead
+     * of landing on the Suppliers page. The name is in the flash so two
+     * quick-adds in a row still each change it (pages toast on change).
+     */
+    private function storedRedirect(Request $request, string $name): RedirectResponse
+    {
+        if ($request->boolean('quick_add')) {
+            return back()->with('status', "Supplier \"{$name}\" added.");
+        }
 
         return redirect()->route('tenant.suppliers.index')->with('status', 'Supplier added.');
     }

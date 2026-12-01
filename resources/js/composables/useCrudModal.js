@@ -31,6 +31,9 @@ export function useCrudModal({ form, url, formId, fill, createDefaults = () => (
     const savedNotice = ref('');
     const lastCreated = ref(null);
     const openedSnapshot = ref('');
+    // Plain (non-reactive) counter identifying the latest open/close, so a
+    // pending re-snapshot can tell it is stale without comparing record proxies.
+    let openToken = 0;
 
     const isDirty = computed(() => showModal.value && formSnapshot(form.data()) !== openedSnapshot.value);
 
@@ -43,6 +46,7 @@ export function useCrudModal({ form, url, formId, fill, createDefaults = () => (
     }
 
     function openCreate() {
+        openToken++;
         editing.value = null;
         savedNotice.value = '';
         startBlank({ addingAnother: false });
@@ -56,9 +60,23 @@ export function useCrudModal({ form, url, formId, fill, createDefaults = () => (
         fill(record);
         openedSnapshot.value = formSnapshot(form.data());
         showModal.value = true;
+
+        // Page watchers react to fill() on the next tick (e.g. re-deriving a
+        // price when a VAT flag flips) and would otherwise make the pristine
+        // form look edited, sending the [x] down the "Discard changes?" path.
+        // Re-take the baseline once they have settled, unless the modal was
+        // closed or re-opened for another record in the meantime.
+        const token = ++openToken;
+
+        nextTick(() => {
+            if (token !== openToken || !showModal.value) return;
+
+            openedSnapshot.value = formSnapshot(form.data());
+        });
     }
 
     function closeModal() {
+        openToken++;
         showModal.value = false;
         editing.value = null;
         savedNotice.value = '';

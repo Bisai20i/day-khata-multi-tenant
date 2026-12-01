@@ -111,7 +111,7 @@ class PurchaseController extends Controller
             // Two narrow pickers instead of one list of every account in the
             // chart: money can only leave through an asset account, and TDS can
             // only be withheld into a liability.
-            'bankAccounts' => $this->accountsUnderHead('Assets'),
+            'bankAccounts' => Account::bankAccountQuery()->orderBy('name')->get(['id', 'code', 'name']),
             'tdsAccounts' => $this->accountsUnderHead('Liabilities'),
             'stores' => $this->storeOptions($request),
             // Optional project picker: only active projects take new bills.
@@ -131,6 +131,31 @@ class PurchaseController extends Controller
             // Branch picker of the create form (plan 12, BR12); hidden, and
             // nothing extra submitted, unless the company is multi-branch.
             ...BranchFormOptions::props($request),
+        ]);
+    }
+
+    /**
+     * Read-only list of cancelled purchases, newest cancellation first unless
+     * a sort is requested. Same filters and branch switcher as index().
+     */
+    public function cancelled(Request $request): Response
+    {
+        $filters = $this->listFilters($request);
+
+        $query = $this->filteredPurchasesQuery($filters, $request, true)
+            ->with(['supplier:id,name', 'canceller:id,name'])
+            ->when(BranchListFilter::columnVisible($request), fn ($query) => $query->with('branch:id,name,code'));
+
+        if ($request->filled('sort')) {
+            $query->orderBy(self::SORTABLE_COLUMNS[$filters['sort']], $filters['sort_dir']);
+        } else {
+            $query->orderByDesc('cancelled_at');
+        }
+
+        return Inertia::render('Tenant/Purchases/Cancelled', [
+            'purchases' => $query->orderByDesc('id')->paginate(25)->withQueryString(),
+            'filters' => $filters,
+            'suppliers' => Supplier::query()->orderBy('name')->get(['id', 'name']),
         ]);
     }
 
@@ -155,9 +180,9 @@ class PurchaseController extends Controller
             ],
             'pan_number' => ['nullable', 'string', 'max:50'],
             'chalani_number' => ['nullable', 'string', 'max:100'],
-            'date' => ['required', 'date'],
+            'date' => ['required', 'date', 'before_or_equal:'.now('Asia/Kathmandu')->toDateString()],
             'payment_mode' => ['required', 'in:cash,bank,partial,credit'],
-            'bank_account_id' => ['nullable', 'exists:accounts,id', new AccountUnderHead('Assets')],
+            'bank_account_id' => ['nullable', 'integer', Rule::in(Account::bankAccountQuery()->pluck('id')->all())],
             // Retired stores and items cannot take new documents (flags G-13).
             'store_id' => ['nullable', 'integer', Rule::exists('stores', 'id')->where('is_active', true)],
             // Optional (plan 12): Purchase::post() falls back to the store's
@@ -223,6 +248,7 @@ class PurchaseController extends Controller
         ], [
             'bill_number.unique' => 'This bill number has already been entered for this supplier. '
                 .'Cancel that purchase first if this one replaces it.',
+            'date.before_or_equal' => 'The bill date cannot be in the future.',
         ]);
 
         try {
@@ -331,6 +357,48 @@ class PurchaseController extends Controller
     }
 
     /**
+     * Show a single purchase's details (read-only view modal). The route is
+     * gated by purchases.view; the branch access scope already hides bills of
+     * branches the user cannot see, same as print()/cancel().
+     */
+    public function show(Request $request, Purchase $purchase): mixed
+    {
+        $purchase->load([
+            'supplier:id,name,tpin,mobile_no,address',
+            'store:id,name',
+            'branch:id,name,code',
+            'bankAccount:id,name',
+            'tdsAccount:id,name',
+            'creator:id,name',
+            'canceller:id,name',
+            'project:id,code,name',
+            'lines.item:id,name,unit,hs_code',
+            'lines.itemUnit:id,name',
+        ]);
+
+        if ($request->wantsJson()) {
+            $payload = $purchase->toArray();
+            $payload['header_discount_amount'] = $purchase->discountAmount()->toString();
+            $payload['lines'] = $purchase->lines
+                ->map(fn ($line): array => [...$line->toArray(), 'discount_amount' => $line->discountAmount()->toString()])
+                ->all();
+
+            return response()->json($payload);
+        }
+
+        if ($purchase->status === 'cancelled') {
+            return redirect()->route('tenant.purchases.cancelled', [
+                'search' => $purchase->bill_number,
+            ]);
+        }
+
+        return redirect()->route('tenant.purchases.index', [
+            'search' => $purchase->bill_number,
+            'view' => $purchase->id,
+        ]);
+    }
+
+    /**
      * Streams a printable PDF purchase bill inline (not a forced download), so
      * it opens in a new browser tab from a plain anchor link on the Index page.
      *
@@ -428,9 +496,16 @@ class PurchaseController extends Controller
      * @param  array{from: ?string, to: ?string, supplier_id: ?int, search: ?string, sort: string, sort_dir: string}  $filters
      * @return Builder<Purchase>
      */
-    private function filteredPurchasesQuery(array $filters, Request $request): Builder
+    private function filteredPurchasesQuery(array $filters, Request $request, bool $cancelled = false): Builder
     {
+        // Cancelled purchases live on their own read-only page
+        // (cancelled()); the normal list and its export never show them.
         return BranchListFilter::apply(Purchase::query(), $request)
+            ->when(
+                $cancelled,
+                fn ($query) => $query->where('status', 'cancelled'),
+                fn ($query) => $query->where('status', '!=', 'cancelled'),
+            )
             ->when($filters['from'], fn ($query, string $from) => $query->whereDate('date', '>=', $from))
             ->when($filters['to'], fn ($query, string $to) => $query->whereDate('date', '<=', $to))
             ->when($filters['supplier_id'], fn ($query, int $supplierId) => $query->where('supplier_id', $supplierId))
@@ -443,8 +518,9 @@ class PurchaseController extends Controller
      */
     private function filteredTotals(array $filters, Request $request): array
     {
-        // Cancelled purchases stay in the list but never move the totals row,
-        // the same as the sales list (SaleController::filteredTotals()).
+        // Cancelled purchases are normally excluded from the list already; this
+        // guard keeps them out of the totals row regardless, the same as the
+        // sales list (SaleController::filteredTotals()).
         $row = $this->filteredPurchasesQuery($filters, $request)->where('status', '!=', 'cancelled')->toBase()->selectRaw(
             'COALESCE(SUM(taxable_amount), 0) as taxable_amount, '
             .'COALESCE(SUM(nontaxable_amount), 0) as nontaxable_amount, '

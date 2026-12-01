@@ -20,7 +20,7 @@ import { usePermissions } from '@/composables/usePermissions';
 import { usePurchaseCreatePreview } from '@/composables/usePurchaseCreatePreview';
 import { usePurchaseCreateQuickAdd } from '@/composables/usePurchaseCreateQuickAdd';
 import { usePurchasePriceConfirm } from '@/composables/usePurchasePriceConfirm';
-import { emptyPurchaseLine, restorePurchaseDraft } from '@/lib/purchaseCreate';
+import { emptyPurchaseLine } from '@/lib/purchaseCreate';
 import { todayInKathmandu } from '@/lib/format';
 
 /**
@@ -54,11 +54,6 @@ const props = defineProps({
     // locked design decision in plans/invoicing-settings-sale-purchase-ux.
     // md ("Locked decisions" #3 / Phase D's recommended option (a)).
     correctionFiscalYear: { type: Object, default: null },
-    // Set by the parent Index page when it bounces back here after the
-    // inline "+ New supplier"/"+ New item" modal redirects away and back
-    // (see usePurchaseCreateQuickAdd()) - restores the in-progress draft
-    // that would otherwise be lost when Index re-mounts this component.
-    initialDraft: { type: Object, default: null },
     // Branch picker (BranchFormOptions::props() on the server, plan 12).
     branchOptions: { type: Array, default: () => [] },
     defaultBranchId: { type: Number, default: null },
@@ -74,7 +69,7 @@ const emit = defineEmits(['cancel', 'posted']);
 // they did before (withBranch() drops branch_id) and sees every store.
 const page = usePage();
 const isMultiBranch = computed(() => page.props.branch?.isMulti === true);
-const { branchId, branchOptions, showPicker, withBranch, storesForBranch, keepStoreInBranch } = useBranchField(
+const { branchId, showPicker, withBranch, storesForBranch, keepStoreInBranch } = useBranchField(
     () => props.branchOptions,
     () => props.defaultBranchId,
 );
@@ -108,8 +103,8 @@ function defaultFormData() {
     return {
         supplier_id: null,
         store_id: initialStoreId(),
-        // Mirrors the branch picker so a draft stashed for quick add keeps
-        // it; withBranch() decides what is actually submitted.
+        // Mirrors the branch picker; withBranch() decides what is actually
+        // submitted.
         branch_id: branchId.value,
         bill_number: '',
         pan_number: '',
@@ -156,14 +151,8 @@ function defaultFormData() {
     };
 }
 
-const form = useForm(props.initialDraft ? restorePurchaseDraft(props.initialDraft) : defaultFormData());
+const form = useForm(defaultFormData());
 
-// A draft restored after the quick-add round trip goes back to the branch it
-// was started in, while that branch is still offered, so the bill and its
-// store do not silently move to the default branch.
-if (props.initialDraft && branchOptions.value.some((option) => option.id === props.initialDraft.branch_id)) {
-    branchId.value = props.initialDraft.branch_id;
-}
 form.branch_id = branchId.value;
 watch(branchId, (id) => {
     form.branch_id = id;

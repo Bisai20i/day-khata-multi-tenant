@@ -23,11 +23,15 @@ function enteredQuantity(value) {
  * The server computes the actual Rs discount itself from the raw value plus
  * its type, so the raw entered value and the mapped type are sent as-is -
  * never a client-resolved amount.
+ *
+ * Round Off goes out blank unless the tenant has it switched on, so a value
+ * left on a held cart from before the switch was turned off is never sent.
  */
-export function toSalePayload(data, paymentMode) {
+export function toSalePayload(data, paymentMode, roundOffEnabled = false) {
     return {
         ...data,
         payment_mode: paymentMode,
+        round_off: roundOffEnabled ? (data.round_off ?? '') : '',
         discount: data.discount === '' ? '0' : data.discount,
         discount_type: data.discount_type === 'percent' ? 'percentage' : 'flat',
         cash_amount: data.cash_amount === '' ? '0' : data.cash_amount,
@@ -56,6 +60,8 @@ export function usePosCheckout({
     totals,
     cashReceived,
     resolvedPaymentMode,
+    // usePosTotals().roundOffEnabled; gates the Round Off sent (toSalePayload).
+    roundOffEnabled = { value: false },
     searchQuery,
     syncActiveCartFromForm,
     persistCartsNow,
@@ -103,7 +109,7 @@ export function usePosCheckout({
         tenderedCash = cashReceived.value;
 
         form.transform((data) => withBranch({
-            ...toSalePayload(data, resolvedPaymentMode.value),
+            ...toSalePayload(data, resolvedPaymentMode.value, roundOffEnabled.value),
             ...(data.invoice_type ? { invoice_type: data.invoice_type } : {}),
             // C8: the total the cashier was looking at. The server refuses the
             // save if it arrives at anything else.

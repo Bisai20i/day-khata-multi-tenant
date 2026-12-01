@@ -150,6 +150,34 @@ class SaleController extends Controller
     }
 
     /**
+     * Read-only "Cancelled Sales List": the bills the normal list hides.
+     * Same filters as index() (date range, customer, invoice number), newest
+     * cancellation first. Lean payload - no pickers, no lines.
+     */
+    public function cancelled(Request $request): Response
+    {
+        $filters = $this->listFilters($request);
+
+        $sales = $this->filteredSalesQuery($filters, $request, true)
+            ->reorder()
+            ->orderByDesc('cancelled_at')
+            ->orderByDesc('id')
+            ->with(['customer:id,name', 'canceller:id,name'])
+            ->when(BranchListFilter::columnVisible($request), fn ($query) => $query->with('branch:id,name,code'))
+            ->paginate(25, [
+                'id', 'date', 'invoice_number', 'customer_id', 'total', 'status', 'branch_id',
+                'cancelled_at', 'cancelled_by', 'cancel_reason',
+            ])
+            ->withQueryString();
+
+        return Inertia::render('Tenant/Sales/Cancelled', [
+            'sales' => $sales,
+            'filters' => $filters,
+            'customers' => Customer::query()->orderBy('name')->get(['id', 'name']),
+        ]);
+    }
+
+    /**
      * @return array{from: ?string, to: ?string, customer_id: ?int, search: ?string, sort: string, sort_dir: string}
      */
     private function listFilters(Request $request): array
@@ -178,11 +206,18 @@ class SaleController extends Controller
      * @param  array{from: ?string, to: ?string, customer_id: ?int, search: ?string, sort: string, sort_dir: string}  $filters
      * @return Builder<Sale>
      */
-    private function filteredSalesQuery(array $filters, Request $request): Builder
+    private function filteredSalesQuery(array $filters, Request $request, bool $cancelled = false): Builder
     {
         $sortColumn = self::SORTABLE_COLUMNS[$filters['sort']];
 
+        // Cancelled bills live on their own page (cancelled()), never in the
+        // normal list, its totals or its export.
         return BranchListFilter::apply(Sale::query(), $request)
+            ->when(
+                $cancelled,
+                fn ($query) => $query->where('status', 'cancelled'),
+                fn ($query) => $query->where('status', '!=', 'cancelled'),
+            )
             ->when($filters['from'], fn ($query, string $from) => $query->whereDate('date', '>=', $from))
             ->when($filters['to'], fn ($query, string $to) => $query->whereDate('date', '<=', $to))
             ->when($filters['customer_id'], fn ($query, int $customerId) => $query->where('customer_id', $customerId))
@@ -197,7 +232,8 @@ class SaleController extends Controller
      */
     private function filteredTotals(array $filters, Request $request): array
     {
-        // Cancelled invoices stay in the list but never move the totals row.
+        // Cancelled invoices are already excluded by filteredSalesQuery(); the
+        // explicit where below is a redundant guard so they never move the totals.
         $row = $this->filteredSalesQuery($filters, $request)->reorder()->where('status', '!=', 'cancelled')->toBase()->selectRaw(
             'COALESCE(SUM(taxable_amount), 0) as taxable_amount, '
             .'COALESCE(SUM(nontaxable_amount), 0) as nontaxable_amount, '
@@ -348,7 +384,7 @@ class SaleController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
-        $data = $request->validate($this->storeRules());
+        $data = $request->validate($this->storeRules(), ['date.before_or_equal' => 'The bill date cannot be in the future.']);
 
         try {
             $sale = Sale::post(
@@ -484,7 +520,7 @@ class SaleController extends Controller
             // CompanySetting::active_invoice_type - set only by the
             // platform admin from the central panel).
             'chalani_number' => ['nullable', 'string', 'max:100'],
-            'date' => ['required', 'date'],
+            'date' => ['required', 'date', 'before_or_equal:'.now('Asia/Kathmandu')->toDateString()],
             'payment_mode' => ['required', 'in:cash,bank,partial,credit'],
             'bank_account_id' => ['nullable', 'integer', $bankAccount],
             // Retired stores and items cannot take new documents (flags G-13).
@@ -629,6 +665,12 @@ class SaleController extends Controller
             return response()->json($sale);
         }
 
+        if ($sale->status === 'cancelled') {
+            return redirect()->route('tenant.sales.cancelled', [
+                'search' => $sale->invoice_number,
+            ]);
+        }
+
         return redirect()->route('tenant.sales.index', [
             'search' => $sale->invoice_number,
             'view' => $sale->id,
@@ -654,7 +696,7 @@ class SaleController extends Controller
             'cash_amount', 'bank_amount', 'tds_amount', 'round_off', 'narration',
             'lines', 'lines.*.item_id', 'lines.*.item_unit_id', 'lines.*.quantity', 'lines.*.rate',
             'lines.*.discount', 'lines.*.discount_type', 'lines.*.bonus_quantity',
-        ]) + ['payment_mode' => ['nullable', 'in:cash,bank,partial,credit']]);
+        ]) + ['payment_mode' => ['nullable', 'in:cash,bank,partial,credit']], ['date.before_or_equal' => 'The bill date cannot be in the future.']);
 
         try {
             $sale = Sale::estimate(Arr::except($data, ['lines']), $data['lines']);

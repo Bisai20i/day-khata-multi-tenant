@@ -57,11 +57,11 @@ const modelValue = computed({
         </SelectTrigger>
         <SelectPortal>
             <SelectContent
-                class="z-50 min-w-[var(--reka-select-trigger-width)] border-[1.5px] border-border bg-white shadow-[0_8px_24px_rgba(0,0,0,.12)]"
+                class="z-50 max-h-[min(20rem,var(--reka-select-content-available-height))] min-w-[var(--reka-select-trigger-width)] overflow-hidden border-[1.5px] border-border bg-white shadow-[0_8px_24px_rgba(0,0,0,.12)]"
                 position="popper"
                 :side-offset="4"
             >
-                <SelectViewport class="p-1">
+                <SelectViewport class="max-h-[min(20rem,var(--reka-select-content-available-height))] overflow-y-auto p-1 ![scrollbar-width:thin] ![scrollbar-color:var(--color-text-faint)_transparent] [&::-webkit-scrollbar]:!block">
                     <SelectItem
                         v-for="option in options"
                         :key="option.value"

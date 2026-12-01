@@ -1,22 +1,17 @@
-import { computed, onMounted, ref } from 'vue';
-import { router, useForm } from '@inertiajs/vue3';
-import { useToast } from '@/composables/useToast';
+import { computed, nextTick, ref } from 'vue';
+import { useForm } from '@inertiajs/vue3';
+import { findCreatedByName } from '@/lib/formModal';
 
 // --- Inline "+ New customer" & "+ New item" ----------------------------
-// Ports Pos.vue's openCustomerModal()/submitCustomer() pattern: POST
-// /customers and POST /items redirect to their index, so this bounces back
-// to /sales and best-effort auto-selects the new record by matching
-// against the freshly reloaded list. Unlike Pos.vue (a standalone page whose
-// in-progress cart already survives a remount via localStorage), the sale
-// form is a child of Sales/Index.vue that unmounts entirely while showCreateForm
-// is false - so the in-progress draft is stashed alongside the pending marker
-// and handed back in via the initialDraft prop once Index.vue reopens this form.
-const DRAFT_KEY = 'sales-create-draft';
-const PENDING_CUSTOMER_KEY = 'sales-create-pending-customer';
-const PENDING_ITEM_KEY = 'sales-create-pending-item';
+// Same pattern as QuickAddModal / AreaSelect: the post carries `quick_add`,
+// so CustomerController / ItemController::store() redirect back to /sales
+// instead of their own index. With preserveState the Sales page (and this
+// open, unsaved sale form inside it) stays mounted while its props reload
+// with the new row, which is then picked out by name once the props have
+// flowed down (next tick). Sales/Index.vue toasts the "... added." flash.
+// Validation errors land on the modal's own form; it closes only on success.
 
 export function useSaleCreateCustomer(form, props, { stageItem } = {}) {
-    const { toast } = useToast();
     const customerModalOpen = ref(false);
     const customerForm = useForm({ name: '', mobile_no: '', area_id: null });
 
@@ -33,43 +28,22 @@ export function useSaleCreateCustomer(form, props, { stageItem } = {}) {
     }
 
     function submitCustomer() {
-        const pendingCustomer = { name: customerForm.name, mobile_no: customerForm.mobile_no, area_id: customerForm.area_id };
-
-        customerForm.post('/customers', {
-            onSuccess: () => {
-                try {
-                    sessionStorage.setItem(DRAFT_KEY, JSON.stringify(form.data()));
-                    sessionStorage.setItem(PENDING_CUSTOMER_KEY, JSON.stringify(pendingCustomer));
-                } catch {
-                    // Storage unavailable
-                }
-                customerModalOpen.value = false;
-                router.visit('/sales');
-            },
-        });
-    }
-
-    function applyPendingCustomer() {
-        let raw;
-        try {
-            raw = sessionStorage.getItem(PENDING_CUSTOMER_KEY);
-        } catch {
+        if (customerForm.processing) {
             return;
         }
-        if (!raw) return;
 
-        try {
-            sessionStorage.removeItem(PENDING_CUSTOMER_KEY);
-            const pending = JSON.parse(raw);
-            const matches = props.customers.filter(
-                (c) => c.name === pending.name && (pending.mobile_no ? c.mobile_no === pending.mobile_no : true),
-            );
-            const match = matches.sort((a, b) => b.id - a.id)[0];
-            if (match) form.customer_id = match.id;
-            toast({ message: 'Customer added.', variant: 'success' });
-        } catch {
-            // malformed sessionStorage payload
-        }
+        const name = customerForm.name;
+
+        customerForm.transform((data) => ({ ...data, quick_add: true })).post('/customers', {
+            preserveState: true,
+            preserveScroll: true,
+            onSuccess: async () => {
+                closeCustomerModal();
+                await nextTick();
+                const match = findCreatedByName(props.customers, name);
+                if (match) form.customer_id = match.id;
+            },
+        });
     }
 
     const itemModalOpen = ref(false);
@@ -89,52 +63,30 @@ export function useSaleCreateCustomer(form, props, { stageItem } = {}) {
     }
 
     function submitItem() {
-        const pendingItem = { name: itemForm.name };
+        if (itemForm.processing) {
+            return;
+        }
+
+        const name = itemForm.name;
 
         itemForm.transform((data) => ({
             ...data,
             purchase_rate: data.purchase_rate === '' ? null : data.purchase_rate,
             sale_rate: data.sale_rate === '' ? null : data.sale_rate,
+            quick_add: true,
         })).post('/items', {
-            onSuccess: () => {
-                try {
-                    sessionStorage.setItem(DRAFT_KEY, JSON.stringify(form.data()));
-                    sessionStorage.setItem(PENDING_ITEM_KEY, JSON.stringify(pendingItem));
-                } catch {
-                    // Storage unavailable
-                }
-                itemModalOpen.value = false;
-                router.visit('/sales');
+            preserveState: true,
+            preserveScroll: true,
+            onSuccess: async () => {
+                closeItemModal();
+                await nextTick();
+                // Matched case-insensitively, like ItemController::uniqueNameRule().
+                // The new item lands in the "Add item" row, ready for its quantity.
+                const match = findCreatedByName(props.items, name);
+                if (match && stageItem) stageItem(match.id);
             },
         });
     }
-
-    function applyPendingItem() {
-        let raw;
-        try {
-            raw = sessionStorage.getItem(PENDING_ITEM_KEY);
-        } catch {
-            return;
-        }
-        if (!raw) return;
-
-        try {
-            sessionStorage.removeItem(PENDING_ITEM_KEY);
-            const pending = JSON.parse(raw);
-            const match = props.items
-                .filter((i) => i.name.toLowerCase() === String(pending.name).toLowerCase())
-                .sort((a, b) => b.id - a.id)[0];
-            if (match && stageItem) stageItem(match.id);
-            toast({ message: 'Item added.', variant: 'success' });
-        } catch {
-            // malformed sessionStorage payload
-        }
-    }
-
-    onMounted(() => {
-        applyPendingCustomer();
-        applyPendingItem();
-    });
 
     return {
         customerModalOpen,

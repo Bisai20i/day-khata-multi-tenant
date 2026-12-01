@@ -152,6 +152,7 @@ Decisions and justifications:
 | tenant.items.import.template | GET /items/import/template | ItemController@importTemplate | any auth | items.import |
 | tenant.items.import | POST /items/import | ItemController@import | any auth | items.import |
 | tenant.items.barcode-labels.print | GET /items/barcode-labels/print | BarcodeLabelController@print | any auth | items.print |
+| tenant.items.export | GET /items/export | ItemController@export | any auth | items.export |
 | tenant.items.mark-vatable | POST /items/mark-vatable | ItemController@markVatable | any auth | items.edit |
 | tenant.items.lookup-barcode | GET /items/lookup-barcode | ItemController@lookupBarcode | any auth | items.view (shared lookup) |
 | tenant.items.units.store | POST /items/{item}/units | ItemController@storeUnit | any auth | items.edit |
@@ -249,6 +250,7 @@ Decisions and justifications:
 | tenant.purchases.export | GET /purchases/export | PurchaseController@export | any auth | purchases.export |
 | tenant.purchases.cancel | POST /purchases/{purchase}/cancel | PurchaseController@cancel | admin | purchases.cancel |
 | tenant.purchases.print | GET /purchases/{purchase}/print | PurchaseController@print | any auth | purchases.print |
+| tenant.purchases.show | GET /purchases/{purchase} | PurchaseController@show | any auth | purchases.view |
 | tenant.capital-purchases.index | GET /capital-purchases | CapitalPurchaseController@index | any auth | capital_purchases.view |
 | tenant.capital-purchases.store | POST /capital-purchases | CapitalPurchaseController@store | any auth | capital_purchases.create |
 | tenant.capital-purchases.export | GET /capital-purchases/export | CapitalPurchaseController@export | any auth | capital_purchases.export |
@@ -694,6 +696,7 @@ Legacy column omitted: `config/privileges.php` is absent from this repo.
 | items.delete | core | Items | Delete items | no | 1 |
 | items.import | core | Items | Import items | no | 2 |
 | items.print | core | Items | Print barcode labels | no | 1 |
+| items.export | core | Items | Export items | no | 1 |
 | brands.view | core | Items | View brands | no | 1 |
 | brands.manage | core | Items | Add, edit and delete brands | no | 3 |
 | item_categories.view | core | Items | View item categories | no | 2 |
@@ -842,7 +845,7 @@ list to the existing Staff role. Keys with 0 routes are excluded (none of them i
 
 | module | keys |
 |---|---|
-| core (26) | accounts.view, customers.view, customers.create, customers.edit, customers.delete, customers.import, suppliers.view, suppliers.create, suppliers.edit, suppliers.delete, suppliers.import, party_ledger.view, party_ledger.print, party_ledger.export, items.view, items.create, items.edit, items.delete, items.import, items.print, brands.view, brands.manage, item_categories.view, item_categories.manage, fiscal_year.view, fiscal_year.create |
+| core (27) | accounts.view, customers.view, customers.create, customers.edit, customers.delete, customers.import, suppliers.view, suppliers.create, suppliers.edit, suppliers.delete, suppliers.import, party_ledger.view, party_ledger.print, party_ledger.export, items.view, items.create, items.edit, items.delete, items.import, items.print, items.export, brands.view, brands.manage, item_categories.view, item_categories.manage, fiscal_year.view, fiscal_year.create |
 | sales (14) | sales.view, sales.create, sales.print, sales.export, capital_sales.view, capital_sales.create, capital_sales.print, sales_returns.view, sales_returns.create, sales_return_requests.create, sales_returns.print, receipts.view, receipts.create, receipts.print |
 | pos (1) | pos.view |
 | agents (4) | agents.view, agents.create, agents.edit, agents.delete |

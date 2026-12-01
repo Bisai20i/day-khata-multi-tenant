@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import Button from '@/components/ui/Button.vue';
 import Modal from '@/components/ui/Modal.vue';
-import { compareMoney, formatMoney, formatQuantity, subtractMoney } from '@/lib/money';
+import { compareMoney, formatMoney, formatQuantity, isZeroMoney, subtractMoney } from '@/lib/money';
 
 /** Receipt confirmation (frontend-only - no backend receipt endpoint). */
 const props = defineProps({
@@ -19,6 +19,14 @@ const receiptChange = computed(() => {
     const over = subtractMoney(props.receipt.tendered_cash ?? '0.00', props.receipt.cash_settled ?? '0.00');
 
     return compareMoney(over, '0.00') > 0 ? over : '0.00';
+});
+
+/** The stored Round Off, signed, or '' when the bill carries none (or predates it). */
+const receiptRoundOff = computed(() => {
+    const roundOff = props.receipt?.round_off;
+    if (roundOff === null || roundOff === undefined || roundOff === '' || isZeroMoney(roundOff)) return '';
+
+    return (String(roundOff)[0] === '-' ? '' : '+') + formatMoney(roundOff);
 });
 </script>
 
@@ -45,6 +53,10 @@ const receiptChange = computed(() => {
                 </div>
             </div>
             <div class="border-t border-border pt-2">
+                <div v-if="receiptRoundOff" class="flex justify-between text-text-muted">
+                    <span>Round off</span>
+                    <span>{{ receiptRoundOff }}</span>
+                </div>
                 <div class="flex justify-between text-base font-bold text-text-strong">
                     <span>Total</span>
                     <span>{{ formatMoney(receipt.total) }}</span>

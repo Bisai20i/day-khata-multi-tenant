@@ -55,7 +55,7 @@ class CustomerController extends Controller
         if ($this->bothIntent($validated) !== true) {
             Customer::create($data);
 
-            return redirect()->route('tenant.customers.index')->with('status', 'Customer added.');
+            return $this->storedRedirect($request, (string) $data['name']);
         }
 
         $this->assertMayLinkSupplier($request, $data, $this->bothDuplicateConfirmed($validated));
@@ -64,6 +64,22 @@ class CustomerController extends Controller
         DB::transaction(function () use ($data): void {
             CombinedParty::linkSibling(Customer::create($data));
         });
+
+        return $this->storedRedirect($request, (string) $data['name']);
+    }
+
+    /**
+     * A `quick_add` request comes from the "+ New customer" shortcut on the
+     * Sales and POS screens, so it returns there - the open bill keeps its
+     * state and the reloaded `customers` prop already holds the new row -
+     * instead of landing on the Customers page. The name is in the flash so
+     * two quick-adds in a row still each change it (pages toast on change).
+     */
+    private function storedRedirect(Request $request, string $name): RedirectResponse
+    {
+        if ($request->boolean('quick_add')) {
+            return back()->with('status', "Customer \"{$name}\" added.");
+        }
 
         return redirect()->route('tenant.customers.index')->with('status', 'Customer added.');
     }

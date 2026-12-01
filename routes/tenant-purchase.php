@@ -25,12 +25,18 @@ Route::name('tenant.')->group(function () {
         // Excel export (item 8) - ahead of {purchase}/print in the file only
         // for readability, the two never collide (different segment counts).
         Route::get('/export', [PurchaseController::class, 'export'])->middleware('can:purchases.export')->name('export');
+        // Read-only list of cancelled purchases (hidden from the main list).
+        // Declared ahead of /{purchase} so "cancelled" is never read as an id.
+        Route::get('/cancelled', [PurchaseController::class, 'cancelled'])->middleware('can:purchases.view')->name('cancelled');
         // Cancelling reverses a posted voucher and takes stock back out, so
         // it has its own key, purchases.cancel (CONTRACTS C5).
         Route::post('/{purchase}/cancel', [PurchaseController::class, 'cancel'])
             ->middleware('can:purchases.cancel')
             ->name('cancel');
         Route::get('/{purchase}/print', [PurchaseController::class, 'print'])->middleware('can:purchases.print')->name('print');
+        // Read-only detail (JSON for the view modal, or redirect to the index
+        // with ?view=<id>). Registered last so it never shadows /export.
+        Route::get('/{purchase}', [PurchaseController::class, 'show'])->middleware('can:purchases.view')->name('show');
     });
 
     Route::prefix('capital-purchases')->name('capital-purchases.')->group(function () {

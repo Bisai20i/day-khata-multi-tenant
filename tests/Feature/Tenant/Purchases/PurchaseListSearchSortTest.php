@@ -113,7 +113,7 @@ test('the purchases export honours the search and streams a csv when format=csv 
     $tenant->delete();
 });
 
-test('a cancelled purchase stays in the list but is left out of the totals row and the export total', function () {
+test('a cancelled purchase leaves the main list, the totals row and the export, and shows on the cancelled page', function () {
     Excel::fake();
 
     $domain = 'purchase-totals-cancelled.tenant-test';
@@ -126,12 +126,22 @@ test('a cancelled purchase stays in the list but is left out of the totals row a
     $this->get("http://{$domain}/purchases")
         ->assertOk()
         ->assertInertia(fn ($page) => $page
-            ->where('purchases.total', 3)
+            ->where('purchases.total', 2)
+            ->where('purchases.data', fn ($rows) => collect($rows)->doesntContain(fn ($row) => $row['bill_number'] === 'B-100'))
             ->where('totals.total', '300.00'));
+
+    $this->get("http://{$domain}/purchases/cancelled")
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->where('purchases.total', 1)
+            ->where('purchases.data.0.bill_number', 'B-100')
+            ->where('purchases.data.0.cancel_reason', 'Entered twice'));
 
     $this->get("http://{$domain}/purchases/export")->assertOk();
 
-    Excel::assertDownloaded('purchases.xlsx', fn (PurchaseListExport $export) => $export->collection()->last()['total'] === '300.00');
+    Excel::assertDownloaded('purchases.xlsx', fn (PurchaseListExport $export) => $export->collection()->count() === 3
+        && $export->collection()->firstWhere('status', 'Cancelled') === null
+        && $export->collection()->last()['total'] === '300.00');
 
     $tenant->delete();
 });

@@ -124,6 +124,7 @@ Route::name('tenant.')->group(function () {
         Route::put('/{item}', [ItemController::class, 'update'])->middleware('can:items.edit')->name('update');
         Route::patch('/{item}/toggle-active', [ItemController::class, 'toggleActive'])->middleware('can:items.edit')->name('toggle-active');
         Route::delete('/{item}', [ItemController::class, 'destroy'])->middleware('can:items.delete')->name('destroy');
+        Route::get('/export', [ItemController::class, 'export'])->middleware('can:items.export')->name('export');
         Route::get('/import/template', [ItemController::class, 'importTemplate'])->middleware('can:items.import')->name('import.template');
         Route::get('/import/sample-excel', [ItemController::class, 'importSampleExcel'])->middleware('can:items.import')->name('import.sample-excel');
         Route::post('/import', [ItemController::class, 'import'])->middleware('can:items.import')->name('import');

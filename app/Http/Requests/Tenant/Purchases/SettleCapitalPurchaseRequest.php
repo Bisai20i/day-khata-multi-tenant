@@ -2,10 +2,12 @@
 
 namespace App\Http\Requests\Tenant\Purchases;
 
+use App\Models\Account;
 use App\Models\CapitalPurchase;
 use App\Rules\OpenProject;
 use App\Support\Branches\BranchAccounts;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class SettleCapitalPurchaseRequest extends FormRequest
 {
@@ -24,7 +26,7 @@ class SettleCapitalPurchaseRequest extends FormRequest
             'amount' => ['required', 'numeric', 'min:0.01', 'decimal:0,2'],
             'payment_mode' => ['required', 'in:cash,bank'],
             // Never an inter-branch control account (BranchAccounts).
-            'bank_account_id' => ['nullable', 'required_if:payment_mode,bank', 'exists:accounts,id', BranchAccounts::notControlAccountRule()],
+            'bank_account_id' => ['nullable', 'required_if:payment_mode,bank', 'integer', Rule::in(Account::bankAccountQuery()->pluck('id')->all()), BranchAccounts::notControlAccountRule()],
             'reference_number' => ['nullable', 'string', 'max:255'],
             'narration' => ['nullable', 'string', 'max:255'],
             // Where the money went out (plan 12, BR07); the model checks it

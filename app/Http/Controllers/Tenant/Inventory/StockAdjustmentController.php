@@ -157,7 +157,7 @@ class StockAdjustmentController extends Controller
         ]);
 
         try {
-            StockAdjustment::post(
+            $adjustment = StockAdjustment::post(
                 Arr::except($data, ['lines']),
                 $data['lines'],
                 $request->user(),
@@ -171,7 +171,30 @@ class StockAdjustmentController extends Controller
             return back()->withErrors(['reason' => $e->getMessage()])->withInput();
         }
 
-        return redirect()->route('tenant.stock-adjustments.index')->with('status', 'Stock adjustment posted.');
+        return $this->redirectToIndexShowing($adjustment)->with('status', 'Stock adjustment posted.');
+    }
+
+    /**
+     * index() defaults to the open fiscal year's range, so an adjustment
+     * dated outside it (back-dated, or in a correction year) would be
+     * missing from the list it lands on. Pass the default range widened
+     * just enough to include the row; an in-range one keeps the plain
+     * redirect.
+     */
+    private function redirectToIndexShowing(StockAdjustment $adjustment): RedirectResponse
+    {
+        $currentYear = FiscalYear::where('status', FiscalYearStatus::Open)->first();
+        $adjustmentDate = $adjustment->date->toDateString();
+        $from = $currentYear?->start_date?->toDateString();
+        $to = $currentYear?->end_date?->toDateString();
+
+        if ($from === null || $to === null || $adjustmentDate < $from || $adjustmentDate > $to) {
+            $query = ['from' => $from === null ? $adjustmentDate : min($from, $adjustmentDate), 'to' => $to === null ? $adjustmentDate : max($to, $adjustmentDate)];
+
+            return redirect()->route('tenant.stock-adjustments.index', $query);
+        }
+
+        return redirect()->route('tenant.stock-adjustments.index');
     }
 
     public function cancel(Request $request, StockAdjustment $stock_adjustment): RedirectResponse
@@ -186,7 +209,7 @@ class StockAdjustmentController extends Controller
             return back()->withErrors(['reason' => $e->getMessage()]);
         }
 
-        return redirect()->route('tenant.stock-adjustments.index')->with('status', 'Stock adjustment cancelled.');
+        return $this->redirectToIndexShowing($stock_adjustment)->with('status', 'Stock adjustment cancelled.');
     }
 
     /**
@@ -245,12 +268,18 @@ class StockAdjustmentController extends Controller
      * (case-insensitive) since a spreadsheet operator can't reasonably be
      * expected to know internal item ids.
      *
-     * Unlike the Journal-Voucher-based Opening Balance import, an opening
-     * stock line has no cross-row balance requirement (every line is an
-     * independent 'in' movement) - so, matching Customer/Supplier/Item
-     * import's own rigor, an invalid row is simply skipped and reported
-     * rather than aborting the whole file: the StockAdjustment header ends
-     * up with only the lines that validated.
+     * The import is all-or-nothing (T7a): every row is validated first and,
+     * if any row is invalid, nothing is written at all - no stock lines, no
+     * journal, and the previous opening batch is left untouched - and every
+     * bad row is reported back so the operator can fix the file and upload
+     * it again. A partially imported opening stock would silently understate
+     * the books, and the next re-import would replace it anyway.
+     *
+     * Once every row validates, the cancel of the previous batch, the new
+     * stock lines and the opening journal all happen inside the single
+     * DB::transaction of StockAdjustment::postOpeningImport(), so a failure
+     * there (refused branch/store, closed year) rolls back to the state
+     * before the upload too.
      *
      * Re-importing **replaces** the previous opening batch instead of
      * stacking a second set of opening quantities on top of it (audit P1),
@@ -313,6 +342,12 @@ class StockAdjustmentController extends Controller
                 continue;
             }
 
+            // Marked before the row's own quantity/cost checks so a repeat
+            // of an invalid row is still reported as a duplicate - the whole
+            // file is rejected anyway, and the operator should see every
+            // problem in one pass.
+            $seenItems[$itemKey] = true;
+
             $validator = Validator::make([
                 'quantity' => $row['quantity'] ?? '',
                 'unit_cost_rate' => $row['unit_cost_rate'] ?? '',
@@ -322,7 +357,7 @@ class StockAdjustmentController extends Controller
             ]);
 
             if ($validator->fails()) {
-                $skipped[] = ['row' => $rowNumber, 'name' => $itemName, 'reason' => $validator->errors()->first()];
+                $skipped[] = ['row' => $rowNumber, 'name' => $itemName, 'reason' => implode(' ', $validator->errors()->all())];
 
                 continue;
             }
@@ -331,15 +366,14 @@ class StockAdjustmentController extends Controller
 
             // A raw material or finished good is valued the moment it comes
             // in (manufacturing MC8), so its opening row needs a cost. The
-            // row is skipped and reported, like every other bad row, rather
-            // than failing StockAdjustment::post() for the whole file.
+            // row is reported by row number, like every other bad row,
+            // rather than surfacing as one opaque StockAdjustment::post()
+            // failure for the whole file.
             if ($item->isPerpetual() && ($unitCostRate === '' || ! Quantity::of($unitCostRate)->isPositive())) {
                 $skipped[] = ['row' => $rowNumber, 'name' => $itemName, 'reason' => "\"{$itemName}\" is a {$item->inventory_class->label()} item and needs a unit cost rate greater than zero."];
 
                 continue;
             }
-
-            $seenItems[$itemKey] = true;
 
             $lines[] = [
                 'item_id' => $item->id,
@@ -354,29 +388,33 @@ class StockAdjustmentController extends Controller
             ];
         }
 
-        $imported = 0;
-        $replaced = null;
-
-        if ($lines !== []) {
-            try {
-                ['replaced' => $replaced] = StockAdjustment::postOpeningImport(
-                    $request->only(['date', 'store_id', 'branch_id', 'fiscal_year_id', 'reason']) + ['note' => 'Opening stock import'],
-                    $lines,
-                    $request->user(),
-                );
-            } catch (InvalidArgumentException $e) {
-                // The import form has no branch picker: a refused branch is
-                // reported on its store field, a store outside the branch too.
-                return back()->withErrors([BranchFormOptions::errorField($e, 'lines', 'store_id', 'store_id') => $e->getMessage()])->withInput();
-            } catch (AuthorizationException $e) {
-                return back()->withErrors(['reason' => $e->getMessage()])->withInput();
-            }
-
-            $imported = count($lines);
+        // All-or-nothing: checked before postOpeningImport() so a bad file
+        // never cancels the previous opening batch or writes anything. The
+        // parser never returns an empty row set, so with no bad rows there
+        // is always at least one line to post.
+        // No `status` flash here: the page toasts every status as a success,
+        // and the import panel already shows the failure and its rows.
+        if ($skipped !== [] || $lines === []) {
+            return redirect()->route('tenant.stock-adjustments.index')
+                ->with('importResult', ['imported' => 0, 'skipped' => $skipped, 'replaced' => null]);
         }
 
-        $total = $imported + count($skipped);
-        $status = "Imported opening stock for {$imported} of {$total} item(s).";
+        try {
+            ['replaced' => $replaced] = StockAdjustment::postOpeningImport(
+                $request->only(['date', 'store_id', 'branch_id', 'fiscal_year_id', 'reason']) + ['note' => 'Opening stock import'],
+                $lines,
+                $request->user(),
+            );
+        } catch (InvalidArgumentException $e) {
+            // The import form has no branch picker: a refused branch is
+            // reported on its store field, a store outside the branch too.
+            return back()->withErrors([BranchFormOptions::errorField($e, 'lines', 'store_id', 'store_id') => $e->getMessage()])->withInput();
+        } catch (AuthorizationException $e) {
+            return back()->withErrors(['reason' => $e->getMessage()])->withInput();
+        }
+
+        $imported = count($lines);
+        $status = "Imported opening stock for {$imported} item(s).";
 
         if ($replaced !== null) {
             $status .= " The previous opening stock import (#{$replaced->id}) was cancelled and replaced.";

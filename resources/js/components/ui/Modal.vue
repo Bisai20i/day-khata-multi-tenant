@@ -49,14 +49,18 @@ async function onOpenChange(value) {
     if (isConfirmingDiscard) return;
 
     isConfirmingDiscard = true;
-    const shouldDiscard = await confirm({
-        title: 'Discard changes?',
-        message: 'You have unsaved entries in this form. Closing it now will lose them.',
-        tone: 'danger',
-        confirmLabel: 'Discard',
-        cancelLabel: 'Keep editing',
-    });
-    isConfirmingDiscard = false;
+    let shouldDiscard = false;
+    try {
+        shouldDiscard = await confirm({
+            title: 'Discard changes?',
+            message: 'You have unsaved entries in this form. Closing it now will lose them.',
+            tone: 'danger',
+            confirmLabel: 'Discard',
+            cancelLabel: 'Keep editing',
+        });
+    } finally {
+        isConfirmingDiscard = false;
+    }
 
     if (shouldDiscard) emit('update:open', false);
 }

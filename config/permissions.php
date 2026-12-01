@@ -66,6 +66,7 @@ return [
         'items.delete' => ['module' => 'core', 'group' => 'Items', 'label' => 'Delete items'],
         'items.import' => ['module' => 'core', 'group' => 'Items', 'label' => 'Import items'],
         'items.print' => ['module' => 'core', 'group' => 'Items', 'label' => 'Print barcode labels'],
+        'items.export' => ['module' => 'core', 'group' => 'Items', 'label' => 'Export items'],
         'brands.view' => ['module' => 'core', 'group' => 'Items', 'label' => 'View brands'],
         'brands.manage' => ['module' => 'core', 'group' => 'Items', 'label' => 'Add, edit and delete brands'],
         'item_categories.view' => ['module' => 'core', 'group' => 'Items', 'label' => 'View item categories'],

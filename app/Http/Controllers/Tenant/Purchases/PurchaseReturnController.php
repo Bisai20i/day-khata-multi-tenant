@@ -97,12 +97,9 @@ class PurchaseReturnController extends Controller
                     ->orWhereHas('subgroup.accountGroup.accountHead', fn ($q) => $q->where('name', 'Assets')))
                 ->orderBy('name')
                 ->get(['id', 'code', 'name']),
-            'bankAccounts' => BranchAccounts::exclude(Account::query())
-                ->where(fn ($query) => $query
-                    ->whereHas('group.accountHead', fn ($q) => $q->where('name', 'Assets'))
-                    ->orWhereHas('subgroup.accountGroup.accountHead', fn ($q) => $q->where('name', 'Assets')))
-                ->orderBy('name')
-                ->get(['id', 'code', 'name']),
+            // Bank-only list for the unlinked form's bank refund field (same
+            // source as the purchase/payment forms).
+            'bankAccounts' => Account::bankAccountQuery()->orderBy('name')->get(['id', 'code', 'name']),
             'stores' => $this->storeOptions($request),
             // Optional project picker: only active projects take new returns
             // (a linked return defaults to its bill's project, sent with the

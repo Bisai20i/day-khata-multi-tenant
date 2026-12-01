@@ -7,11 +7,13 @@ namespace App\Http\Controllers\Tenant\Admin;
 use App\Enums\FiscalYearStatus;
 use App\Enums\VoucherType;
 use App\Http\Controllers\Controller;
+use App\Models\Account;
 use App\Models\CompanySetting;
 use App\Models\FiscalYear;
 use App\Models\JournalVoucher;
 use App\Models\Store;
 use App\Models\VoucherSequence;
+use App\Support\Billing\RoundOffPosting;
 use App\Support\Branches\ActiveBranchSelection;
 use App\Support\Branches\BranchContext;
 use App\Support\Branches\BranchStoreOptions;
@@ -101,7 +103,16 @@ class CompanySettingController extends Controller
             'print_paper_size' => ['nullable', 'in:a4,a5,58mm,80mm'],
             'default_vat_rate' => ['required', 'numeric', 'decimal:0,2', 'min:0', 'max:100'],
             'allow_negative_stock' => ['boolean'],
-            'round_off_enabled' => ['boolean'],
+            'round_off_enabled' => [
+                'boolean',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    $turningOn = filter_var($value, FILTER_VALIDATE_BOOLEAN) && ! CompanySetting::current()->round_off_enabled;
+
+                    if ($turningOn && ! Account::query()->where('code', RoundOffPosting::ACCOUNT_CODE)->exists()) {
+                        $fail('Round Off cannot be enabled: the chart of accounts has no "'.RoundOffPosting::ACCOUNT_CODE.'" Round Off account. Add it under Indirect Income first.');
+                    }
+                },
+            ],
             'round_off_precision' => ['sometimes', 'required', Rule::in(CompanySetting::ROUND_OFF_PRECISIONS)],
             'default_store_id' => [
                 'nullable',

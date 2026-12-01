@@ -176,7 +176,7 @@ class Payment extends Model
             }
 
             $branchId = DocumentBranch::forDocument($actor, $data['branch_id'] ?? null)->branchId;
-            $settlementAccountId = static::settlementAccountId($data);
+            $settlementAccountId = static::settlementAccountId($data, (int) $supplier->account_id);
             $allocations = static::preparedAllocations($byPurchase, $purchases, $supplier, CarbonImmutable::parse($data['date'])->toDateString(), $actor);
 
             $allocatedTotal = Money::sum(array_map(
@@ -309,11 +309,23 @@ class Payment extends Model
     /**
      * @param  array<string, mixed>  $data
      */
-    private static function settlementAccountId(array $data): int
+    private static function settlementAccountId(array $data, int $supplierAccountId): int
     {
+        if ($data['payment_mode'] === 'bank') {
+            $bankAccountId = (int) (($data['bank_account_id'] ?? null) ?: throw new InvalidArgumentException('A bank account is required for a bank payment.'));
+
+            // Only a bank account may be credited as the "bank", and never
+            // the supplier's own ledger account (mirrors Receipt::post).
+            if ($bankAccountId === $supplierAccountId
+                || ! Account::bankAccountQuery()->whereKey($bankAccountId)->exists()) {
+                throw new InvalidArgumentException('A payment can only be made from a cash or bank account.');
+            }
+
+            return $bankAccountId;
+        }
+
         return match ($data['payment_mode']) {
             'cash' => Account::where('code', 'AS1')->firstOrFail()->id,
-            'bank' => (int) (($data['bank_account_id'] ?? null) ?: throw new InvalidArgumentException('A bank account is required for a bank payment.')),
             default => throw new InvalidArgumentException("Unknown payment mode: {$data['payment_mode']}"),
         };
     }

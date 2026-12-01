@@ -6,12 +6,13 @@ import { useLayoutChrome } from '@/composables/useLayoutChrome';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import Card from '@/components/ui/Card.vue';
 import Button from '@/components/ui/Button.vue';
+import Input from '@/components/ui/Input.vue';
 import Badge from '@/components/ui/Badge.vue';
 import DataTable from '@/components/ui/DataTable.vue';
 import DropdownMenu from '@/components/ui/DropdownMenu.vue';
 import DropdownMenuItem from '@/components/ui/DropdownMenuItem.vue';
 import Tooltip from '@/components/ui/Tooltip.vue';
-import { Barcode, BookOpen, Ellipsis, Info, Pencil, Plus, Power, RotateCcw, Ruler, Upload } from '@lucide/vue';
+import { Barcode, BookOpen, Download, Ellipsis, Info, Pencil, Plus, Power, RotateCcw, Ruler, Upload } from '@lucide/vue';
 import ItemsIndexFormModal from '@/components/inventory/ItemsIndexFormModal.vue';
 import ItemsIndexImportModal from '@/components/inventory/ItemsIndexImportModal.vue';
 import ItemsIndexUnitsModal from '@/components/inventory/ItemsIndexUnitsModal.vue';
@@ -82,9 +83,35 @@ watch(
 
 const activeTab = ref('active'); // 'active' | 'inactive'
 
-const activeItems = computed(() => props.items.filter((item) => item.is_active));
-const inactiveItems = computed(() => props.items.filter((item) => !item.is_active));
+const search = ref('');
+
+// Client-side search (the list is loaded unpaginated): case-insensitive,
+// trimmed match across the text fields a user is likely to type.
+const searchedItems = computed(() => {
+    const term = search.value.trim().toLowerCase();
+    if (term === '') return props.items;
+    return props.items.filter((item) =>
+        [
+            item.name,
+            item.barcode,
+            item.hs_code,
+            item.description,
+            item.category?.name,
+            item.subcategory?.name,
+            item.brand?.name,
+        ].some((value) => value != null && String(value).toLowerCase().includes(term)),
+    );
+});
+
+const activeItems = computed(() => searchedItems.value.filter((item) => item.is_active));
+const inactiveItems = computed(() => searchedItems.value.filter((item) => !item.is_active));
 const displayedItems = computed(() => (activeTab.value === 'active' ? activeItems.value : inactiveItems.value));
+
+// The Excel export follows the current tab and search.
+const exportUrl = computed(() => {
+    const term = search.value.trim();
+    return `/items/export?tab=${activeTab.value}${term !== '' ? `&search=${encodeURIComponent(term)}` : ''}`;
+});
 
 const formModal = ref(null);
 const importModal = ref(null);
@@ -209,7 +236,8 @@ function expiryStatus(item) {
 // straight into the request body with no extra conversion.
 const selectedItemIds = ref([]);
 
-watch(activeTab, () => {
+// Also cleared on search so a selection can never include rows now hidden.
+watch([activeTab, search], () => {
     selectedItemIds.value = [];
 });
 
@@ -516,6 +544,10 @@ function moreActionsFor(item) {
                 <Plus class="size-4" />
                 New item
             </Button>
+            <Button v-if="can('items.export')" as="a" :href="exportUrl" variant="secondary" tone="neutral">
+                <Download class="size-4" />
+                Export
+            </Button>
         </PageHeader>
 
         <Card variant="panel" class="bg-white">
@@ -545,6 +577,10 @@ function moreActionsFor(item) {
                     >
                         Inactive Items ({{ inactiveItems.length }})
                     </button>
+                </div>
+
+                <div class="w-full sm:w-72">
+                    <Input v-model="search" type="search" placeholder="Search items by name, barcode, category..." />
                 </div>
 
                 <div v-if="can('items.import') || can('opening_stock.import') || selectedItemIds.length > 0" class="ml-auto flex flex-wrap items-center gap-2">
@@ -619,7 +655,11 @@ function moreActionsFor(item) {
                 :columns="columns"
                 :data="displayedItems"
                 :page-size="10"
-                :empty-message="activeTab === 'active' ? 'No active items' : 'No inactive items'"
+                :empty-message="
+                    search.trim() !== ''
+                        ? 'No items match your search'
+                        : activeTab === 'active' ? 'No active items' : 'No inactive items'
+                "
             />
         </Card>
 

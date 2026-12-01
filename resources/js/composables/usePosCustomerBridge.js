@@ -1,14 +1,14 @@
-import { ref } from 'vue';
-import { router } from '@inertiajs/vue3';
-
-const PENDING_CUSTOMER_KEY = 'pos-pending-customer';
+import { nextTick, ref } from 'vue';
+import { findCreatedByName } from '@/lib/formModal';
 
 /**
- * Quick "+ New customer" bridge. POST /customers always redirects to the
- * customers index, so the created customer's name/mobile is stashed in
- * sessionStorage, the page bounces back to /pos and best-effort auto-selects
- * the new customer by matching against the freshly reloaded customers list
- * (the endpoint replies with a redirect, not JSON, so no id comes back).
+ * Quick "+ New customer" bridge. PosCustomerModal posts with `quick_add`, so
+ * POST /customers redirects back to /pos and this page instance stays mounted
+ * (carts, payment fields and the rest of the till state are untouched) while
+ * its props reload. The new customer is then picked out of the reloaded list
+ * by name - the endpoint replies with a redirect, not JSON, so no id comes
+ * back - once the props have been patched in (next tick). The modal being open
+ * blocks usePosRefresh's background reload for the whole round trip.
  */
 export function usePosCustomerBridge({ props, form, toast }) {
     const customerModalOpen = ref(false);
@@ -17,39 +17,14 @@ export function usePosCustomerBridge({ props, form, toast }) {
         customerModalOpen.value = true;
     }
 
-    function onCustomerCreated(pending) {
-        try {
-            sessionStorage.setItem(PENDING_CUSTOMER_KEY, JSON.stringify(pending));
-        } catch {
-            // Storage unavailable - the customer is saved, it just won't be
-            // auto-selected after the bounce back to /pos.
-        }
+    async function onCustomerCreated(name) {
         customerModalOpen.value = false;
-        router.visit('/pos', { onSuccess: applyPendingCustomer });
+        await nextTick();
+        const match = findCreatedByName(props.customers, name);
+        if (match) form.customer_id = match.id;
+        // POS has no flash watcher (CustomerController's flash goes unshown here).
+        toast({ message: 'Customer added.', variant: 'success' });
     }
 
-    function applyPendingCustomer() {
-        let raw;
-        try {
-            raw = sessionStorage.getItem(PENDING_CUSTOMER_KEY);
-            if (!raw) return;
-            sessionStorage.removeItem(PENDING_CUSTOMER_KEY);
-        } catch {
-            return;
-        }
-
-        try {
-            const pending = JSON.parse(raw);
-            const matches = props.customers.filter(
-                (c) => c.name === pending.name && (pending.mobile_no ? c.mobile_no === pending.mobile_no : true),
-            );
-            const match = matches.sort((a, b) => b.id - a.id)[0];
-            if (match) form.customer_id = match.id;
-            toast({ message: 'Customer added.', variant: 'success' });
-        } catch {
-            // malformed sessionStorage payload - nothing to recover, ignore.
-        }
-    }
-
-    return { customerModalOpen, openCustomerModal, onCustomerCreated, applyPendingCustomer };
+    return { customerModalOpen, openCustomerModal, onCustomerCreated };
 }

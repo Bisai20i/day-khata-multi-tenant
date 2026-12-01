@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Tenant\Inventory;
 
 use App\Enums\InventoryClass;
+use App\Exports\ItemListExport;
 use App\Exports\Samples\ItemSampleExport;
 use App\Http\Controllers\Concerns\ImportsCsv;
 use App\Http\Controllers\Controller;
@@ -32,6 +33,7 @@ use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 use Maatwebsite\Excel\Facades\Excel;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ItemController extends Controller
@@ -113,6 +115,73 @@ class ItemController extends Controller
         ]);
     }
 
+    /**
+     * Excel of the item list, same stock figures as index() (the switcher's
+     * stores), with the stock scope spelled out in a preamble line. Follows
+     * the page's current view: `tab` (active|inactive) and `search`, matched
+     * on the same fields the page's client-side search uses.
+     */
+    public function export(Request $request): BinaryFileResponse
+    {
+        $tab = $request->query('tab') === 'inactive' ? 'inactive' : 'active';
+        $term = trim((string) $request->query('search', ''));
+        // '!' as the LIKE escape character: SQLite has no default escape, MySQL's '\' differs.
+        $like = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $term).'%';
+
+        $items = Item::query()
+            ->with(['category:id,name', 'subcategory:id,name', 'brand:id,name'])
+            ->where('is_active', $tab === 'active')
+            ->when($term !== '', fn ($query) => $query->where(function ($query) use ($like): void {
+                $query->whereRaw("name LIKE ? ESCAPE '!'", [$like])
+                    ->orWhereRaw("barcode LIKE ? ESCAPE '!'", [$like])
+                    ->orWhereRaw("hs_code LIKE ? ESCAPE '!'", [$like])
+                    ->orWhereRaw("description LIKE ? ESCAPE '!'", [$like])
+                    ->orWhereHas('category', fn ($q) => $q->whereRaw("name LIKE ? ESCAPE '!'", [$like]))
+                    ->orWhereHas('subcategory', fn ($q) => $q->whereRaw("name LIKE ? ESCAPE '!'", [$like]))
+                    ->orWhereHas('brand', fn ($q) => $q->whereRaw("name LIKE ? ESCAPE '!'", [$like]));
+            }))
+            ->orderBy('name')
+            ->get();
+
+        $stockDisplay = BranchStockDisplay::fromRequest($request);
+        $stock = Item::currentStockByItem($items->modelKeys(), $stockDisplay->storeIds());
+
+        $rows = $items->map(fn (Item $item): array => [
+            'name' => $item->name,
+            'category' => $item->category?->name,
+            'subcategory' => $item->subcategory?->name,
+            'brand' => $item->brand?->name,
+            'unit' => $item->unit,
+            'barcode' => $item->barcode,
+            'hs_code' => $item->hs_code,
+            'stock' => (string) ($stock[$item->id] ?? '0.0000'),
+            'min_stock' => (string) ($item->min_stock ?? '0'),
+            'purchase_rate' => (string) ($item->purchase_rate ?? '0'),
+            'sale_rate' => (string) ($item->sale_rate ?? '0'),
+            'mrp' => (string) ($item->mrp ?? '0'),
+            'is_vatable' => (bool) $item->is_vatable,
+            'is_stockable' => (bool) $item->is_stockable,
+            'inventory_class' => $item->inventory_class?->label() ?? InventoryClass::Trading->label(),
+            'is_active' => (bool) $item->is_active,
+        ])->values()->all();
+
+        $scopeLabel = match ($stockDisplay->scope()) {
+            'all' => 'Stock covers all branches',
+            'branch' => 'Stock covers this branch only',
+            'branches' => 'Stock covers your branches only',
+            default => null,
+        };
+
+        return Excel::download(new ItemListExport($rows, $scopeLabel), 'items.xlsx');
+    }
+
+    /**
+     * A `quick_add` request comes from the "+ New item" shortcut on the Sales
+     * and Purchase forms, so it returns there - the open bill keeps its state
+     * and the reloaded `items` prop already holds the new row - instead of
+     * landing on the Items page. The name is in the flash so two quick-adds
+     * in a row still each change it (pages toast on change).
+     */
     public function store(Request $request): RedirectResponse
     {
         $data = $this->validated($request);
@@ -121,7 +190,11 @@ class ItemController extends Controller
             $data['image_path'] = $this->storeImage($request->file('image'));
         }
 
-        Item::create($data);
+        $item = Item::create($data);
+
+        if ($request->boolean('quick_add')) {
+            return back()->with('status', "Item \"{$item->name}\" added.");
+        }
 
         return redirect()->route('tenant.items.index')->with('status', 'Item added.');
     }
@@ -286,15 +359,16 @@ class ItemController extends Controller
     }
 
     /**
-     * Row-by-row validated bulk import, matching Customer/SupplierController's
-     * own import() exactly: rows that fail validation are skipped and
-     * reported rather than aborting the whole import. category/subcategory
+     * All-or-nothing validated bulk import: every row is validated first and
+     * if ANY row is invalid, no item is created and every row error is
+     * returned so the file can be fixed and re-uploaded. category/subcategory
      * are resolved by name (case-insensitive) since a spreadsheet operator
      * can't reasonably be expected to know internal ids - an unknown name is
-     * itself a skip reason, same as any other invalid row. The rows that do
-     * pass are created one at a time (not a raw bulk insert), and the whole
-     * batch is wrapped in a transaction so a failure partway through can't
-     * leave a half-imported file.
+     * itself a row error, same as any other invalid row, as is a name that
+     * already exists (items.name is unique) or repeats in the file. When all
+     * rows pass they are created one at a time (not a raw bulk insert) inside
+     * a single transaction so a failure partway through can't leave a
+     * half-imported file.
      */
     public function import(Request $request): RedirectResponse
     {
@@ -316,6 +390,10 @@ class ItemController extends Controller
         // spreadsheet operator can't be expected to know internal ids.
         $postingAccounts = $this->postingAccountOptions();
 
+        $existingNames = Item::query()->pluck('name')
+            ->mapWithKeys(fn (string $existing) => [strtolower(trim($existing)) => true])
+            ->all();
+        $seenNames = [];
         $seenBarcodes = [];
         $skipped = [];
         $validRows = [];
@@ -418,6 +496,20 @@ class ItemController extends Controller
                 continue;
             }
 
+            $nameKey = strtolower(trim($name));
+
+            if (isset($existingNames[$nameKey])) {
+                $skipped[] = ['row' => $rowNumber, 'name' => $name, 'reason' => 'An item with this name already exists.'];
+
+                continue;
+            }
+
+            if (isset($seenNames[$nameKey])) {
+                $skipped[] = ['row' => $rowNumber, 'name' => $name, 'reason' => 'Duplicate item name already used earlier in this file.'];
+
+                continue;
+            }
+
             $barcodeKey = strtolower(trim($barcode));
 
             if ($barcodeKey !== '' && isset($seenBarcodes[$barcodeKey])) {
@@ -429,6 +521,8 @@ class ItemController extends Controller
             if ($barcodeKey !== '') {
                 $seenBarcodes[$barcodeKey] = true;
             }
+
+            $seenNames[$nameKey] = true;
 
             $validRows[] = [
                 'item_category_id' => $category->id,
@@ -447,22 +541,23 @@ class ItemController extends Controller
             ];
         }
 
-        $imported = 0;
-
-        if ($validRows !== []) {
-            DB::transaction(function () use ($validRows, &$imported): void {
-                foreach ($validRows as $data) {
-                    Item::create($data);
-                    $imported++;
-                }
-            });
+        if ($skipped !== []) {
+            return redirect()->route('tenant.items.index')
+                ->with('importResult', ['imported' => 0, 'skipped' => $skipped]);
         }
 
-        $total = $imported + count($skipped);
+        $imported = 0;
+
+        DB::transaction(function () use ($validRows, &$imported): void {
+            foreach ($validRows as $data) {
+                Item::create($data);
+                $imported++;
+            }
+        });
 
         return redirect()->route('tenant.items.index')
-            ->with('status', "Imported {$imported} of {$total} item(s).")
-            ->with('importResult', ['imported' => $imported, 'skipped' => $skipped]);
+            ->with('status', "Imported {$imported} item(s).")
+            ->with('importResult', ['imported' => $imported, 'skipped' => []]);
     }
 
     /**

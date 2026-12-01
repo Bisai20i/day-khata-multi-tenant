@@ -1,5 +1,6 @@
-import { computed } from 'vue';
+import { computed, watch } from 'vue';
 import { addMoney, calculateDocument, compareMoney, moneyEquals, parseMoney, subtractMoney } from '@/lib/money';
+import { totalBeforeRoundOff as totalBeforeRoundOffOf } from '@/lib/roundOff';
 
 /**
  * POS totals: one preview, identical to the server's calculator.
@@ -29,6 +30,13 @@ export function usePosTotals({ props, form, itemsById, activeInvoiceType = null 
     // configured rate, and a PAN invoice carries no VAT at all.
     const effectiveVatRate = computed(() => (isPanInvoice.value ? '0.00' : String(props.invoiceSettings.default_vat_rate ?? '0')));
 
+    // Round Off (Settings > Round off), the same switch Sales/Create reads.
+    // While it is off the box is hidden and blank is used, matching the
+    // server, which forces 0 (CompanySetting::effectiveRoundOff()).
+    const roundOffEnabled = computed(() => !!props.invoiceSettings?.round_off_enabled);
+    const roundOffPrecision = computed(() => String(props.invoiceSettings?.round_off_precision ?? '1'));
+    const effectiveRoundOff = computed(() => (roundOffEnabled.value ? (form.round_off ?? '') : ''));
+
     const preview = computed(() =>
         calculateDocument(
             form.lines.map((line) => ({
@@ -45,11 +53,18 @@ export function usePosTotals({ props, form, itemsById, activeInvoiceType = null 
                 discount_type: form.discount_type === 'percent' ? 'percentage' : 'flat',
                 tds_amount: form.tds_amount,
                 force_non_taxable: isPanInvoice.value,
+                round_off: effectiveRoundOff.value,
             },
         ),
     );
 
     const totals = computed(() => (preview.value.ok ? preview.value.totals : null));
+
+    // The bill total with Round Off taken back out - what the "Suggested"
+    // chip rounds. null while the bill can't be totalled or the box is unreadable.
+    const totalBeforeRoundOff = computed(() =>
+        totals.value ? totalBeforeRoundOffOf(totals.value.total, effectiveRoundOff.value) : null,
+    );
 
     /** A cart line whose rate was never filled in (items with no sale price start blank). */
     function isRateMissing(line) {
@@ -150,11 +165,97 @@ export function usePosTotals({ props, form, itemsById, activeInvoiceType = null 
         return moneyEquals(totalReceived.value, settlementDue.value);
     });
 
+    // Quick pay ("Full Cash" / "Full Bank"): fill the exact settlement due, and
+    // keep that one field tracking the due while it is still untouched (e.g. the
+    // cashier then applies the suggested round-off). Any manual edit, split
+    // payment, cart switch or reset makes the field differ from what quick pay
+    // wrote, which drops the tracking, so typed amounts are never overwritten.
+    let quickPay = null;
+
+    // Tracking is set only after both writes so the sync watchers below do not
+    // see a half-written pair and drop it.
+    function quickPayFullCash() {
+        if (!settlementDue.value) return;
+        const amount = settlementDue.value;
+        quickPay = null;
+        form.cash_amount = amount;
+        form.bank_amount = '0';
+        quickPay = { field: 'cash_amount', other: 'bank_amount', amount };
+    }
+
+    function quickPayFullBank() {
+        if (!settlementDue.value) return;
+        const amount = settlementDue.value;
+        quickPay = null;
+        form.bank_amount = amount;
+        form.cash_amount = '0';
+        quickPay = { field: 'bank_amount', other: 'cash_amount', amount };
+    }
+
+    // Loading another cart (switch, add, remove, merge, restore) or a checkout
+    // reset assigns form.lines a new array: whatever is in the payment fields
+    // now belongs to that cart, not to a quick pay on the previous one.
+    // Sync, so it runs before the settlementDue watcher below.
+    watch(
+        () => form.lines,
+        () => {
+            quickPay = null;
+        },
+        { flush: 'sync' },
+    );
+
+    // A manual edit that leaves the tracked state (even if retyped back to the
+    // same value later) ends tracking. The re-sync below writes the new due into
+    // quickPay.amount first, so its own write still matches and is kept.
+    watch(
+        [() => form.cash_amount, () => form.bank_amount],
+        () => {
+            if (!quickPay) return;
+
+            const entered = enteredAmount(form[quickPay.field]);
+            const otherEntered = enteredAmount(form[quickPay.other]);
+
+            if (entered === null || otherEntered === null || !moneyEquals(entered, quickPay.amount) || !moneyEquals(otherEntered, '0.00')) {
+                quickPay = null;
+            }
+        },
+        { flush: 'sync' },
+    );
+
+    function quickPayReset() {
+        quickPay = null;
+        form.cash_amount = '';
+        form.bank_amount = '';
+    }
+
+    watch(settlementDue, (due) => {
+        if (!quickPay) return;
+
+        const entered = enteredAmount(form[quickPay.field]);
+        const otherEntered = enteredAmount(form[quickPay.other]);
+        const untouched = entered !== null && otherEntered !== null && moneyEquals(entered, quickPay.amount) && moneyEquals(otherEntered, '0.00');
+
+        if (!untouched || !due) {
+            quickPay = null;
+
+            return;
+        }
+
+        quickPay.amount = due;
+        form[quickPay.field] = due;
+    });
+
     return {
+        quickPayFullCash,
+        quickPayFullBank,
+        quickPayReset,
         isPanInvoice,
         effectiveVatRate,
+        roundOffEnabled,
+        roundOffPrecision,
         preview,
         totals,
+        totalBeforeRoundOff,
         isRateMissing,
         previewError,
         lineTotal,
