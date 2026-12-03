@@ -1,5 +1,6 @@
 <script setup>
 import { computed } from 'vue';
+import { WandSparkles } from '@lucide/vue';
 import Input from '@/components/ui/Input.vue';
 import InfoTip from '@/components/ui/InfoTip.vue';
 import Label from '@/components/ui/Label.vue';
@@ -53,27 +54,52 @@ function signed(value) {
             <Label :for="id">Round off</Label>
             <InfoTip text="A small + or - amount that rounds the bill total. + adds to the bill, - reduces it." />
         </div>
-        <Input
-            :id="id"
-            :model-value="modelValue"
-            type="text"
-            inputmode="decimal"
-            autocomplete="off"
-            placeholder="0.00"
-            :aria-label="compact ? 'Round off' : undefined"
-            :class="compact ? 'h-7 w-24 px-2 text-sm font-bold' : ''"
-            @update:model-value="(v) => emit('update:modelValue', v)"
-        />
-        <button
-            v-if="showSuggestion"
-            type="button"
-            :class="['self-start font-semibold text-primary hover:underline', compact ? 'mt-0.5 text-[11px]' : 'mt-1 text-xs']"
-            :title="`Round the bill to the nearest ${precision}`"
-            @click="emit('update:modelValue', suggestion)"
-        >
-            <template v-if="compact">Apply {{ signed(suggestion) }}</template>
-            <template v-else>Suggested {{ signed(suggestion) }} &middot; Apply</template>
-        </button>
+        <!-- Compact: a fixed-size icon button beside the input, always
+             rendered (disabled when there is nothing to apply) so applying
+             a suggestion never shifts the totals row. -->
+        <div v-if="compact" class="flex items-center gap-1">
+            <Input
+                :id="id"
+                :model-value="modelValue"
+                type="text"
+                inputmode="decimal"
+                autocomplete="off"
+                placeholder="0.00"
+                aria-label="Round off"
+                class="h-7 w-24 px-2 text-sm font-bold"
+                @update:model-value="(v) => emit('update:modelValue', v)"
+            />
+            <button
+                type="button"
+                class="flex size-7 shrink-0 items-center justify-center border-[1.5px] border-border text-primary hover:bg-primary-tint disabled:cursor-not-allowed disabled:text-text-muted disabled:opacity-50 disabled:hover:bg-transparent"
+                :disabled="!showSuggestion"
+                :title="showSuggestion ? `Auto round off: ${signed(suggestion)} (nearest ${precision})` : 'Already rounded'"
+                :aria-label="showSuggestion ? `Auto round off ${signed(suggestion)}` : 'Auto round off (already rounded)'"
+                @click="emit('update:modelValue', suggestion)"
+            >
+                <WandSparkles class="size-3.5" />
+            </button>
+        </div>
+        <template v-else>
+            <Input
+                :id="id"
+                :model-value="modelValue"
+                type="text"
+                inputmode="decimal"
+                autocomplete="off"
+                placeholder="0.00"
+                @update:model-value="(v) => emit('update:modelValue', v)"
+            />
+            <button
+                v-if="showSuggestion"
+                type="button"
+                class="mt-1 self-start text-xs font-semibold text-primary hover:underline"
+                :title="`Round the bill to the nearest ${precision}`"
+                @click="emit('update:modelValue', suggestion)"
+            >
+                Suggested {{ signed(suggestion) }} &middot; Apply
+            </button>
+        </template>
         <p v-if="error" :class="['text-danger', compact ? 'mt-0.5 text-xs' : 'mt-1 text-sm']">{{ error }}</p>
     </div>
 </template>
