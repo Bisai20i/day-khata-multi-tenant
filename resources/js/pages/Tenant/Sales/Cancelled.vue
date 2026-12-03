@@ -1,12 +1,14 @@
 <script setup>
-import { computed, reactive, ref } from 'vue';
+import { computed, h, onMounted, reactive, ref } from 'vue';
 import { Link, router } from '@inertiajs/vue3';
-import { ArrowLeft, Search, SlidersHorizontal, X } from '@lucide/vue';
+import { ArrowLeft, Eye, Search, SlidersHorizontal, X } from '@lucide/vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import Card from '@/components/ui/Card.vue';
 import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
 import DataTable from '@/components/ui/DataTable.vue';
+import Tooltip from '@/components/ui/Tooltip.vue';
+import SaleViewModal from '@/components/sales/SaleViewModal.vue';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import NepaliDateInput from '@/components/ui/NepaliDateInput.vue';
 import Combobox from '@/components/ui/Combobox.vue';
@@ -96,6 +98,16 @@ const activeFilterChips = computed(() => {
 
 const hasActiveFilters = computed(() => activeFilterChips.value.length > 0);
 
+const viewingSale = ref(null);
+
+// ?view=<id> (from the show route's redirect) auto-opens the details.
+onMounted(() => {
+    const viewId = new URLSearchParams(window.location.search).get('view');
+    if (viewId) {
+        viewingSale.value = props.sales.data.find((row) => row.id === Number(viewId)) ?? null;
+    }
+});
+
 const columns = [
     {
         id: 'date',
@@ -139,6 +151,24 @@ const columns = [
         header: 'Reason',
         numeric: false,
         cell: ({ row }) => row.original.cancel_reason || '-',
+    },
+    {
+        id: 'actions',
+        header: 'Actions',
+        numeric: false,
+        cell: ({ row }) =>
+            h(Tooltip, { label: 'View sale' }, () =>
+                h(
+                    'button',
+                    {
+                        type: 'button',
+                        class: 'flex h-[26px] w-[26px] items-center justify-center bg-bg-subtle text-text-faint transition-colors duration-150 hover:bg-primary-tint hover:text-primary',
+                        'aria-label': 'View sale',
+                        onClick: () => (viewingSale.value = row.original),
+                    },
+                    [h(Eye, { class: 'h-[13px] w-[13px]' })],
+                ),
+            ),
     },
 ];
 </script>
@@ -246,5 +276,7 @@ const columns = [
                 <span v-else aria-disabled="true" class="inline-flex cursor-not-allowed items-center border-[1.5px] border-border bg-white px-3 py-1.5 text-xs font-semibold text-text-faint opacity-40">Next</span>
             </nav>
         </Card>
+
+        <SaleViewModal :open="!!viewingSale" :sale="viewingSale" @update:open="(value) => !value && (viewingSale = null)" />
     </div>
 </template>

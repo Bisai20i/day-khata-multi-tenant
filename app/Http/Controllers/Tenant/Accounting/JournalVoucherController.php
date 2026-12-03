@@ -80,6 +80,12 @@ class JournalVoucherController extends Controller
             // cash/bank voucher pickers; store() and storeCashBank() refuse
             // them anyway (BranchAccounts).
             'accounts' => BranchAccounts::exclude(Account::query())->orderBy('name')->get(['id', 'code', 'name']),
+            // Cash/bank vouchers do not offer every account (legacy parity):
+            // the counter side is a customer/supplier account, the bank leg
+            // a bank account, and a contra moves between cash and banks.
+            'partyAccounts' => $this->cashBankCounterAccountQuery()->orderBy('name')->get(['id', 'code', 'name']),
+            'bankAccounts' => Account::bankAccountQuery()->orderBy('name')->get(['id', 'code', 'name']),
+            'contraAccounts' => $this->contraAccountQuery()->orderBy('name')->get(['id', 'code', 'name']),
             // The one closed year currently reopened for correction, if
             // any - lets Create.vue offer it as the only non-current
             // fiscal-year option, per the locked design decision (see
@@ -95,6 +101,33 @@ class JournalVoucherController extends Controller
             // per-line override, and the cash/bank voucher's single project.
             'projects' => Project::query()->active()->orderBy('name')->get(['id', 'code', 'name']),
         ]);
+    }
+
+    /**
+     * Accounts a Cash/Bank Receipt or Payment may name on its "received
+     * from" / "paid to" side: Sundry Debtors and Sundry Creditors accounts
+     * only, never the Cash-In-Hand account itself (AS1) - the legacy rule.
+     *
+     * @return Builder<Account>
+     */
+    private function cashBankCounterAccountQuery(): Builder
+    {
+        return BranchAccounts::exclude(Account::query())
+            ->whereHas('subgroup', fn (Builder $subgroup) => $subgroup->whereIn('name', ['Sundry Debtors', 'Sundry Creditors']))
+            ->where(fn (Builder $query) => $query->whereNull('code')->orWhere('code', '!=', 'AS1'));
+    }
+
+    /**
+     * Accounts a Contra may move money between: Cash-In-Hand (AS1) and the
+     * bank accounts - the cash/bank accounts the form describes.
+     *
+     * @return Builder<Account>
+     */
+    private function contraAccountQuery(): Builder
+    {
+        return Account::query()->where(fn (Builder $query) => $query
+            ->whereIn('id', Account::bankAccountQuery()->select('accounts.id'))
+            ->orWhere('code', 'AS1'));
     }
 
     /**
@@ -414,6 +447,8 @@ class JournalVoucherController extends Controller
             'lines.*.narration' => ['nullable', 'string', 'max:255'],
         ]);
 
+        $this->assertAccountsAllowedForType($data);
+
         try {
             $accountIds = [
                 $data['bank_account_id'] ?? null,
@@ -439,6 +474,46 @@ class JournalVoucherController extends Controller
         return redirect()->route('tenant.journal-vouchers.index')
             ->with('status', 'Voucher posted.')
             ->with('created', $this->createdPayload($voucher));
+    }
+
+    /**
+     * Enforces which ledger accounts each cash/bank voucher type may use, so
+     * a crafted request cannot post what the form would never offer.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function assertAccountsAllowedForType(array $data): void
+    {
+        $type = VoucherType::from($data['voucher_type']);
+        $errors = [];
+
+        if ($type === VoucherType::Contra) {
+            $allowed = $this->contraAccountQuery()->pluck('id')->all();
+
+            foreach (['from_account_id', 'to_account_id'] as $field) {
+                if (isset($data[$field]) && ! in_array((int) $data[$field], $allowed, true)) {
+                    $errors[$field] = 'A contra can only move money between cash and bank accounts.';
+                }
+            }
+        } else {
+            if (in_array($type, [VoucherType::BankReceipt, VoucherType::BankPayment], true)
+                && isset($data['bank_account_id'])
+                && ! Account::bankAccountQuery()->whereKey($data['bank_account_id'])->exists()) {
+                $errors['bank_account_id'] = 'Choose a bank account.';
+            }
+
+            $allowed = $this->cashBankCounterAccountQuery()->pluck('id')->all();
+
+            foreach ($data['lines'] ?? [] as $index => $line) {
+                if (! in_array((int) $line['account_id'], $allowed, true)) {
+                    $errors["lines.{$index}.account_id"] = 'Only customer or supplier (Sundry Debtors / Sundry Creditors) accounts can be used on a cash or bank voucher.';
+                }
+            }
+        }
+
+        if ($errors !== []) {
+            throw ValidationException::withMessages($errors);
+        }
     }
 
     /**

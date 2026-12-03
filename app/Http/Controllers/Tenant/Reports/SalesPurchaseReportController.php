@@ -577,7 +577,7 @@ class SalesPurchaseReportController extends Controller
     private function purchaseVatBookRows(string $from, string $to, ?int $storeId, BranchFilter $branchFilter): Collection
     {
         $issued = Purchase::query()
-            ->with(['supplier:id,name,tpin', 'lines.account.group'])
+            ->with(['supplier:id,name,tpin', 'lines.account.group', 'lines.account.subgroup.accountGroup'])
             ->whereIn('status', ['posted', 'cancelled'])
             ->whereDate('date', '>=', $from)
             ->whereDate('date', '<=', $to)
@@ -588,7 +588,7 @@ class SalesPurchaseReportController extends Controller
             ->get()
             ->map(fn (Purchase $purchase) => $this->withBranch($this->purchaseVatRow($purchase, $purchase->date->toDateString(), 'issued'), $purchase, $branchFilter));
 
-        $cancelled = $this->cancelledInPeriod(Purchase::query()->with(['supplier:id,name,tpin', 'lines.account.group']), $from, $to)
+        $cancelled = $this->cancelledInPeriod(Purchase::query()->with(['supplier:id,name,tpin', 'lines.account.group', 'lines.account.subgroup.accountGroup']), $from, $to)
             ->when($storeId, fn (Builder $query) => $query->where('store_id', $storeId))
             ->tap(fn (Builder $query) => $branchFilter->applyToDocuments($query, 'purchases.branch_id'))
             ->get()
@@ -663,21 +663,19 @@ class SalesPurchaseReportController extends Controller
      * The portion of this purchase's input VAT that belongs to a line whose
      * resolved account (PurchaseLine::account(), the account the line
      * actually debited at posting - not the item's current, possibly
-     * re-pointed, account_id) sits under the "Fixed Assets" account group.
-     * Reuses the exact classification FixedAsset::post() relies on when it
-     * files every registered asset's own ledger account directly under that
-     * group (see that method's docblock: "no subgroup - that group has
-     * none").
+     * re-pointed, account_id) sits under the "Fixed Assets" account group,
+     * either directly (as FixedAsset::post() files every registered asset's
+     * own ledger) or through a user-created subgroup of that group.
      */
     private function fixedAssetVatAmount(Purchase $purchase): Money
     {
         $lines = $purchase->relationLoaded('lines')
             ? $purchase->lines
-            : $purchase->lines()->with('account.group')->get();
+            : $purchase->lines()->with(['account.group', 'account.subgroup.accountGroup'])->get();
 
         return Money::sum(
             $lines
-                ->filter(fn (PurchaseLine $line) => $line->account?->group?->name === 'Fixed Assets')
+                ->filter(fn (PurchaseLine $line) => ($line->account?->group ?? $line->account?->subgroup?->accountGroup)?->name === 'Fixed Assets')
                 ->map(fn (PurchaseLine $line) => Money::of($line->vat_amount))
         );
     }

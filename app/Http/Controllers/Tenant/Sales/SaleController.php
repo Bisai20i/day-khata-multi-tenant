@@ -152,7 +152,8 @@ class SaleController extends Controller
     /**
      * Read-only "Cancelled Sales List": the bills the normal list hides.
      * Same filters as index() (date range, customer, invoice number), newest
-     * cancellation first. Lean payload - no pickers, no lines.
+     * cancellation first. No pickers; rows carry what SaleViewModal renders
+     * (same relations as index()) so the View button opens without a fetch.
      */
     public function cancelled(Request $request): Response
     {
@@ -162,12 +163,21 @@ class SaleController extends Controller
             ->reorder()
             ->orderByDesc('cancelled_at')
             ->orderByDesc('id')
-            ->with(['customer:id,name', 'canceller:id,name'])
-            ->when(BranchListFilter::columnVisible($request), fn ($query) => $query->with('branch:id,name,code'))
-            ->paginate(25, [
-                'id', 'date', 'invoice_number', 'customer_id', 'total', 'status', 'branch_id',
-                'cancelled_at', 'cancelled_by', 'cancel_reason',
+            ->with([
+                'customer:id,name,tpin,mobile_no,address',
+                'canceller:id,name',
+                'agent:id,name',
+                'store:id,name',
+                'bankAccount:id,name',
+                'tdsAccount:id,name',
+                'creator:id,name',
+                'fiscalYear:id,name',
+                'project:id,code,name',
+                'lines.item:id,name,code,unit,hs_code',
+                'lines.itemUnit:id,name',
             ])
+            ->when(BranchListFilter::columnVisible($request), fn ($query) => $query->with('branch:id,name,code'))
+            ->paginate(25)
             ->withQueryString();
 
         return Inertia::render('Tenant/Sales/Cancelled', [
@@ -668,6 +678,7 @@ class SaleController extends Controller
         if ($sale->status === 'cancelled') {
             return redirect()->route('tenant.sales.cancelled', [
                 'search' => $sale->invoice_number,
+                'view' => $sale->id,
             ]);
         }
 

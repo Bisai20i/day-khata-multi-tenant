@@ -332,6 +332,7 @@ class Account extends Model
                 'Reserve Surplus',
             ]))
             ->whereDoesntHave('group', fn (Builder $gq) => $gq->where('name', 'Fixed Assets'))
+            ->whereDoesntHave('subgroup.accountGroup', fn (Builder $gq) => $gq->where('name', 'Fixed Assets'))
             ->where(fn (Builder $q) => $q->whereNull('code')->orWhereNotIn('code', [
                 ...BranchAccounts::CONTROL_CODES,
                 ...HrAccounts::CONTROL_CODES,

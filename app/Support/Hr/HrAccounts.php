@@ -168,6 +168,7 @@ class HrAccounts
                 'AS11', 'AS12', 'AS13', 'AS14', 'ASA23', 'AS31',
             ]))
             ->whereDoesntHave('group', fn (Builder $group) => $group->where('name', 'Fixed Assets'))
+            ->whereDoesntHave('subgroup.accountGroup', fn (Builder $group) => $group->where('name', 'Fixed Assets'))
             ->whereDoesntHave('subgroup', fn (Builder $subgroup) => $subgroup->whereIn('name', [
                 ...SaleController::PARTY_SUBGROUPS,
                 'Stock',

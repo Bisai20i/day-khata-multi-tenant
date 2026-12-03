@@ -69,6 +69,9 @@ class StockAdjustmentController extends Controller
         // the same queries and payload as before.
         return Inertia::render('Tenant/Inventory/StockAdjustments/Index', [
             'stockAdjustments' => BranchListFilter::apply(StockAdjustment::query(), $request)
+                // Opening-stock import batches have their own page and list
+                // (openingStockIndex()); they are not stock adjustments here.
+                ->where('is_opening_import', false)
                 // lines.itemUnit (item 7): the alternate unit a line was
                 // entered in, if any - the list shows the quantity as
                 // entered, not silently in base units.
@@ -94,6 +97,32 @@ class StockAdjustmentController extends Controller
             // rationale - the one closed year currently reopened for
             // correction, if any.
             'correctionFiscalYear' => FiscalYear::openForCorrection()?->only(['id', 'name', 'reopen_reason']),
+        ]);
+    }
+
+    /**
+     * Opening stock import page: its own list of imported opening batches,
+     * separate from stock adjustments, with the import modal.
+     */
+    public function openingStockIndex(Request $request): Response
+    {
+        $currentYear = FiscalYear::where('status', FiscalYearStatus::Open)->first();
+
+        $from = $request->string('from')->toString() ?: $currentYear?->start_date?->toDateString();
+        $to = $request->string('to')->toString() ?: $currentYear?->end_date?->toDateString();
+
+        return Inertia::render('Tenant/Inventory/OpeningStock/Index', [
+            'openingBatches' => BranchListFilter::apply(StockAdjustment::query(), $request)
+                ->where('is_opening_import', true)
+                ->with(['lines.item:id,name,unit', 'lines.itemUnit:id,name'])
+                ->when(BranchListFilter::columnVisible($request), fn ($query) => $query->with('branch:id,name,code'))
+                ->when($from !== null && $from !== '', fn ($query) => $query->whereDate('date', '>=', $from))
+                ->when($to !== null && $to !== '', fn ($query) => $query->whereDate('date', '<=', $to))
+                ->orderByDesc('date')
+                ->orderByDesc('id')
+                ->get(),
+            'filters' => ['from' => $from, 'to' => $to],
+            'stores' => BranchStoreOptions::apply(Store::where('is_active', true), $request)->orderBy('name')->get(),
             // Warns before a re-import, which replaces the existing batch
             // rather than adding to it (see importOpeningStock()). A batch
             // only replaces its own branch's (plan 12, BR08), so the warning
@@ -183,6 +212,7 @@ class StockAdjustmentController extends Controller
      */
     private function redirectToIndexShowing(StockAdjustment $adjustment): RedirectResponse
     {
+        $routeName = $adjustment->is_opening_import ? 'tenant.opening-stock.index' : 'tenant.stock-adjustments.index';
         $currentYear = FiscalYear::where('status', FiscalYearStatus::Open)->first();
         $adjustmentDate = $adjustment->date->toDateString();
         $from = $currentYear?->start_date?->toDateString();
@@ -191,10 +221,10 @@ class StockAdjustmentController extends Controller
         if ($from === null || $to === null || $adjustmentDate < $from || $adjustmentDate > $to) {
             $query = ['from' => $from === null ? $adjustmentDate : min($from, $adjustmentDate), 'to' => $to === null ? $adjustmentDate : max($to, $adjustmentDate)];
 
-            return redirect()->route('tenant.stock-adjustments.index', $query);
+            return redirect()->route($routeName, $query);
         }
 
-        return redirect()->route('tenant.stock-adjustments.index');
+        return redirect()->route($routeName);
     }
 
     public function cancel(Request $request, StockAdjustment $stock_adjustment): RedirectResponse
@@ -395,7 +425,7 @@ class StockAdjustmentController extends Controller
         // No `status` flash here: the page toasts every status as a success,
         // and the import panel already shows the failure and its rows.
         if ($skipped !== [] || $lines === []) {
-            return redirect()->route('tenant.stock-adjustments.index')
+            return redirect()->route('tenant.opening-stock.index')
                 ->with('importResult', ['imported' => 0, 'skipped' => $skipped, 'replaced' => null]);
         }
 
@@ -420,7 +450,7 @@ class StockAdjustmentController extends Controller
             $status .= " The previous opening stock import (#{$replaced->id}) was cancelled and replaced.";
         }
 
-        return redirect()->route('tenant.stock-adjustments.index')
+        return redirect()->route('tenant.opening-stock.index')
             ->with('status', $status)
             ->with('importResult', ['imported' => $imported, 'skipped' => $skipped, 'replaced' => $replaced?->id]);
     }

@@ -501,7 +501,7 @@ test('an authenticated user can post a capital purchase through the store route'
     $tenant->run(function () use (&$accountId) {
         User::factory()->create(['email' => 'owner@example.com']);
         capitalPurchaseOpenFiscalYear();
-        $accountId = Account::factory()->create()->id;
+        $accountId = Account::where('code', 'EXE31')->firstOrFail()->id;
     });
 
     loginCapitalPurchaseTestUser($domain);
@@ -534,7 +534,7 @@ test('the store route refuses a duplicate supplier bill number with a field erro
     $tenant->run(function () use (&$accountId, &$supplierId) {
         $actor = User::factory()->create(['email' => 'owner@example.com']);
         capitalPurchaseOpenFiscalYear();
-        $accountId = Account::factory()->create()->id;
+        $accountId = Account::where('code', 'EXE31')->firstOrFail()->id;
         $supplierId = Supplier::factory()->create()->id;
 
         CapitalPurchase::post(
@@ -570,7 +570,7 @@ test('the store route refuses a payload whose expected total does not match', fu
     $tenant->run(function () use (&$accountId) {
         User::factory()->create(['email' => 'owner@example.com']);
         capitalPurchaseOpenFiscalYear();
-        $accountId = Account::factory()->create()->id;
+        $accountId = Account::where('code', 'EXE31')->firstOrFail()->id;
     });
 
     loginCapitalPurchaseTestUser($domain);

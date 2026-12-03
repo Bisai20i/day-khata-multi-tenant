@@ -621,7 +621,7 @@ function moreActionsFor(item) {
                         tone="neutral"
                         type="button"
                         :as="Link"
-                        href="/stock-adjustments?import=true"
+                        href="/opening-stock"
                     >
                         <Upload class="size-4" />
                         Import opening stock

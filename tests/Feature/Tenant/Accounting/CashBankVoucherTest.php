@@ -3,6 +3,7 @@
 use App\Enums\FiscalYearStatus;
 use App\Enums\VoucherType;
 use App\Models\Account;
+use App\Models\Customer;
 use App\Models\FiscalYear;
 use App\Models\JournalVoucher;
 use App\Models\PrintLog;
@@ -247,7 +248,7 @@ test('posting a cash/bank voucher over HTTP requires an account line and rejects
     $tenant->run(function () use (&$salesId) {
         User::factory()->create(['email' => 'owner@example.com', 'role_id' => Role::where('slug', 'admin')->value('id')]);
         FiscalYear::create(['name' => 'FY1', 'start_date' => '2026-01-01', 'end_date' => '2026-12-31', 'status' => FiscalYearStatus::Open]);
-        $salesId = Account::where('code', 'INI20')->value('id');
+        $salesId = Customer::factory()->create()->account_id;
     });
 
     test()->post("http://{$domain}/login", ['email' => 'owner@example.com', 'password' => 'password']);

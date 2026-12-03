@@ -22,6 +22,9 @@ const props = defineProps({
     precision: { type: String, default: '1' },
     error: { type: String, default: '' },
     id: { type: String, default: 'round_off' },
+    // Compact: no label row and a short input, for sitting inside a totals
+    // table cell whose column header already says "Round off".
+    compact: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(['update:modelValue']);
@@ -46,7 +49,7 @@ function signed(value) {
 
 <template>
     <div class="flex flex-col">
-        <div class="mb-1 flex items-center gap-1">
+        <div v-if="!compact" class="mb-1 flex items-center gap-1">
             <Label :for="id">Round off</Label>
             <InfoTip text="A small + or - amount that rounds the bill total. + adds to the bill, - reduces it." />
         </div>
@@ -57,17 +60,20 @@ function signed(value) {
             inputmode="decimal"
             autocomplete="off"
             placeholder="0.00"
+            :aria-label="compact ? 'Round off' : undefined"
+            :class="compact ? 'h-7 w-24 px-2 text-sm font-bold' : ''"
             @update:model-value="(v) => emit('update:modelValue', v)"
         />
         <button
             v-if="showSuggestion"
             type="button"
-            class="mt-1 self-start text-xs font-semibold text-primary hover:underline"
+            :class="['self-start font-semibold text-primary hover:underline', compact ? 'mt-0.5 text-[11px]' : 'mt-1 text-xs']"
             :title="`Round the bill to the nearest ${precision}`"
             @click="emit('update:modelValue', suggestion)"
         >
-            Suggested {{ signed(suggestion) }} &middot; Apply
+            <template v-if="compact">Apply {{ signed(suggestion) }}</template>
+            <template v-else>Suggested {{ signed(suggestion) }} &middot; Apply</template>
         </button>
-        <p v-if="error" class="mt-1 text-sm text-danger">{{ error }}</p>
+        <p v-if="error" :class="['text-danger', compact ? 'mt-0.5 text-xs' : 'mt-1 text-sm']">{{ error }}</p>
     </div>
 </template>

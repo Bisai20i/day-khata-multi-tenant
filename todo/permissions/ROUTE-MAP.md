@@ -294,6 +294,7 @@ Decisions and justifications:
 | tenant.stock-adjustments.print | GET /stock-adjustments/{stock_adjustment}/print | StockAdjustmentController@print | any auth | stock_adjustments.print |
 | tenant.stock-adjustments.opening-stock.template | GET /stock-adjustments/opening-stock/template | StockAdjustmentController@openingStockTemplate | any auth | opening_stock.import |
 | tenant.stock-adjustments.opening-stock.import | POST /stock-adjustments/opening-stock/import | StockAdjustmentController@importOpeningStock | any auth | opening_stock.import |
+| tenant.opening-stock.index | GET /opening-stock | StockAdjustmentController@openingStockIndex | any auth | opening_stock.import |
 
 ### routes/tenant-stock-transfers.php (5)
 

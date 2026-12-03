@@ -30,6 +30,7 @@ use App\Support\NepaliCalendar;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response as HttpResponse;
@@ -44,6 +45,17 @@ use Maatwebsite\Excel\Facades\Excel;
 
 class CapitalPurchaseController extends Controller
 {
+    /**
+     * Ledgers never offered on a capital & service line even though they sit
+     * under Fixed Assets or Expenses: every system ledger (Accumulated
+     * Depreciation, the stock/trading, depreciation, commission,
+     * manufacturing and payroll ledgers its own modules post to) plus EXE81
+     * Purchase Return, a trading contra of Purchases.
+     *
+     * @var list<string>
+     */
+    private const EXCLUDED_LINE_ACCOUNT_CODES = [...Account::SYSTEM_CODES, 'EXE81'];
+
     public function index(Request $request): Response
     {
         // Branches (plan 12, BR12): the list follows the top-bar switcher and
@@ -84,9 +96,8 @@ class CapitalPurchaseController extends Controller
                 )->toString(),
             ],
             'suppliers' => Supplier::query()->withCombinedFlag(['id', 'name', 'tpin'])->orderBy('name')->get(),
-            // The inter-branch control accounts are posted only by the system
-            // (BranchAccounts), so the pickers never offer them.
-            'accounts' => BranchAccounts::exclude(Account::query())->orderBy('name')->get(['id', 'code', 'name']),
+            // Line ledger picker: Fixed Assets and Expenses ledgers only.
+            'accounts' => $this->lineAccountQuery()->orderBy('name')->get(['id', 'code', 'name']),
             // Bank pickers (create form + settlement modal): bank ledgers only.
             'bankAccounts' => Account::bankAccountQuery()->orderBy('name')->get(['id', 'code', 'name']),
             // Mirrors the capital_purchases.cancel route gate so the page
@@ -196,7 +207,7 @@ class CapitalPurchaseController extends Controller
             }],
             'expected_total' => ['nullable', 'string'],
             'lines' => ['required', 'array', 'min:1'],
-            'lines.*.account_id' => ['required', 'exists:accounts,id', BranchAccounts::notControlAccountRule()],
+            'lines.*.account_id' => ['required', 'integer', Rule::in($this->lineAccountQuery()->pluck('id')->all())],
             'lines.*.amount' => ['required', 'numeric', 'min:0.01', 'decimal:0,2'],
             'lines.*.vatable' => ['nullable', 'boolean'],
             'lines.*.narration' => ['nullable', 'string', 'max:255'],
@@ -218,6 +229,7 @@ class CapitalPurchaseController extends Controller
         // rule catches the ordinary case with a field-level message before the
         // form is even submitted twice.
         $this->assertBillNumberIsNew($data);
+        $this->assertAssetLinesAreComplete($data);
 
         try {
             $capitalPurchase = CapitalPurchase::post($data, $data['lines'], $request->user());
@@ -353,6 +365,31 @@ class CapitalPurchaseController extends Controller
     }
 
     /**
+     * Ledgers a capital & service line may post to: accounts filed under the
+     * Fixed Assets group, or under any group of the Expenses head (directly
+     * or through a subgroup). Never the inter-branch control accounts, which
+     * only the system posts (BranchAccounts), nor any other system ledger
+     * (EXCLUDED_LINE_ACCOUNT_CODES). The create form's picker and
+     * the store() validation both read this, so they cannot drift apart.
+     *
+     * @return Builder<Account>
+     */
+    private function lineAccountQuery(): Builder
+    {
+        $fixedAssetsOrExpenses = fn (Builder $group) => $group
+            ->where('name', 'Fixed Assets')
+            ->orWhereHas('accountHead', fn (Builder $head) => $head->where('name', 'Expenses'));
+
+        return BranchAccounts::exclude(Account::query())
+            ->where(fn (Builder $query) => $query
+                ->whereHas('group', $fixedAssetsOrExpenses)
+                ->orWhereHas('subgroup.accountGroup', $fixedAssetsOrExpenses))
+            ->where(fn (Builder $query) => $query
+                ->whereNull('code')
+                ->orWhereNotIn('code', self::EXCLUDED_LINE_ACCOUNT_CODES));
+    }
+
+    /**
      * Active stores for the create form. A multi-branch company also gets
      * each store's branch_id, so the form offers only the chosen branch's
      * stores (plan 12, section 5.5), and a branch-restricted user only sees
@@ -369,6 +406,47 @@ class CapitalPurchaseController extends Controller
         return BranchStoreOptions::apply(Store::where('is_active', true), $request)
             ->orderBy('name')
             ->get(BranchStoreOptions::columns($request, ['id', 'name']));
+    }
+
+    /**
+     * A capital line ticked "register as a fixed asset" needs its asset name
+     * and depreciation details: CapitalPurchase::createAssetForLine() builds
+     * the FixedAsset from them inside the posting transaction, where a missing
+     * one would fail as a server error instead of a field error. The model
+     * ignores create_asset on a service bill, so those lines are skipped.
+     *
+     * @param  array{type: string, lines: list<array<string, mixed>>}  $data
+     */
+    private function assertAssetLinesAreComplete(array $data): void
+    {
+        if ($data['type'] !== 'capital') {
+            return;
+        }
+
+        $requiredFields = [
+            'asset_name' => 'An asset name is required to register this line as a fixed asset.',
+            'depreciation_category' => 'Choose a depreciation category for this asset.',
+            'depreciation_method' => 'Choose a depreciation method for this asset.',
+            'depreciation_rate' => 'Enter a depreciation rate for this asset.',
+        ];
+
+        $errors = [];
+
+        foreach ($data['lines'] as $index => $line) {
+            if (! filter_var($line['create_asset'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+                continue;
+            }
+
+            foreach ($requiredFields as $field => $message) {
+                if (($line[$field] ?? null) === null || trim((string) $line[$field]) === '') {
+                    $errors["lines.{$index}.{$field}"] = $message;
+                }
+            }
+        }
+
+        if ($errors !== []) {
+            throw ValidationException::withMessages($errors);
+        }
     }
 
     public function cancel(Request $request, CapitalPurchase $capitalPurchase): RedirectResponse

@@ -4,6 +4,7 @@ use App\Enums\FiscalYearStatus;
 use App\Enums\VoucherType;
 use App\Exports\JournalVoucherListExport;
 use App\Models\Account;
+use App\Models\Customer;
 use App\Models\FiscalYear;
 use App\Models\JournalVoucher;
 use App\Models\Role;
@@ -42,6 +43,7 @@ function provisionJournalVoucherListTenant(string $domain): array
         $accounts = [
             'cash' => Account::where('code', 'AS1')->value('id'),
             'sales' => Account::where('code', 'INI20')->value('id'),
+            'customer' => Customer::factory()->create()->account_id,
         ];
 
         foreach ([['2026-06-01', 'Office rent', 500], ['2026-06-05', 'Bank interest', 75]] as [$date, $narration, $amount]) {
@@ -190,7 +192,7 @@ test('posting a journal or cash/bank voucher flashes the created voucher and its
         'voucher_type' => 'cash_receipt',
         'date' => '2026-06-11',
         'narration' => 'Sold old boxes',
-        'lines' => [['account_id' => $accounts['sales'], 'amount' => 15]],
+        'lines' => [['account_id' => $accounts['customer'], 'amount' => 15]],
     ])->assertRedirect();
 
     $cashReceiptId = null;

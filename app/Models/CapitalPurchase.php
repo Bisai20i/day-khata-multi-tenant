@@ -546,9 +546,13 @@ class CapitalPurchase extends Model
      */
     private static function createAssetForLine(array $line, JournalVoucher $voucher, array $data, User $actor): FixedAsset
     {
-        $account = Account::with('group')->findOrFail($line['account_id']);
+        $account = Account::with(['group', 'subgroup.accountGroup'])->findOrFail($line['account_id']);
 
-        if (($account->group?->name ?? null) !== 'Fixed Assets') {
+        // An account is filed either directly under a group or under one of
+        // its subgroups, so a ledger in a Fixed Assets subgroup counts too.
+        $group = $account->group ?? $account->subgroup?->accountGroup;
+
+        if (($group?->name ?? null) !== 'Fixed Assets') {
             throw new InvalidArgumentException(
                 "Cannot create a fixed asset from account \"{$account->name}\": it is not filed under Fixed Assets."
             );

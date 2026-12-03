@@ -17,10 +17,11 @@ import { isZeroMoney, parseMoney, sumMoney } from '@/lib/money';
 import { todayInKathmandu } from '@/lib/format';
 
 const props = defineProps({
-    accounts: {
-        type: Array,
-        default: () => [],
-    },
+    // Legacy parity: a cash/bank receipt or payment names customer/supplier
+    // accounts only, the bank leg is a bank account, a contra is cash <-> bank.
+    partyAccounts: { type: Array, default: () => [] },
+    bankAccounts: { type: Array, default: () => [] },
+    contraAccounts: { type: Array, default: () => [] },
     // Branch picker (BranchFormOptions::props()): the voucher's branch; every
     // line follows it.
     branchOptions: { type: Array, default: () => [] },
@@ -41,12 +42,16 @@ const { branchId, showPicker, withBranch } = useBranchField(
     () => props.defaultBranchId,
 );
 
-const accountOptions = computed(() =>
-    props.accounts.map((account) => ({
+function toOptions(accounts) {
+    return accounts.map((account) => ({
         value: account.id,
         label: account.code ? `${account.code} - ${account.name}` : account.name,
-    })),
-);
+    }));
+}
+
+const partyOptions = computed(() => toOptions(props.partyAccounts));
+const bankOptions = computed(() => toOptions(props.bankAccounts));
+const contraOptions = computed(() => toOptions(props.contraAccounts));
 
 // reka-ui's Select cannot hold an empty value, so "no project" is a
 // sentinel option, stored back as null. Every line of the voucher, the
@@ -272,12 +277,12 @@ function submit(print = false) {
             <div v-if="isContra" class="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div>
                     <Label class="mb-1">From account <span class="text-danger" aria-hidden="true">*</span></Label>
-                    <Combobox v-model="form.from_account_id" :options="accountOptions" placeholder="Money moves from" />
+                    <Combobox v-model="form.from_account_id" :options="contraOptions" placeholder="Money moves from" />
                     <p v-if="form.errors.from_account_id" class="mt-1 text-sm text-danger">{{ form.errors.from_account_id }}</p>
                 </div>
                 <div>
                     <Label class="mb-1">To account <span class="text-danger" aria-hidden="true">*</span></Label>
-                    <Combobox v-model="form.to_account_id" :options="accountOptions" placeholder="Money moves to" />
+                    <Combobox v-model="form.to_account_id" :options="contraOptions" placeholder="Money moves to" />
                     <p v-if="form.errors.to_account_id" class="mt-1 text-sm text-danger">{{ form.errors.to_account_id }}</p>
                 </div>
                 <div>
@@ -290,7 +295,7 @@ function submit(print = false) {
             <template v-else>
                 <div v-if="isBank" class="mb-4 sm:w-1/2">
                     <Label class="mb-1">{{ cashOrBankLabel }} <span class="text-danger" aria-hidden="true">*</span></Label>
-                    <Combobox v-model="form.bank_account_id" :options="accountOptions" placeholder="Select bank account" />
+                    <Combobox v-model="form.bank_account_id" :options="bankOptions" placeholder="Select bank account" />
                     <p v-if="form.errors.bank_account_id" class="mt-1 text-sm text-danger">{{ form.errors.bank_account_id }}</p>
                 </div>
 
@@ -305,8 +310,8 @@ function submit(print = false) {
                     <div>
                         <Combobox
                             :model-value="line.account_id"
-                            :options="accountOptions"
-                            placeholder="Select account"
+                            :options="partyOptions"
+                            placeholder="Select customer / supplier account"
                             @update:model-value="(v) => (line.account_id = v)"
                         />
                         <p v-if="form.errors[`lines.${index}.account_id`]" class="mt-1 text-xs text-danger">

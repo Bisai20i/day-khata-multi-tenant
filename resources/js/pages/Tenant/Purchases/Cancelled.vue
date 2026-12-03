@@ -1,7 +1,7 @@
 <script setup>
-import { computed, reactive, ref } from 'vue';
+import { computed, h, onMounted, reactive, ref } from 'vue';
 import { Link, router } from '@inertiajs/vue3';
-import { ArrowLeft, Search, SlidersHorizontal, X } from '@lucide/vue';
+import { ArrowLeft, Eye, Search, SlidersHorizontal, X } from '@lucide/vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useLayoutChrome } from '@/composables/useLayoutChrome';
 import Card from '@/components/ui/Card.vue';
@@ -9,6 +9,8 @@ import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import DataTable from '@/components/ui/DataTable.vue';
+import Tooltip from '@/components/ui/Tooltip.vue';
+import PurchaseViewModal from '@/components/purchases/PurchaseViewModal.vue';
 import NepaliDateInput from '@/components/ui/NepaliDateInput.vue';
 import Combobox from '@/components/ui/Combobox.vue';
 import Label from '@/components/ui/Label.vue';
@@ -98,6 +100,16 @@ function clearFilters() {
 
 // Amounts are the stored server values run through the shared Indian-grouping
 // formatter, never a client recomputation (CONTRACTS C8).
+const viewingPurchase = ref(null);
+
+// ?view=<id> (from the show route's redirect) auto-opens the details.
+onMounted(() => {
+    const viewId = new URLSearchParams(window.location.search).get('view');
+    if (viewId) {
+        viewingPurchase.value = props.purchases.data.find((row) => row.id === Number(viewId)) ?? null;
+    }
+});
+
 const columns = [
     {
         id: 'date',
@@ -141,6 +153,24 @@ const columns = [
         header: 'Reason',
         numeric: false,
         cell: ({ row }) => row.original.cancel_reason || '-',
+    },
+    {
+        id: 'actions',
+        header: 'Actions',
+        numeric: false,
+        cell: ({ row }) =>
+            h(Tooltip, { label: 'View purchase' }, () =>
+                h(
+                    'button',
+                    {
+                        type: 'button',
+                        class: 'flex h-[26px] w-[26px] items-center justify-center bg-bg-subtle text-text-faint transition-colors duration-150 hover:bg-primary-tint hover:text-primary',
+                        'aria-label': 'View purchase',
+                        onClick: () => (viewingPurchase.value = row.original),
+                    },
+                    [h(Eye, { class: 'h-[13px] w-[13px]' })],
+                ),
+            ),
     },
 ];
 </script>
@@ -252,5 +282,7 @@ const columns = [
                 <span v-else aria-disabled="true" class="inline-flex cursor-not-allowed items-center border-[1.5px] border-border bg-white px-3 py-1.5 text-xs font-semibold text-text-faint opacity-40">Next</span>
             </nav>
         </Card>
+
+        <PurchaseViewModal :open="!!viewingPurchase" :purchase="viewingPurchase" @update:open="(value) => !value && (viewingPurchase = null)" />
     </div>
 </template>

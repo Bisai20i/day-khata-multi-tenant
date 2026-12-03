@@ -293,7 +293,7 @@ const showLineExtras = ref(false);
 
 // A server error on a field that lives behind "More options" would otherwise
 // be invisible, so the panel opens itself to show it.
-// (round_off is not listed: its box sits in the always-visible Payment card.)
+// (round_off is not listed: its box sits in the always-visible totals bar.)
 const MORE_OPTIONS_FIELDS = ['store_id', 'pan_number', 'chalani_number', 'discount', 'vat_rate', 'tds_account_id', 'tds_rate', 'tds_amount'];
 
 watch(
@@ -515,9 +515,6 @@ function submit(print = false) {
             :bank-accounts="bankAccounts"
             :show-bank-field="showBankField"
             :show-partial-fields="showPartialFields"
-            :round-off-enabled="roundOffEnabled"
-            :round-off-precision="roundOffPrecision"
-            :total-before-round-off="totalBeforeRoundOff"
         />
 
         <!-- Toggled from the sticky bar below; rendered here, directly above
@@ -536,7 +533,11 @@ function submit(print = false) {
         <PurchaseCreateTotalsBar
             v-model:show-more-options="showMoreOptions"
             :totals="totals"
-            :round-off="roundOffEnabled ? form.round_off : ''"
+            v-model:round-off="form.round_off"
+            :round-off-enabled="roundOffEnabled"
+            :round-off-precision="roundOffPrecision"
+            :total-before-round-off="totalBeforeRoundOff"
+            :round-off-error="form.errors.round_off"
             :partial-split-error="partialSplitError"
             :can-submit="canSubmit"
             :processing="form.processing"

@@ -60,6 +60,7 @@ function mastersInventoryRouteRows(): array
         ['tenant.item-varieties.store', 'post', 'item_varieties.manage', 'inventory'],
         ['tenant.stock-adjustments.index', 'get', 'stock_adjustments.view', 'inventory'],
         ['tenant.stock-adjustments.store', 'post', 'stock_adjustments.create', 'inventory'],
+        ['tenant.opening-stock.index', 'get', 'opening_stock.import', 'inventory'],
         ['tenant.stock-adjustments.opening-stock.template', 'get', 'opening_stock.import', 'inventory'],
         ['tenant.stock-adjustments.opening-stock.import', 'post', 'opening_stock.import', 'inventory'],
         ['tenant.stock-transfers.index', 'get', 'stock_transfers.view', 'inventory'],

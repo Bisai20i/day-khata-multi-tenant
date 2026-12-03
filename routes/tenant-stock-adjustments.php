@@ -31,4 +31,7 @@ Route::name('tenant.')->group(function () {
         Route::get('/opening-stock/sample-excel', [StockAdjustmentController::class, 'openingStockSampleExcel'])->middleware('can:opening_stock.import')->name('opening-stock.sample-excel');
         Route::post('/opening-stock/import', [StockAdjustmentController::class, 'importOpeningStock'])->middleware('can:opening_stock.import')->name('opening-stock.import');
     });
+
+    // Opening stock import has its own page and list, separate from stock adjustments.
+    Route::get('/opening-stock', [StockAdjustmentController::class, 'openingStockIndex'])->middleware('can:opening_stock.import')->name('opening-stock.index');
 });

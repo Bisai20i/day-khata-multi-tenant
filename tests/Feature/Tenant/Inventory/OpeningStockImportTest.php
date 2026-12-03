@@ -86,7 +86,7 @@ test('an authenticated user can bulk import opening stock from a csv file', func
         'date' => '2026-01-01',
     ]);
 
-    $response->assertRedirect("http://{$domain}/stock-adjustments");
+    $response->assertRedirect("http://{$domain}/opening-stock");
     $response->assertSessionHas('importResult', function (array $result) {
         return $result['imported'] === 2 && $result['skipped'] === [];
     });
@@ -138,7 +138,7 @@ test('opening stock import scopes to the given store and is picked up by current
         'store_id' => $branchStoreId,
     ]);
 
-    $response->assertRedirect("http://{$domain}/stock-adjustments");
+    $response->assertRedirect("http://{$domain}/opening-stock");
 
     $tenant->run(function () use ($branchStoreId, $mainStoreId) {
         openingStockImportTestOpenFiscalYear();
@@ -184,7 +184,7 @@ test('bulk import skips invalid or unresolvable rows and reports why without imp
         'date' => '2026-01-01',
     ]);
 
-    $response->assertRedirect("http://{$domain}/stock-adjustments");
+    $response->assertRedirect("http://{$domain}/opening-stock");
     $response->assertSessionHas('importResult', function (array $result) {
         return $result['imported'] === 1 && count($result['skipped']) === 4;
     });
@@ -264,7 +264,7 @@ test('re-importing opening stock replaces the previous batch instead of stacking
             "item,quantity,unit_cost_rate,remarks\nBottled Water 1L,100,15.00,\n",
         ),
         'date' => '2026-01-01',
-    ])->assertRedirect("http://{$domain}/stock-adjustments");
+    ])->assertRedirect("http://{$domain}/opening-stock");
 
     $this->post("http://{$domain}/stock-adjustments/opening-stock/import", [
         'file' => UploadedFile::fake()->createWithContent(
@@ -272,7 +272,7 @@ test('re-importing opening stock replaces the previous batch instead of stacking
             "item,quantity,unit_cost_rate,remarks\nBottled Water 1L,80,15.00,Corrected count\n",
         ),
         'date' => '2026-01-01',
-    ])->assertRedirect("http://{$domain}/stock-adjustments");
+    ])->assertRedirect("http://{$domain}/opening-stock");
 
     $tenant->run(function () {
         openingStockImportTestOpenFiscalYear();
@@ -331,7 +331,7 @@ test('an opening stock import posts exactly one Dr AS11 / Cr Profit & Loss entry
             ."Potato Chips 50g,50,4.00,\n",
         ),
         'date' => '2026-01-01',
-    ])->assertRedirect("http://{$domain}/stock-adjustments");
+    ])->assertRedirect("http://{$domain}/opening-stock");
 
     $tenant->run(function () {
         openingStockImportTestOpenFiscalYear();

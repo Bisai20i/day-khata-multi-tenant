@@ -640,7 +640,7 @@ test('the opening-stock "will be replaced" warning only counts a batch in the br
 
     $this->post("http://{$domain}/login", ['email' => 'owner@example.com', 'password' => 'password']);
 
-    $this->get("http://{$domain}/stock-adjustments")
+    $this->get("http://{$domain}/opening-stock")
         ->assertOk()
         ->assertInertia(fn ($page) => $page->where('hasOpeningStockImport', false));
 
@@ -664,7 +664,7 @@ test('with only Main, the opening-stock warning shows whenever a batch exists, a
 
     $this->post("http://{$domain}/login", ['email' => 'owner@example.com', 'password' => 'password']);
 
-    $this->get("http://{$domain}/stock-adjustments")
+    $this->get("http://{$domain}/opening-stock")
         ->assertOk()
         ->assertInertia(fn ($page) => $page->where('hasOpeningStockImport', true));
 

@@ -199,7 +199,7 @@ export function navGroups() {
                 {
                     label: 'Data Import',
                     items: [
-                        { label: 'Import Opening Stock', href: '/stock-adjustments?import=true', icon: Upload, permission: 'opening_stock.import' },
+                        { label: 'Import Opening Stock', href: '/opening-stock', icon: Upload, permission: 'opening_stock.import' },
                     ],
                 },
                 {

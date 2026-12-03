@@ -389,6 +389,7 @@ class PurchaseController extends Controller
         if ($purchase->status === 'cancelled') {
             return redirect()->route('tenant.purchases.cancelled', [
                 'search' => $purchase->bill_number,
+                'view' => $purchase->id,
             ]);
         }
 

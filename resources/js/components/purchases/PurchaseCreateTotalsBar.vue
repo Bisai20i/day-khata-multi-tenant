@@ -2,40 +2,31 @@
 import { computed } from 'vue';
 import { ChevronDown, ChevronUp } from '@lucide/vue';
 import Button from '@/components/ui/Button.vue';
-import { addMoney, formatMoney, isZeroMoney, parseMoney } from '@/lib/money';
+import RoundOffField from '@/components/ui/RoundOffField.vue';
+import { addMoney, formatMoney, isZeroMoney } from '@/lib/money';
 
 // Same sticky bar as SaleCreateTotalsBar: the bill's figures in the order the
 // printed bill shows them, the "more options" toggle and the save buttons,
 // pinned to the bottom so a long bill never scrolls them out of view.
 const props = defineProps({
     totals: { type: Object, default: null },
-    // form.round_off as typed, '' when the feature is off (the calculator
-    // does not return it in totals).
+    // Round Off: v-model, an editable column only while the tenant has it on.
     roundOff: { type: [String, Number], default: '' },
+    roundOffEnabled: { type: Boolean, default: false },
+    roundOffPrecision: { type: String, default: '1' },
+    totalBeforeRoundOff: { type: String, default: null },
+    roundOffError: { type: String, default: '' },
     partialSplitError: { type: String, default: null },
     showMoreOptions: { type: Boolean, default: false },
     canSubmit: { type: Boolean, default: false },
     processing: { type: Boolean, default: false },
 });
 
-defineEmits(['update:showMoreOptions', 'cancel', 'print']);
+const emit = defineEmits(['update:showMoreOptions', 'update:roundOff', 'cancel', 'print']);
 
 // TDS never changes the bill total, only what is left to pay the supplier -
 // so those two columns only appear once something is actually withheld.
 const hasTds = computed(() => !!props.totals && !isZeroMoney(props.totals.tds_amount));
-
-// The signed Round Off to display, canonical 2dp, or null when there is none
-// (feature off, blank, zero or not a readable amount - the calculator then
-// shows no totals at all, so nothing is hidden here that matters).
-const roundOffShown = computed(() => {
-    if (props.roundOff === '' || props.roundOff === null) {
-        return null;
-    }
-
-    const parsed = parseMoney(props.roundOff);
-
-    return parsed.ok && !isZeroMoney(parsed.value) ? parsed.value : null;
-});
 </script>
 
 <template>
@@ -49,7 +40,13 @@ const roundOffShown = computed(() => {
                         <th class="px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase" title="Amount on which VAT is charged">Taxable amount</th>
                         <th class="px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase" title="Amount with no VAT">Non-taxable amount</th>
                         <th class="px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase" title="Value Added Tax">VAT</th>
-                        <th v-if="roundOffShown !== null" class="px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase" title="Manual rounding added to (+) or taken off (-) the bill">Round off</th>
+                        <th
+                            v-if="roundOffEnabled"
+                            class="px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase"
+                            title="A small + or - amount that rounds the bill total. + adds to the bill, - reduces it."
+                        >
+                            Round off
+                        </th>
                         <th
                             class="px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] uppercase"
                             :class="hasTds ? 'text-text-muted' : 'bg-primary-tint text-primary'"
@@ -69,8 +66,16 @@ const roundOffShown = computed(() => {
                         <td class="px-3 py-1.5 font-bold text-text-strong">{{ formatMoney(totals.taxable_amount) }}</td>
                         <td class="px-3 py-1.5 font-bold text-text-strong">{{ formatMoney(totals.nontaxable_amount) }}</td>
                         <td class="px-3 py-1.5 font-bold text-text-strong">{{ formatMoney(totals.vat_amount) }}</td>
-                        <td v-if="roundOffShown !== null" class="px-3 py-1.5 font-bold text-text-strong">
-                            {{ roundOffShown[0] === '-' ? '' : '+' }}{{ formatMoney(roundOffShown) }}
+                        <td v-if="roundOffEnabled" class="px-3 py-1 align-top">
+                            <RoundOffField
+                                id="purchase-round-off"
+                                compact
+                                :model-value="roundOff"
+                                :total-before-round-off="totalBeforeRoundOff"
+                                :precision="roundOffPrecision"
+                                :error="roundOffError"
+                                @update:model-value="(v) => emit('update:roundOff', v)"
+                            />
                         </td>
                         <td
                             class="px-3 py-1.5"

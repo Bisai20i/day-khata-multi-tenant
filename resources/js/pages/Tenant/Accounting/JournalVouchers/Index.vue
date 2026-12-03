@@ -52,6 +52,11 @@ const props = defineProps({
         type: Array,
         default: () => [],
     },
+    // Cash/bank voucher pickers (legacy parity): customer/supplier accounts,
+    // bank accounts, and cash + bank accounts for a contra.
+    partyAccounts: { type: Array, default: () => [] },
+    bankAccounts: { type: Array, default: () => [] },
+    contraAccounts: { type: Array, default: () => [] },
     correctionFiscalYear: {
         type: Object,
         default: null,
@@ -108,7 +113,7 @@ function refreshCreateOptions() {
     if (refreshingCreateOptions) return;
     refreshingCreateOptions = true;
     router.reload({
-        only: ['accounts', 'projects', 'correctionFiscalYear'],
+        only: ['accounts', 'partyAccounts', 'bankAccounts', 'contraAccounts', 'projects', 'correctionFiscalYear'],
         preserveScroll: true,
         onFinish: () => (refreshingCreateOptions = false),
     });
@@ -511,7 +516,9 @@ function iconAction(action) {
 
         <template v-else-if="showCashBankForm">
             <CashBankCreate
-                :accounts="accounts"
+                :party-accounts="partyAccounts"
+                :bank-accounts="bankAccounts"
+                :contra-accounts="contraAccounts"
                 :branch-options="branchOptions"
                 :default-branch-id="defaultBranchId"
                 :projects="projects"

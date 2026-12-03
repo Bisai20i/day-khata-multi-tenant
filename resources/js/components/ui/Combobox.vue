@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { Check, ChevronDown } from '@lucide/vue';
 import {
     ComboboxAnchor,
@@ -12,6 +12,7 @@ import {
     ComboboxRoot,
     ComboboxTrigger,
     ComboboxViewport,
+    useFilter,
 } from 'reka-ui';
 import { cn } from '@/lib/utils';
 
@@ -37,6 +38,45 @@ const modelValue = computed({
     set: (value) => emit('update:modelValue', value),
 });
 
+// Mounting one reka-ui item per option makes opening a picker with thousands
+// of options (the item pickers on Sales/Purchases/Quotation) very slow, so a
+// long list renders only its first MAX_RENDERED matches for what is typed so
+// far. Short lists are passed through untouched. reka-ui still applies its own
+// identical filter on top, so highlighting and Enter-to-select behave as before.
+const MAX_RENDERED = 100;
+const { contains } = useFilter({ sensitivity: 'base' });
+const typedText = ref('');
+
+const renderedOptions = computed(() => {
+    if (props.options.length <= MAX_RENDERED) {
+        return props.options;
+    }
+
+    const needle = typedText.value;
+    if (needle === '') {
+        const firstOptions = props.options.slice(0, MAX_RENDERED);
+        const selected = props.options.find((option) => option.value === props.modelValue);
+
+        // Keep the current selection mounted so its check mark shows and the
+        // list highlights it on open, even when it is beyond the cap.
+        return selected && !firstOptions.includes(selected) ? [selected, ...firstOptions] : firstOptions;
+    }
+
+    const matches = [];
+    for (const option of props.options) {
+        if (contains(searchText(option), needle)) {
+            matches.push(option);
+            if (matches.length >= MAX_RENDERED) break;
+        }
+    }
+
+    return matches;
+});
+
+function onOpenChange(isOpen) {
+    if (!isOpen) typedText.value = '';
+}
+
 function displayValue(value) {
     return props.options.find((option) => option.value === value)?.label ?? '';
 }
@@ -57,6 +97,7 @@ function searchText(option) {
         :disabled="disabled"
         open-on-click
         class="relative w-full"
+        @update:open="onOpenChange"
     >
         <ComboboxAnchor
             :class="cn(
@@ -73,6 +114,7 @@ function searchText(option) {
                 :display-value="displayValue"
                 :placeholder="placeholder"
                 :disabled="disabled"
+                @input="typedText = $event.target.value"
                 class="w-full bg-transparent text-[13px] text-text-base outline-none placeholder:text-text-faint disabled:cursor-not-allowed"
             />
             <ComboboxTrigger>
@@ -96,7 +138,7 @@ function searchText(option) {
                         No results found.
                     </ComboboxEmpty>
                     <ComboboxItem
-                        v-for="option in options"
+                        v-for="option in renderedOptions"
                         :key="option.value"
                         :value="option.value"
                         :text-value="searchText(option)"
