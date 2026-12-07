@@ -26,6 +26,7 @@ const CART_FORM_FIELDS = [
     'tds_amount',
     'round_off',
     'narration',
+    'invoice_type',
     'lines',
 ];
 
@@ -67,6 +68,7 @@ export function usePosCarts({ props, searchQuery, confirm, toast, closeMergeModa
             // Signed Round Off; only used while the tenant has it switched on.
             round_off: '',
             narration: '',
+            invoice_type: props.invoiceSettings?.active_invoice_type ?? 'full',
             lines: [],
         };
     }
@@ -99,6 +101,7 @@ export function usePosCarts({ props, searchQuery, confirm, toast, closeMergeModa
         tds_amount: carts.value[0].tds_amount,
         round_off: carts.value[0].round_off,
         narration: carts.value[0].narration,
+        invoice_type: carts.value[0].invoice_type,
         lines: carts.value[0].lines,
     });
 
@@ -117,6 +120,7 @@ export function usePosCarts({ props, searchQuery, confirm, toast, closeMergeModa
         }
         // A cart held in localStorage before Round Off existed has no field.
         form.round_off = cart.round_off ?? '';
+        form.invoice_type = cart.invoice_type ?? props.invoiceSettings?.active_invoice_type ?? 'full';
         form.clearErrors();
     }
 
@@ -275,7 +279,7 @@ export function usePosCarts({ props, searchQuery, confirm, toast, closeMergeModa
         toast({ message: 'Carts held - safe if you refresh or close this tab.', variant: 'success' });
     }
 
-    watch(() => [carts.value, form.lines, form.customer_id, form.round_off], () => schedulePersist(), { deep: true });
+    watch(() => [carts.value, form.lines, form.customer_id, form.round_off, form.invoice_type], () => schedulePersist(), { deep: true });
 
     return {
         form,

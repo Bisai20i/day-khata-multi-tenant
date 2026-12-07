@@ -220,10 +220,16 @@ class Quotation extends Model
                 throw new InvalidArgumentException('Cannot convert a quotation with no line items.');
             }
 
+            $invoiceType = match ($quotation->customer?->invoicing_mode) {
+                'abbreviated' => 'abbreviated',
+                'full' => 'full',
+                default => null,
+            };
+
             $sale = Sale::post(
                 [
                     'customer_id' => $quotation->customer_id,
-                    'invoice_type' => 'full',
+                    'invoice_type' => $invoiceType,
                     'date' => now()->toDateString(),
                     'payment_mode' => 'credit',
                     'discount' => $quotation->discount,

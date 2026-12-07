@@ -102,6 +102,7 @@ export function navGroups() {
                 { label: 'POS', href: '/pos', icon: ScanBarcode, permission: 'pos.view' },
                 { label: 'Quotations', href: '/quotations', icon: FileSignature, permission: 'quotations.view' },
                 { label: 'Sales', href: '/sales', icon: ShoppingCart, permission: 'sales.view', exact: true },
+                { label: 'Abbreviated Sales', href: '/sales/abbreviated', icon: Receipt, permission: 'sales.view' },
                 { label: 'Cancelled Sales', href: '/sales/cancelled', icon: FileText, permission: 'sales.view' },
                 { label: 'Capital Sales', href: '/capital-sales', icon: Landmark, permission: 'capital_sales.view' },
                 { label: 'Sales Returns', href: '/sales-returns', icon: Undo2, permission: 'sales_returns.view' },

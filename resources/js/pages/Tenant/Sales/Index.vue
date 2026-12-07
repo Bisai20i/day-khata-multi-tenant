@@ -71,6 +71,7 @@ const props = defineProps({
     // Branch picker of the create form (BranchFormOptions::props()).
     branchOptions: { type: Array, default: () => [] },
     defaultBranchId: { type: Number, default: null },
+    abbreviatedOnly: { type: Boolean, default: false },
 });
 
 const { branchColumns } = useBranchListColumn();
@@ -217,7 +218,9 @@ function exportUrl(format) {
     }
     params.append('format', format);
 
-    return `/sales/export?${params.toString()}`;
+    const base = props.abbreviatedOnly ? '/sales/abbreviated/export' : '/sales/export';
+
+    return `${base}?${params.toString()}`;
 }
 
 function printUrl(sale) {
@@ -232,7 +235,7 @@ function printList() {
 
 const page = usePage();
 const { toast } = useToast();
-useLayoutChrome('Sales');
+useLayoutChrome(props.abbreviatedOnly ? 'Abbreviated Sales' : 'Sales');
 
 // Posting/cancelling a sale redirects back to this same route + component,
 // which Inertia re-renders in place without an onMounted re-run - watch the
@@ -357,7 +360,7 @@ function submitCancel() {
     });
 }
 
-const columns = [
+const columns = computed(() => [
     {
         id: 'date',
         header: sortableHeader('date', 'Date (BS)'),
@@ -382,12 +385,16 @@ const columns = [
                 invoiceLabel(row.original),
             ),
     },
-    {
-        id: 'invoice_type',
-        header: 'Type',
-        numeric: false,
-        cell: ({ row }) => invoiceTypeLabels[row.original.invoice_type] ?? row.original.invoice_type,
-    },
+    ...(props.abbreviatedOnly
+        ? []
+        : [
+              {
+                  id: 'invoice_type',
+                  header: 'Type',
+                  numeric: false,
+                  cell: ({ row }) => invoiceTypeLabels[row.original.invoice_type] ?? row.original.invoice_type,
+              },
+          ]),
     {
         id: 'customer',
         header: 'Customer',
@@ -473,7 +480,7 @@ const columns = [
                       ),
             ]),
     },
-];
+]);
 </script>
 
 <template>
@@ -500,8 +507,15 @@ const columns = [
         </template>
 
         <template v-else>
-            <PageHeader title="Sales" description="All sales invoices. Filter, print or export them, and cancel a sale posted in error.">
-                <Button v-if="canCreateSale" variant="primary" tone="purple" @click="openCreateForm">
+            <PageHeader
+                :title="abbreviatedOnly ? 'Abbreviated Sales' : 'Sales'"
+                :description="
+                    abbreviatedOnly
+                        ? 'Abbreviated tax invoices (ABIT). Filter, print or export them, and cancel a sale posted in error.'
+                        : 'All sales invoices. Filter, print or export them, and cancel a sale posted in error.'
+                "
+            >
+                <Button v-if="canCreateSale && !abbreviatedOnly" variant="primary" tone="purple" @click="openCreateForm">
                     <Plus class="size-4" />
                     New sale
                 </Button>
@@ -589,9 +603,9 @@ const columns = [
                         </Button>
                     </template>
                     <template v-else>
-                        <p class="text-sm font-semibold text-text-strong">No sales yet</p>
-                        <p v-if="hasOpenFiscalYear" class="text-xs text-text-muted">Create your first sale and it will be listed here.</p>
-                        <Button v-if="canCreateSale" variant="primary" tone="purple" @click="openCreateForm">
+                        <p class="text-sm font-semibold text-text-strong">{{ abbreviatedOnly ? 'No abbreviated sales yet' : 'No sales yet' }}</p>
+                        <p v-if="hasOpenFiscalYear && !abbreviatedOnly" class="text-xs text-text-muted">Create your first sale and it will be listed here.</p>
+                        <Button v-if="canCreateSale && !abbreviatedOnly" variant="primary" tone="purple" @click="openCreateForm">
                             <Plus class="size-4" />
                             New sale
                         </Button>

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed } from 'vue';
+import { ref, computed, watch } from 'vue';
 import { useForm, usePage } from '@inertiajs/vue3';
 import Card from '@/components/ui/Card.vue';
 import Button from '@/components/ui/Button.vue';
@@ -15,7 +15,7 @@ import { useConfirm } from '@/composables/useConfirm';
 import { useSaleCreateItems } from '@/composables/useSaleCreateItems';
 import { useSaleCreatePreview } from '@/composables/useSaleCreatePreview';
 import { useSaleCreateCustomer } from '@/composables/useSaleCreateCustomer';
-import { percentOf } from '@/lib/money';
+import { compareMoney, percentOf } from '@/lib/money';
 import { toSaleCreatePayload } from '@/lib/saleCreate';
 import { todayInKathmandu } from '@/lib/format';
 import { usePermissions } from '@/composables/usePermissions';
@@ -128,6 +128,30 @@ function defaultFormData() {
 
 const form = useForm(defaultFormData());
 
+const selectedCustomer = computed(() => props.customers.find((c) => c.id === form.customer_id) ?? null);
+const canToggleInvoiceType = computed(() => props.invoiceSettings?.active_invoice_type !== 'pan' && selectedCustomer.value?.invoicing_mode === 'both');
+
+watch(
+    selectedCustomer,
+    (customer) => {
+        if (props.invoiceSettings?.active_invoice_type === 'pan') {
+            form.invoice_type = 'pan';
+            return;
+        }
+        const mode = customer?.invoicing_mode ?? null;
+        if (mode === 'full' || mode === 'abbreviated') {
+            form.invoice_type = mode;
+        } else if (mode === 'both') {
+            if (form.invoice_type !== 'full' && form.invoice_type !== 'abbreviated') {
+                form.invoice_type = props.invoiceSettings?.active_invoice_type === 'abbreviated' ? 'abbreviated' : 'full';
+            }
+        } else {
+            form.invoice_type = props.invoiceSettings?.active_invoice_type ?? 'full';
+        }
+    },
+    { immediate: true },
+);
+
 const invoiceType = computed(() => form.invoice_type || props.invoiceSettings?.active_invoice_type || 'full');
 
 const invoiceTypeDetails = computed(() => {
@@ -187,12 +211,12 @@ function buildPayload(data) {
 
 const { isPanInvoice, effectiveVatRate, itemOptions, itemsById, selectLineUnit, selectLineItem, applyLineMrp } =
     useSaleCreateItems(props, computed(() => form.invoice_type));
-const isAbitOverCeiling = computed(() => {
-    return form.invoice_type === 'abbreviated' && totals.value && Number(totals.value.total) > 10000;
-});
 
 const { totals, totalBeforeRoundOff, previewError, toggleHeaderDiscountType, showBankField, showPartialFields, partialBalanced, canSubmit } =
     useSaleCreatePreview(form, { itemsById, isPanInvoice, effectiveVatRate, roundOffEnabled });
+const isAbitOverCeiling = computed(() => {
+    return form.invoice_type === 'abbreviated' && totals.value && compareMoney(totals.value.total, '10000.00') > 0;
+});
 const stagingRow = ref(null);
 const {
     customerModalOpen,
@@ -270,7 +294,38 @@ function submit(print = false, copies = 1) {
             <p class="text-xs text-text-muted">Fields marked * are required. Totals update as you add items.</p>
         </div>
         <div class="flex items-center gap-3">
-            <Badge pill :variant="invoiceTypeDetails.badgeVariant" :title="invoiceTypeDetails.description">
+            <div
+                v-if="canToggleInvoiceType"
+                class="inline-flex items-center border-[1.5px] border-border bg-bg-subtle p-0.5 text-xs"
+                role="group"
+                aria-label="Invoice type"
+            >
+                <button
+                    type="button"
+                    :class="[
+                        'px-2.5 py-1 font-semibold transition-colors',
+                        invoiceType === 'full'
+                            ? 'bg-primary text-white'
+                            : 'text-text-muted hover:text-text-strong',
+                    ]"
+                    @click="form.invoice_type = 'full'"
+                >
+                    Full Tax
+                </button>
+                <button
+                    type="button"
+                    :class="[
+                        'px-2.5 py-1 font-semibold transition-colors',
+                        invoiceType === 'abbreviated'
+                            ? 'bg-amber-500 text-white'
+                            : 'text-text-muted hover:text-text-strong',
+                    ]"
+                    @click="form.invoice_type = 'abbreviated'"
+                >
+                    ABIT
+                </button>
+            </div>
+            <Badge v-else pill :variant="invoiceTypeDetails.badgeVariant" :title="invoiceTypeDetails.description">
                 {{ invoiceTypeDetails.label }}
             </Badge>
             <Button variant="secondary" tone="purple" type="button" @click="requestCancel">Cancel</Button>

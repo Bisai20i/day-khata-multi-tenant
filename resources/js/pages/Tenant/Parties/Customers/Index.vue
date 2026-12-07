@@ -14,6 +14,7 @@ import DataTable from '@/components/ui/DataTable.vue';
 import DropdownMenuItem from '@/components/ui/DropdownMenuItem.vue';
 import RowActions from '@/components/ui/RowActions.vue';
 import Label from '@/components/ui/Label.vue';
+import Select from '@/components/ui/Select.vue';
 import AreaFilterBar from '@/components/parties/AreaFilterBar.vue';
 import AreaSelect from '@/components/parties/AreaSelect.vue';
 import PartyAreaBulkBar from '@/components/parties/PartyAreaBulkBar.vue';
@@ -140,6 +141,7 @@ const form = useForm({
     tpin: '',
     citizenship: '',
     area_id: null,
+    invoicing_mode: null,
     also_supplier: false,
     was_combined: false,
     confirm_both_duplicate: false,
@@ -208,6 +210,7 @@ function openEdit(customer) {
     form.tpin = customer.tpin ?? '';
     form.citizenship = customer.citizenship ?? '';
     form.area_id = customer.area_id ?? null;
+    form.invoicing_mode = customer.invoicing_mode ?? null;
     form.also_supplier = Boolean(customer.account?.is_combined_party);
     form.was_combined = Boolean(customer.account?.is_combined_party);
     form.confirm_both_duplicate = false;
@@ -268,6 +271,26 @@ function openMerge(row) {
     nextTick(() => setTimeout(() => { mergeOpen.value = true; }, 0));
 }
 
+const invoicingModeOptions = [
+    { value: 'default', label: 'Company Default' },
+    { value: 'full', label: 'Full Tax Invoice (VAT)' },
+    { value: 'abbreviated', label: 'Abbreviated Tax Invoice (ABIT)' },
+    { value: 'both', label: 'Full Tax + ABIT' },
+];
+
+const invoicingModeValue = computed({
+    get: () => form.invoicing_mode ?? 'default',
+    set: (value) => {
+        form.invoicing_mode = value === 'default' ? null : value;
+    },
+});
+
+const invoicingModeLabels = {
+    full: 'Full Tax',
+    abbreviated: 'ABIT',
+    both: 'Full + ABIT',
+};
+
 const columns = [
     ...(can('customers.edit') ? [bulk.selectionColumn()] : []),
     {
@@ -311,6 +334,21 @@ const columns = [
         header: 'Ledger code',
         numeric: false,
         cell: ({ row }) => row.original.account?.code ?? '-',
+    },
+    {
+        id: 'invoicing_mode',
+        header: 'Invoicing',
+        numeric: false,
+        cell: ({ row }) => {
+            const mode = row.original.invoicing_mode;
+            if (!mode || !invoicingModeLabels[mode]) return '-';
+
+            return h(
+                'span',
+                { class: 'bg-primary-tint px-1.5 py-0.5 text-[10.5px] font-bold uppercase text-primary' },
+                invoicingModeLabels[mode],
+            );
+        },
     },
     {
         id: 'actions',
@@ -413,6 +451,12 @@ const columns = [
                     :error="form.errors.area_id"
                     help="Lets you filter and group the Debtors and ageing reports by area."
                 />
+
+                <div v-if="!editing?.is_walk_in">
+                    <Label for="customer-invoicing-mode" class="mb-1">Invoicing mode</Label>
+                    <Select id="customer-invoicing-mode" v-model="invoicingModeValue" :options="invoicingModeOptions" />
+                    <p v-if="form.errors.invoicing_mode" class="mt-1 text-sm text-danger">{{ form.errors.invoicing_mode }}</p>
+                </div>
 
                 <div>
                     <Label for="mobile_no" class="mb-1">Mobile No</Label>

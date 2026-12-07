@@ -448,6 +448,7 @@ class CustomerController extends Controller
             'tpin' => ['nullable', 'string', 'max:50'],
             'citizenship' => ['nullable', 'string', 'max:100'],
             'area_id' => ['nullable', 'integer', 'exists:areas,id'],
+            'invoicing_mode' => ['nullable', 'string', Rule::in(Customer::INVOICING_MODES)],
         ]);
     }
 }

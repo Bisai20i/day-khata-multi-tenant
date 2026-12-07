@@ -8,10 +8,13 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-#[Fillable(['account_id', 'area_id', 'name', 'address', 'mobile_no', 'email', 'tpin', 'citizenship', 'is_walk_in'])]
+#[Fillable(['account_id', 'area_id', 'name', 'address', 'mobile_no', 'email', 'tpin', 'citizenship', 'is_walk_in', 'invoicing_mode'])]
 class Customer extends Model
 {
     use HasFactory, HasLedgerAccount;
+
+    /** @var list<string> */
+    public const INVOICING_MODES = ['full', 'abbreviated', 'both'];
 
     /**
      * @return array<string, string>

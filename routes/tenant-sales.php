@@ -27,6 +27,10 @@ Route::name('tenant.')->group(function () {
     Route::prefix('sales')->name('sales.')->group(function () {
         Route::get('/', [SaleController::class, 'index'])->middleware('can:sales.view')->name('index');
         Route::get('/export', [SaleController::class, 'export'])->middleware('can:sales.export')->name('export');
+        // Dedicated ABIT (abbreviated tax) sales list and export. Declared
+        // ahead of /{sale} so "abbreviated" is never read as a sale id.
+        Route::get('/abbreviated', [SaleController::class, 'abbreviated'])->middleware('can:sales.view')->name('abbreviated');
+        Route::get('/abbreviated/export', [SaleController::class, 'abbreviatedExport'])->middleware('can:sales.export')->name('abbreviated.export');
         // Read-only list of cancelled sales (they are hidden from the main
         // list). Declared ahead of /{sale} so "cancelled" is never read as an id.
         Route::get('/cancelled', [SaleController::class, 'cancelled'])->middleware('can:sales.view')->name('cancelled');

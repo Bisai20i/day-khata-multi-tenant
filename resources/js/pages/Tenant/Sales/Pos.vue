@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useLayoutChrome } from '@/composables/useLayoutChrome';
 import PosTopBar from '@/components/pos/PosTopBar.vue';
@@ -121,13 +121,6 @@ const tdsAccountOptions = computed(() =>
 );
 const itemsById = computed(() => Object.fromEntries(props.items.map((i) => [i.id, i])));
 
-const activeInvoiceType = ref(props.invoiceSettings?.active_invoice_type ?? 'full');
-
-function setInvoiceType(type) {
-    activeInvoiceType.value = type;
-    form.invoice_type = type;
-}
-
 const searchQuery = ref('');
 
 const {
@@ -148,6 +141,36 @@ const {
     restoreCartsFromStorage,
     holdCarts,
 } = usePosCarts({ props, searchQuery, confirm, toast, closeMergeModal });
+
+const activeInvoiceType = computed(() => form.invoice_type || props.invoiceSettings?.active_invoice_type || 'full');
+
+function setInvoiceType(type) {
+    form.invoice_type = type;
+}
+
+const selectedCustomer = computed(() => props.customers.find((c) => c.id === form.customer_id) ?? null);
+const canToggleInvoiceType = computed(() => props.invoiceSettings?.active_invoice_type !== 'pan' && selectedCustomer.value?.invoicing_mode === 'both');
+
+watch(
+    selectedCustomer,
+    (customer) => {
+        if (props.invoiceSettings?.active_invoice_type === 'pan') {
+            setInvoiceType('pan');
+            return;
+        }
+        const mode = customer?.invoicing_mode;
+        if (mode === 'full' || mode === 'abbreviated') {
+            setInvoiceType(mode);
+        } else if (mode === 'both') {
+            if (activeInvoiceType.value !== 'full' && activeInvoiceType.value !== 'abbreviated') {
+                setInvoiceType(props.invoiceSettings?.active_invoice_type === 'abbreviated' ? 'abbreviated' : 'full');
+            }
+        } else {
+            setInvoiceType(props.invoiceSettings?.active_invoice_type ?? 'full');
+        }
+    },
+    { immediate: true },
+);
 
 // One branch per terminal; held carts' stores are re-checked against it.
 const { branchId, withBranch, storeOptions, revalidateAndTell, stockBlocksSale } = usePosBranch({ props, form, carts, activeCartIndex, toast });
@@ -479,6 +502,7 @@ const canSubmit = computed(() => {
     if (!hasOpenFiscalYear.value || !can('sales.create')) return false;
     if (form.processing || !form.customer_id || !form.date || form.lines.length === 0) return false;
     if (!totals.value) return false;
+    if (activeInvoiceType.value === 'abbreviated' && compareMoney(totals.value.total, '10000.00') > 0) return false;
 
     const mode = resolvedPaymentMode.value;
     if ((mode === 'bank' || mode === 'partial') && !form.bank_account_id) return false;
@@ -564,6 +588,7 @@ onUnmounted(() => {
             :current-fiscal-year="currentFiscalYear"
             :is-pan-invoice="isPanInvoice"
             :active-invoice-type="activeInvoiceType"
+            :can-toggle-invoice-type="canToggleInvoiceType"
             :is-fullscreen="isFullscreen"
             @set-invoice-type="setInvoiceType"
             :carts="carts"

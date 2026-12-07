@@ -25,6 +25,7 @@ const props = defineProps({
     currentFiscalYear: { type: String, default: '' },
     isPanInvoice: { type: Boolean, default: false },
     activeInvoiceType: { type: String, default: 'full' },
+    canToggleInvoiceType: { type: Boolean, default: false },
     isFullscreen: { type: Boolean, default: false },
     date: { type: String, default: '' },
     carts: { type: Array, default: () => [] },
@@ -48,6 +49,16 @@ const emit = defineEmits([
 const bindScroller = (element) => emit('scroller', element);
 
 const headerTitle = computed(() => [props.companyName, props.branchName].filter(Boolean).join(' • '));
+
+const INVOICE_TYPE_META = {
+    full: { short: 'TAX', title: 'Full Tax Invoice (कर बिजक) - 13% VAT' },
+    abbreviated: { short: 'ABIT', title: 'Abbreviated Tax Invoice (संक्षिप्त कर बिजक) - max NPR 10,000' },
+    pan: { short: 'PAN', title: 'PAN Invoice (पान बिजक) - 0% VAT' },
+};
+
+const invoiceTypeBadge = computed(
+    () => INVOICE_TYPE_META[props.activeInvoiceType] ?? INVOICE_TYPE_META.full,
+);
 </script>
 
 <template>
@@ -84,7 +95,7 @@ const headerTitle = computed(() => [props.companyName, props.branchName].filter(
             <NepaliDateInput :model-value="date" :max="maxDate" required class="pos-date-input" @update:model-value="(v) => emit('update:date', v)" />
         </div>
         <div class="pos-bar-divider" />
-        <div class="flex items-center gap-1">
+        <div v-if="canToggleInvoiceType" class="flex items-center gap-1">
             <button
                 type="button"
                 :class="[
@@ -111,20 +122,14 @@ const headerTitle = computed(() => [props.companyName, props.branchName].filter(
             >
                 ABIT
             </button>
-            <button
-                type="button"
-                :class="[
-                    'px-2 py-1 text-[11px] font-bold border transition-colors',
-                    activeInvoiceType === 'pan'
-                        ? 'bg-primary text-white border-primary'
-                        : 'bg-white text-text-muted border-border hover:text-text-base',
-                ]"
-                title="PAN Invoice (पान बिजक) - 0% VAT"
-                @click="emit('set-invoice-type', 'pan')"
-            >
-                PAN
-            </button>
         </div>
+        <span
+            v-else
+            class="inline-flex items-center px-2 py-1 text-[11px] font-bold border border-border bg-surface-muted text-text-base select-none"
+            :title="invoiceTypeBadge.title"
+        >
+            {{ invoiceTypeBadge.short }}
+        </span>
 
         <Tooltip :label="isFullscreen ? 'Exit full screen' : 'Full screen'">
             <button type="button" :aria-label="isFullscreen ? 'Exit full screen' : 'Full screen'" class="pos-bar-btn pos-bar-btn--icon" @click="emit('toggle-fullscreen')">

@@ -90,6 +90,16 @@ class SaleController extends Controller
      */
     public function index(Request $request): Response
     {
+        return $this->renderList($request);
+    }
+
+    public function abbreviated(Request $request): Response
+    {
+        return $this->renderList($request, true);
+    }
+
+    private function renderList(Request $request, bool $abbreviatedOnly = false): Response
+    {
         $filters = $this->listFilters($request);
         $settings = CompanySetting::current();
         $stockDisplay = BranchStockDisplay::fromRequest($request);
@@ -97,7 +107,7 @@ class SaleController extends Controller
         // Branches (plan 12, BR12): the list, its totals row and the export
         // follow the top-bar switcher (filteredSalesQuery()); each row names
         // its branch only when several branches can appear.
-        $sales = $this->filteredSalesQuery($filters, $request)
+        $sales = $this->filteredSalesQuery($filters, $request, false, $abbreviatedOnly)
             ->with([
                 'customer:id,name,tpin,mobile_no,address',
                 'agent:id,name',
@@ -116,13 +126,14 @@ class SaleController extends Controller
 
         return Inertia::render('Tenant/Sales/Index', [
             'sales' => $sales,
+            'abbreviatedOnly' => $abbreviatedOnly,
             'filters' => $filters,
             // Exact SQL sums over the same filtered/searched set the page
             // lists (never a page's worth of client-side addition), so the
             // totals row always ties to what is actually on screen (audit
             // section 4 polish, "list ... totals row").
-            'totals' => $this->filteredTotals($filters, $request),
-            'customers' => Customer::query()->withCombinedFlag(['id', 'name', 'mobile_no', 'area_id'])->orderBy('name')->get(),
+            'totals' => $this->filteredTotals($filters, $request, $abbreviatedOnly),
+            'customers' => Customer::query()->withCombinedFlag(['id', 'name', 'mobile_no', 'area_id', 'invoicing_mode'])->orderBy('name')->get(),
             'areas' => Area::options(),
             'items' => $this->itemsForPicker($stockDisplay),
             'itemCategories' => ItemCategory::query()->orderBy('name')->get(['id', 'name']),
@@ -216,7 +227,7 @@ class SaleController extends Controller
      * @param  array{from: ?string, to: ?string, customer_id: ?int, search: ?string, sort: string, sort_dir: string}  $filters
      * @return Builder<Sale>
      */
-    private function filteredSalesQuery(array $filters, Request $request, bool $cancelled = false): Builder
+    private function filteredSalesQuery(array $filters, Request $request, bool $cancelled = false, bool $abbreviatedOnly = false): Builder
     {
         $sortColumn = self::SORTABLE_COLUMNS[$filters['sort']];
 
@@ -226,7 +237,12 @@ class SaleController extends Controller
             ->when(
                 $cancelled,
                 fn ($query) => $query->where('status', 'cancelled'),
-                fn ($query) => $query->where('status', '!=', 'cancelled'),
+                fn ($query) => $query->where('status', '!=', 'cancelled')
+                    ->when(
+                        $abbreviatedOnly,
+                        fn ($q) => $q->where('invoice_type', 'abbreviated'),
+                        fn ($q) => $q->where('invoice_type', '!=', 'abbreviated'),
+                    ),
             )
             ->when($filters['from'], fn ($query, string $from) => $query->whereDate('date', '>=', $from))
             ->when($filters['to'], fn ($query, string $to) => $query->whereDate('date', '<=', $to))
@@ -240,11 +256,11 @@ class SaleController extends Controller
      * @param  array{from: ?string, to: ?string, customer_id: ?int, search: ?string, sort: string, sort_dir: string}  $filters
      * @return array<string, string>
      */
-    private function filteredTotals(array $filters, Request $request): array
+    private function filteredTotals(array $filters, Request $request, bool $abbreviatedOnly = false): array
     {
         // Cancelled invoices are already excluded by filteredSalesQuery(); the
         // explicit where below is a redundant guard so they never move the totals.
-        $row = $this->filteredSalesQuery($filters, $request)->reorder()->where('status', '!=', 'cancelled')->toBase()->selectRaw(
+        $row = $this->filteredSalesQuery($filters, $request, false, $abbreviatedOnly)->reorder()->where('status', '!=', 'cancelled')->toBase()->selectRaw(
             'COALESCE(SUM(taxable_amount), 0) as taxable_amount, '
             .'COALESCE(SUM(nontaxable_amount), 0) as nontaxable_amount, '
             .'COALESCE(SUM(vat_amount), 0) as vat_amount, '
@@ -269,10 +285,20 @@ class SaleController extends Controller
      */
     public function export(Request $request)
     {
+        return $this->exportList($request);
+    }
+
+    public function abbreviatedExport(Request $request)
+    {
+        return $this->exportList($request, true);
+    }
+
+    private function exportList(Request $request, bool $abbreviatedOnly = false)
+    {
         $filters = $this->listFilters($request);
         $extension = $request->query('format') === 'csv' ? 'csv' : 'xlsx';
 
-        $rows = $this->filteredSalesQuery($filters, $request)
+        $rows = $this->filteredSalesQuery($filters, $request, false, $abbreviatedOnly)
             ->with(['customer:id,name', 'agent:id,name'])
             ->get()
             ->map(fn (Sale $sale): array => [
@@ -290,7 +316,9 @@ class SaleController extends Controller
                 'total' => $sale->total,
             ]);
 
-        return Excel::download(new SalesExport($rows, $this->filteredTotals($filters, $request)), "sales.{$extension}");
+        $filename = $abbreviatedOnly ? "abbreviated-sales.{$extension}" : "sales.{$extension}";
+
+        return Excel::download(new SalesExport($rows, $this->filteredTotals($filters, $request, $abbreviatedOnly)), $filename);
     }
 
     /**
@@ -524,11 +552,9 @@ class SaleController extends Controller
 
         return [
             'customer_id' => ['required', 'exists:customers,id'],
+            // Optional override; Sale::resolveInvoiceType() enforces the
+            // customer's invoicing_mode and falls back to company settings.
             'invoice_type' => ['nullable', 'string', 'in:full,abbreviated,pan'],
-            // invoice_type is deliberately absent: it is never a cashier
-            // choice (see Sale::post(), which always reads
-            // CompanySetting::active_invoice_type - set only by the
-            // platform admin from the central panel).
             'chalani_number' => ['nullable', 'string', 'max:100'],
             'date' => ['required', 'date', 'before_or_equal:'.now('Asia/Kathmandu')->toDateString()],
             'payment_mode' => ['required', 'in:cash,bank,partial,credit'],
@@ -598,7 +624,9 @@ class SaleController extends Controller
             return back()->withErrors(['reason' => $e->getMessage()]);
         }
 
-        return redirect()->route('tenant.sales.index')->with('status', 'Sale cancelled.');
+        $route = $sale->invoice_type === 'abbreviated' ? 'tenant.sales.abbreviated' : 'tenant.sales.index';
+
+        return redirect()->route($route)->with('status', 'Sale cancelled.');
     }
 
     /**
@@ -682,7 +710,9 @@ class SaleController extends Controller
             ]);
         }
 
-        return redirect()->route('tenant.sales.index', [
+        $route = $sale->invoice_type === 'abbreviated' ? 'tenant.sales.abbreviated' : 'tenant.sales.index';
+
+        return redirect()->route($route, [
             'search' => $sale->invoice_number,
             'view' => $sale->id,
         ]);

@@ -389,11 +389,7 @@ class Sale extends Model
         return DB::transaction(function () use ($data, $lines, $actor) {
             $settings = CompanySetting::current();
             $customer = Customer::findOrFail($data['customer_id']);
-            // The invoice type is never a cashier/request choice: IRD
-            // requires a business to issue exactly the type it is
-            // registered under, set only by the platform admin from the
-            // central panel (TenantCompanySettingController::update()).
-            $invoiceType = $data['invoice_type'] ?? $settings->active_invoice_type ?? 'full';
+            $invoiceType = static::resolveInvoiceType($customer, $data['invoice_type'] ?? null, $settings);
             // Branch and store together (plan 12, I5/I6): the requested
             // branch, else the store's, else the actor's posting branch; the
             // store defaults inside that branch. The voucher below and the
@@ -521,7 +517,7 @@ class Sale extends Model
     {
         $settings = CompanySetting::current();
         $customer = Customer::findOrFail($data['customer_id']);
-        $invoiceType = $data['invoice_type'] ?? $settings->active_invoice_type ?? 'full';
+        $invoiceType = static::resolveInvoiceType($customer, $data['invoice_type'] ?? null, $settings);
 
         $items = Item::with('units')->whereIn('id', collect($lines)->pluck('item_id'))->get()->keyBy('id');
 
@@ -832,6 +828,32 @@ class Sale extends Model
         }
 
         return $lines;
+    }
+
+    private static function resolveInvoiceType(Customer $customer, ?string $requested, CompanySetting $settings): string
+    {
+        $default = $settings->active_invoice_type ?? 'full';
+        $requested = ($requested === '' || $requested === null) ? null : $requested;
+
+        if ($default === 'pan') {
+            return 'pan';
+        }
+
+        return match ($customer->invoicing_mode) {
+            'full' => match (true) {
+                $requested !== null && $requested !== 'full' => throw new InvalidArgumentException('This customer only accepts full tax invoices.'),
+                default => 'full',
+            },
+            'abbreviated' => match (true) {
+                $requested !== null && $requested !== 'abbreviated' => throw new InvalidArgumentException('This customer only accepts abbreviated tax invoices.'),
+                default => 'abbreviated',
+            },
+            'both' => match (true) {
+                $requested !== null && ! in_array($requested, ['full', 'abbreviated'], true) => throw new InvalidArgumentException('This customer only accepts full or abbreviated tax invoices.'),
+                default => $requested ?? (in_array($default, ['full', 'abbreviated'], true) ? $default : 'full'),
+            },
+            default => $requested ?? $default,
+        };
     }
 
     /**
