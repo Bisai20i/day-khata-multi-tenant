@@ -8,8 +8,10 @@ use App\Models\Branch;
 use App\Models\CapitalPurchase;
 use App\Models\CapitalPurchaseSettlement;
 use App\Models\CapitalSale;
+use App\Models\Customer;
 use App\Models\FiscalYear;
 use App\Models\FixedAsset;
+use App\Models\Item;
 use App\Models\JournalVoucher;
 use App\Models\MaterialIssueNote;
 use App\Models\PayComponent;
@@ -90,6 +92,14 @@ class AppServiceProvider extends ServiceProvider
         // update() under the hood, so the generic observer's 'updated'
         // write already logs them without any bespoke logging call.
         FiscalYear::observe(ActivityLogObserver::class);
+        // Master data: creation only, through the same observer's created().
+        // Not the full observe(): an Item 'updated' row would carry the
+        // purchase_rate that ItemPurchasePriceUpdater saves from a purchase
+        // bill, and Item is not branch-scoped, so BranchMorphVisibility would
+        // show another branch's purchase rate that its 'price_updated' row is
+        // deliberately hidden for (plan 12, invariant I6) - and duplicate it.
+        Item::created(fn (Item $item) => app(ActivityLogObserver::class)->created($item));
+        Customer::created(fn (Customer $customer) => app(ActivityLogObserver::class)->created($customer));
 
         // BranchContext caches the Main id, the allowed-branch sets and the
         // active flags for the lifetime of a request. Drop that cache when a

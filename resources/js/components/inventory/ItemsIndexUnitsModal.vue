@@ -108,9 +108,9 @@ function onUnitSaleRateInput(value) {
         return;
     }
     const vatRate = unitsItem.value?.is_vatable ? '13' : '0';
-    const result = rateIncludingVat(value, vatRate, 2);
+    const result = rateIncludingVat(value, vatRate, 4);
     if (result.ok) {
-        unitForm.mrp = result.value;
+        unitForm.mrp = formatRate(result.value);
     }
 }
 
@@ -120,9 +120,9 @@ function onUnitMrpInput(value) {
         return;
     }
     const vatRate = unitsItem.value?.is_vatable ? '13' : '0';
-    const result = rateExcludingVat(value, vatRate, 2);
+    const result = rateExcludingVat(value, vatRate, 4);
     if (result.ok) {
-        unitForm.sale_rate = result.value;
+        unitForm.sale_rate = formatRate(result.value);
     }
 }
 
@@ -195,7 +195,7 @@ defineExpose({ openUnits });
                     </div>
                     <div>
                         <Label for="unit_purchase_rate" class="mb-1">Purchase rate</Label>
-                        <Input id="unit_purchase_rate" v-model="unitForm.purchase_rate" type="number" step="0.01" min="0" placeholder="Defaults to item's rate" />
+                        <Input id="unit_purchase_rate" v-model="unitForm.purchase_rate" type="number" step="0.0001" min="0" placeholder="Defaults to item's rate" />
                         <p v-if="unitForm.errors.purchase_rate" class="mt-1 text-sm text-danger">{{ unitForm.errors.purchase_rate }}</p>
                     </div>
                     <div>
@@ -204,7 +204,7 @@ defineExpose({ openUnits });
                             id="unit_sale_rate"
                             :model-value="unitForm.sale_rate"
                             type="number"
-                            step="0.01"
+                            step="0.0001"
                             min="0"
                             placeholder="Defaults to item's rate"
                             @update:model-value="onUnitSaleRateInput"
@@ -217,7 +217,7 @@ defineExpose({ openUnits });
                             id="unit_mrp"
                             :model-value="unitForm.mrp"
                             type="number"
-                            step="0.01"
+                            step="0.0001"
                             min="0"
                             placeholder="Optional"
                             @update:model-value="onUnitMrpInput"

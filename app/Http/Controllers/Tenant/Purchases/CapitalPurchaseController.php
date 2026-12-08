@@ -7,6 +7,7 @@ use App\Enums\DepreciationPool;
 use App\Exports\CapitalPurchaseListExport;
 use App\Http\Controllers\Controller;
 use App\Models\Account;
+use App\Models\Area;
 use App\Models\Branch;
 use App\Models\CapitalPurchase;
 use App\Models\CapitalPurchaseSettlement;
@@ -19,6 +20,8 @@ use App\Models\Supplier;
 use App\Rules\OpenProject;
 use App\Support\AmountInWords;
 use App\Support\Billing\BillingException;
+use App\Support\Billing\RoundOffAccountMissing;
+use App\Support\Billing\RoundOffPosting;
 use App\Support\Branches\ActiveBranchSelection;
 use App\Support\Branches\BranchAccounts;
 use App\Support\Branches\BranchContext;
@@ -58,6 +61,8 @@ class CapitalPurchaseController extends Controller
 
     public function index(Request $request): Response
     {
+        $company = CompanySetting::current();
+
         // Branches (plan 12, BR12): the list follows the top-bar switcher and
         // names each row's branch only when several branches can appear. A
         // tenant that is not multi-branch gets the same query as before.
@@ -96,6 +101,8 @@ class CapitalPurchaseController extends Controller
                 )->toString(),
             ],
             'suppliers' => Supplier::query()->withCombinedFlag(['id', 'name', 'tpin'])->orderBy('name')->get(),
+            // Area picker of the create form's "+ New supplier" quick-add.
+            'areas' => Area::options(),
             // Line ledger picker: Fixed Assets and Expenses ledgers only.
             'accounts' => $this->lineAccountQuery()->orderBy('name')->get(['id', 'code', 'name']),
             // Bank pickers (create form + settlement modal): bank ledgers only.
@@ -104,7 +111,12 @@ class CapitalPurchaseController extends Controller
             // hides Cancel instead of offering a 403.
             'canCancel' => (bool) request()->user()?->can('capital_purchases.cancel'),
             'stores' => $this->storeOptions($request),
-            'defaultVatRate' => (string) (CompanySetting::current()->default_vat_rate ?? '13.00'),
+            'defaultVatRate' => (string) ($company->default_vat_rate ?? '13.00'),
+            // Round Off box of the create form: shown only while the tenant has it on.
+            'settings' => [
+                'round_off_enabled' => $company->round_off_enabled,
+                'round_off_precision' => $company->round_off_precision,
+            ],
             // Asset register (item 5): only accounts filed under Fixed
             // Assets can create a FixedAsset from their line.
             'depreciationCategories' => array_map(fn (DepreciationPool $pool) => $pool->value, DepreciationPool::cases()),
@@ -205,6 +217,14 @@ class CapitalPurchaseController extends Controller
                     $fail($e->getMessage());
                 }
             }],
+            // Signed (+ adds to the bill, - reduces it), so deliberately no
+            // `min`. CapitalPurchase::post() zeroes it unless the tenant enabled Round Off.
+            'round_off' => ['nullable', 'numeric', 'decimal:0,2', 'between:-'.CompanySetting::ROUND_OFF_LIMIT.','.CompanySetting::ROUND_OFF_LIMIT],
+            // Bill-level discount, same shape as Purchases: a flat rupee amount
+            // or a percentage. The calculator (DocumentCalculator) enforces
+            // the upper bounds (percentage <= 100, flat <= bill subtotal).
+            'discount' => ['nullable', 'numeric', 'min:0', 'decimal:0,2'],
+            'discount_type' => ['nullable', 'in:percentage,flat'],
             'expected_total' => ['nullable', 'string'],
             'lines' => ['required', 'array', 'min:1'],
             'lines.*.account_id' => ['required', 'integer', Rule::in($this->lineAccountQuery()->pluck('id')->all())],
@@ -231,17 +251,32 @@ class CapitalPurchaseController extends Controller
         $this->assertBillNumberIsNew($data);
         $this->assertAssetLinesAreComplete($data);
 
+        // No discount typed means none, as a flat zero.
+        $data['discount'] = ($data['discount'] ?? null) === null || $data['discount'] === '' ? '0' : $data['discount'];
+        $data['discount_type'] = $data['discount_type'] ?? 'flat';
+
         try {
             $capitalPurchase = CapitalPurchase::post($data, $data['lines'], $request->user());
         } catch (BillingException $e) {
             // C8: the browser previewed a total with money.js and sent it back.
             // A difference means the bill on screen was not the bill being
             // saved, so the save is refused rather than booking another amount.
-            throw ValidationException::withMessages(
-                $e->reason === BillingException::REASON_TOTAL_MISMATCH
-                    ? ['expected_total' => 'The bill total changed. Please review it before saving.']
-                    : ['lines' => $e->getMessage()]
-            );
+            throw ValidationException::withMessages(match (true) {
+                $e->reason === BillingException::REASON_TOTAL_MISMATCH => ['expected_total' => 'The bill total changed. Please review it before saving.'],
+                // A negative Round Off that takes the bill to zero or below is the
+                // Round Off field's problem, not a line's.
+                $e->reason === BillingException::REASON_TOTAL_NOT_POSITIVE && RoundOffPosting::isNegativeInput($data['round_off'] ?? null) => ['round_off' => 'Round off cannot take the bill total to zero or below.'],
+                // A discount above 100%, below zero or above the bill subtotal
+                // is the Discount field's problem, not a line's.
+                in_array($e->reason, [
+                    BillingException::REASON_HEADER_DISCOUNT_EXCEEDS_SUBTOTAL,
+                    BillingException::REASON_PERCENTAGE_OUT_OF_RANGE,
+                    BillingException::REASON_NEGATIVE_DISCOUNT,
+                ], true) => ['discount' => $e->getMessage()],
+                default => ['lines' => $e->getMessage()],
+            });
+        } catch (RoundOffAccountMissing $e) {
+            throw ValidationException::withMessages(['round_off' => $e->getMessage()]);
         } catch (AuthorizationException $e) {
             // The fiscal-year guard stays on `date`; a branch access refusal
             // raised this way goes to the branch picker (plan 12, BR12).
@@ -324,6 +359,8 @@ class CapitalPurchaseController extends Controller
                 'partial' => 'Cash + bank',
                 default => ucfirst($capitalPurchase->payment_mode),
             },
+            // Bill-level discount (the amount actually taken off, in rupees).
+            'discountAmount' => Money::of($capitalPurchase->discount_amount ?? '0'),
             'taxable' => Money::of($capitalPurchase->taxable_amount),
             'nontaxable' => Money::of($capitalPurchase->nontaxable_amount),
             'vat' => Money::of($capitalPurchase->vat_amount),

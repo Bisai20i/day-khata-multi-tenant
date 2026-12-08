@@ -1,14 +1,14 @@
 <script setup>
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { ChevronDown, ChevronUp, FileText } from '@lucide/vue';
 import Button from '@/components/ui/Button.vue';
 import DropdownMenu from '@/components/ui/DropdownMenu.vue';
 import DropdownMenuItem from '@/components/ui/DropdownMenuItem.vue';
 import RoundOffField from '@/components/ui/RoundOffField.vue';
-import { addMoney, formatMoney } from '@/lib/money';
+import { addMoney, formatMoney, sumMoney } from '@/lib/money';
 import { usePermissions } from '@/composables/usePermissions';
 
-defineProps({
+const props = defineProps({
     totals: { type: Object, default: null },
     // Round Off: v-model, only rendered while the tenant has it switched on.
     roundOff: { type: [String, Number], default: '' },
@@ -33,11 +33,27 @@ defineProps({
     moreOptionsLabel: { type: String, default: 'Charges & more options (store, bill discount, TDS, agent)' },
     showEstimate: { type: Boolean, default: true },
     showPrint: { type: Boolean, default: true },
+    // "Add another": v-model, shown only where the page offers it (the sale
+    // form); the page then keeps a blank form open after a save.
+    showAddAnother: { type: Boolean, default: false },
+    addAnother: { type: Boolean, default: false },
     // Screen-reader hint announced while the submit button is disabled.
     cannotSubmitHint: { type: String, default: 'Choose a customer and date and add at least one item to save.' },
 });
 
-const emit = defineEmits(['update:showMoreOptions', 'update:roundOff', 'cancel', 'print', 'estimate']);
+const emit = defineEmits(['update:showMoreOptions', 'update:roundOff', 'update:addAnother', 'cancel', 'print', 'estimate']);
+
+// One Discount figure for the whole bill, as the printed bill (pdf/sale.blade.php)
+// shows it: every line's own discount plus the bill discount. The calculator's
+// vatable/non-vatable subtotals are already net of line discounts, so Subtotal
+// adds them back - Subtotal - Discount still equals Taxable + Non-taxable.
+const lineDiscountTotal = computed(() => sumMoney((props.totals?.lines ?? []).map((line) => line.discount_amount)));
+const totalDiscount = computed(() => (props.totals ? addMoney(props.totals.header_discount, lineDiscountTotal.value) : null));
+const grossSubtotal = computed(() =>
+    props.totals
+        ? addMoney(addMoney(props.totals.vatable_subtotal, props.totals.non_vatable_subtotal), lineDiscountTotal.value)
+        : null,
+);
 
 // Save & Print opens GET /sales/{sale}/print (sales.print); without the key
 // the split button is hidden rather than saving and then opening a 403.
@@ -74,7 +90,7 @@ function submitAndPrint(copies) {
                 <thead>
                     <tr class="divide-x divide-border border-b-[1.5px] border-border bg-bg-subtle">
                         <th class="px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">Subtotal</th>
-                        <th class="px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">Discount</th>
+                        <th class="px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase" title="Line discounts plus the bill discount">Discount</th>
                         <th class="px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase" title="Amount on which VAT is charged">Taxable amount</th>
                         <th class="px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase" title="Amount with no VAT">Non-taxable amount</th>
                         <th class="px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase" title="Value Added Tax">VAT {{ isPan ? '(0% PAN)' : '' }}</th>
@@ -90,8 +106,8 @@ function submitAndPrint(copies) {
                 </thead>
                 <tbody>
                     <tr class="divide-x divide-border">
-                        <td class="px-3 py-1.5 font-bold text-text-strong">{{ formatMoney(addMoney(totals.vatable_subtotal, totals.non_vatable_subtotal)) }}</td>
-                        <td class="px-3 py-1.5 font-bold text-text-strong">{{ formatMoney(totals.header_discount) }}</td>
+                        <td class="px-3 py-1.5 font-bold text-text-strong">{{ formatMoney(grossSubtotal) }}</td>
+                        <td class="px-3 py-1.5 font-bold text-text-strong">{{ formatMoney(totalDiscount) }}</td>
                         <td class="px-3 py-1.5 font-bold text-text-strong">{{ formatMoney(totals.taxable_amount) }}</td>
                         <td class="px-3 py-1.5 font-bold text-text-strong">{{ formatMoney(totals.nontaxable_amount) }}</td>
                         <td class="px-3 py-1.5 font-bold text-text-strong">{{ formatMoney(totals.vat_amount) }}</td>
@@ -111,6 +127,20 @@ function submitAndPrint(copies) {
                 </tbody>
             </table>
         </div>
+        <!-- No totals (an unreadable or out-of-range Round Off blanks them): keep
+             the box on screen so it can be corrected, never unmount it mid-typing. -->
+        <div v-else-if="roundOffEnabled" class="flex items-center justify-end gap-2">
+            <label for="sale_round_off" class="text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">Round off</label>
+            <RoundOffField
+                id="sale_round_off"
+                compact
+                :model-value="roundOff"
+                :total-before-round-off="totalBeforeRoundOff"
+                :precision="roundOffPrecision"
+                :error="roundOffError"
+                @update:model-value="(v) => emit('update:roundOff', v)"
+            />
+        </div>
 
         <p v-if="totals && showPartialFields && !partialBalanced" class="text-xs font-semibold text-danger">
             Cash + bank amounts must add up to exactly {{ formatMoney(totals.settlement_due) }}.
@@ -128,6 +158,19 @@ function submitAndPrint(copies) {
             </button>
 
             <div class="flex items-center gap-2">
+                <label
+                    v-if="showAddAnother"
+                    class="mr-1 flex items-center gap-2 text-[13px] text-text-base"
+                    title="After saving, stay on this page with a blank form instead of going back to the list"
+                >
+                    <input
+                        type="checkbox"
+                        :checked="addAnother"
+                        class="size-4 border-[1.5px] border-border"
+                        @change="emit('update:addAnother', $event.target.checked)"
+                    />
+                    Add another
+                </label>
                 <Button variant="secondary" tone="purple" type="button" @click="$emit('cancel')">Cancel</Button>
                 <Button
                     v-if="showEstimate && can('sales.create')"

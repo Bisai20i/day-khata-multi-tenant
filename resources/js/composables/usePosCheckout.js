@@ -1,6 +1,7 @@
 import { ref } from 'vue';
 import { router, usePage } from '@inertiajs/vue3';
 import { todayInKathmandu } from '@/lib/format';
+import { normalizeRoundOff } from '@/lib/roundOff';
 import { usePermissions } from '@/composables/usePermissions';
 
 const PENDING_RECEIPT_KEY = 'pos-last-receipt';
@@ -31,7 +32,7 @@ export function toSalePayload(data, paymentMode, roundOffEnabled = false) {
     return {
         ...data,
         payment_mode: paymentMode,
-        round_off: roundOffEnabled ? (data.round_off ?? '') : '',
+        round_off: roundOffEnabled ? normalizeRoundOff(data.round_off) : '',
         discount: data.discount === '' ? '0' : data.discount,
         discount_type: data.discount_type === 'percent' ? 'percentage' : 'flat',
         cash_amount: data.cash_amount === '' ? '0' : data.cash_amount,

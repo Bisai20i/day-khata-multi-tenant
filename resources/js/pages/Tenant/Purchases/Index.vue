@@ -236,10 +236,13 @@ const canExportPurchases = computed(() => can('purchases.export'));
 // Store/cancel both redirect back to this same route + component, which
 // Inertia re-renders in place without an onMounted re-run - watch flash
 // status instead (same pattern as Sales/Index.vue).
+// The flash object itself is watched (a fresh one arrives with every response),
+// not its text: cancelling two purchases in a row, or saving twice with "Add
+// another", flashes the very same string, which alone would not toast again.
 watch(
-    () => page.props.flash?.status,
-    (status) => {
-        if (status) toast({ message: status, variant: 'success' });
+    () => page.props.flash,
+    (flash) => {
+        if (flash?.status) toast({ message: flash.status, variant: 'success' });
     },
     { immediate: true },
 );

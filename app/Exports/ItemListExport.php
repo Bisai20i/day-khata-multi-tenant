@@ -2,7 +2,6 @@
 
 namespace App\Exports;
 
-use App\Support\Money\Money;
 use App\Support\Money\Quantity;
 use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\FromCollection;
@@ -69,9 +68,9 @@ class ItemListExport extends DefaultValueBinder implements FromCollection, Shoul
                 $row['hs_code'] ?? '',
                 $row['is_stockable'] ? Quantity::of($row['stock'])->toFloat() : '',
                 Quantity::of($row['min_stock'])->toFloat(),
-                Money::of($row['purchase_rate'])->toFloat(),
-                Money::of($row['sale_rate'])->toFloat(),
-                Money::of($row['mrp'])->toFloat(),
+                Quantity::of($row['purchase_rate'])->toFloat(),
+                Quantity::of($row['sale_rate'])->toFloat(),
+                Quantity::of($row['mrp'])->toFloat(),
                 $row['is_vatable'] ? 'Yes' : 'No',
                 $row['is_stockable'] ? 'Yes' : 'No',
                 $row['inventory_class'],

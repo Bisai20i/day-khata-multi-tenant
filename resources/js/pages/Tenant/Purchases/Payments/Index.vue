@@ -88,10 +88,12 @@ const canCancelPayment = computed(() => can('payments.cancel'));
 // Posting/cancelling redirects back to this same route + component, which
 // Inertia re-renders in place without an onMounted re-run - watch the flash
 // prop instead (same pattern as every other module in this app).
+// The flash object is watched, not its text: cancelling two documents in a row
+// flashes the very same string, which alone would not toast the second time.
 watch(
-    () => page.props.flash?.status,
-    (status) => {
-        if (status) toast({ message: status, variant: 'success' });
+    () => page.props.flash,
+    (flash) => {
+        if (flash?.status) toast({ message: flash.status, variant: 'success' });
     },
     { immediate: true },
 );

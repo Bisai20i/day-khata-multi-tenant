@@ -184,6 +184,9 @@ const columns = [
                 row.original.trial_expired
                     ? h(Badge, { variant: 'warning', pill: true }, () => 'Trial expired')
                     : null,
+                row.original.license_expired
+                    ? h(Badge, { variant: 'warning', pill: true }, () => 'License expired')
+                    : null,
             ]),
     },
     { accessorKey: 'created_at', header: 'Created' },
@@ -314,6 +317,7 @@ const columns = [
                                 <Badge :variant="statusBadgeVariant[tenant.status] ?? 'neutral'" pill>{{ statusLabel[tenant.status] ?? tenant.status }}</Badge>
                                 <Badge v-if="tenant.past_grace_period" variant="danger" pill>Past grace period</Badge>
                                 <Badge v-if="tenant.trial_expired" variant="warning" pill>Trial expired</Badge>
+                                <Badge v-if="tenant.license_expired" variant="warning" pill>License expired</Badge>
                             </div>
                             <div class="flex gap-2 [&>*]:min-w-0 [&>*]:flex-1 [&>*]:px-2">
                                 <Button :as="Link" :href="`/tenants/${tenant.id}`" variant="secondary" tone="neutral" :aria-label="`View ${tenant.company_name}`">

@@ -53,6 +53,12 @@ Route::middleware('auth:platform')->prefix('tenants')->name('central.tenants.')-
         ->middleware('can:platform-owner')
         ->name('update-trial');
 
+    // Owner-only, same as trial: the license period (start/end) is set per
+    // tenant from the tenant page. Informational, like the trial expiry.
+    Route::put('/{tenant}/license', [TenantController::class, 'updateLicense'])
+        ->middleware('can:platform-owner')
+        ->name('update-license');
+
     // Owner-only: recovering a tenant whose owner has left hands the whole
     // company over to another user, so it is not routine support work.
     Route::post('/{tenant}/owner', [TenantOwnerController::class, 'update'])

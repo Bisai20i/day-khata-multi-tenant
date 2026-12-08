@@ -59,7 +59,14 @@ function onCloseAutoFocus(event) {
 </script>
 
 <template>
-    <Modal :open="!!request" :title="request?.title ?? ''" size="compact" @update:open="onOpenChange" @close-auto-focus="onCloseAutoFocus">
+    <Modal
+        :open="!!request"
+        :title="request?.title ?? ''"
+        size="compact"
+        overlay-class="z-[60]"
+        @update:open="onOpenChange"
+        @close-auto-focus="onCloseAutoFocus"
+    >
         <p v-if="request?.message" class="text-[13px] text-text-muted">{{ request.message }}</p>
         <template v-if="request?.details?.length">
             <p v-if="request.detailsTitle" class="mt-3 text-[13px] text-text-muted">{{ request.detailsTitle }}</p>

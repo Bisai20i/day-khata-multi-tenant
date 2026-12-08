@@ -48,7 +48,7 @@ class ActivityLogController extends Controller
                     'company_name' => $log->tenant->company_name,
                 ] : null,
                 'metadata' => $log->metadata,
-                'created_at' => $log->created_at?->format('Y-m-d H:i:s'),
+                'created_at' => $log->created_at?->copy()->setTimezone('Asia/Kathmandu')->format('Y-m-d H:i:s'),
             ]);
 
         return Inertia::render('Central/ActivityLog/Index', [

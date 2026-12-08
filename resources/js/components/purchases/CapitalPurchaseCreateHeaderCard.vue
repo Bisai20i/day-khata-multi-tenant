@@ -1,4 +1,5 @@
 <script setup>
+import { Plus } from '@lucide/vue';
 import Card from '@/components/ui/Card.vue';
 import Input from '@/components/ui/Input.vue';
 import Select from '@/components/ui/Select.vue';
@@ -22,7 +23,12 @@ defineProps({
     noProjectValue: { type: String, default: 'none' },
     branchOptions: { type: Array, default: () => [] },
     showBranchPicker: { type: Boolean, default: false },
+    // POST /suppliers is gated suppliers.create, so the "+" quick-add button
+    // is hidden without it (same as PurchaseCreateSupplierCard).
+    canAddSupplier: { type: Boolean, default: false },
 });
+
+defineEmits(['add-supplier']);
 
 const branchId = defineModel('branchId', { type: [Number, null], default: null });
 </script>
@@ -44,7 +50,19 @@ const branchId = defineModel('branchId', { type: [Number, null], default: null }
                     placeholder="Optional unless credit/partial"
                     :aria-describedby="form.errors.supplier_id ? 'cp-supplier-error' : undefined"
                     @update:model-value="(v) => (form.supplier_id = v)"
-                />
+                >
+                    <template v-if="canAddSupplier" #addon>
+                        <button
+                            type="button"
+                            class="flex items-center justify-center text-text-muted hover:text-primary"
+                            aria-label="Add new supplier"
+                            title="Add new supplier"
+                            @click="$emit('add-supplier')"
+                        >
+                            <Plus class="h-3.5 w-3.5" />
+                        </button>
+                    </template>
+                </Combobox>
                 <p v-if="form.errors.supplier_id" id="cp-supplier-error" class="mt-1 text-sm text-danger" role="alert">{{ form.errors.supplier_id }}</p>
             </div>
             <div>

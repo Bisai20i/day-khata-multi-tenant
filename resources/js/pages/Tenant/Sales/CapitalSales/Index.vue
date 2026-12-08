@@ -33,6 +33,8 @@ defineProps({
     accounts: { type: Array, default: () => [] },
     stores: { type: Array, default: () => [] },
     defaultVatRate: { type: String, default: '13.00' },
+    // Round Off settings of the create form: { round_off_enabled, round_off_precision }.
+    settings: { type: Object, default: () => ({ round_off_enabled: false, round_off_precision: '1' }) },
     // Branch picker of the create form (BranchFormOptions::props()).
     branchOptions: { type: Array, default: () => [] },
     defaultBranchId: { type: Number, default: null },
@@ -49,10 +51,12 @@ useLayoutChrome('Capital Sales');
 // Store/cancel both redirect back to this same route + component, which
 // Inertia re-renders in place without an onMounted re-run - watch flash
 // status instead (same pattern as Sales/Index.vue).
+// The flash object is watched, not its text: cancelling two documents in a row
+// flashes the very same string, which alone would not toast the second time.
 watch(
-    () => page.props.flash?.status,
-    (status) => {
-        if (status) toast({ message: status, variant: 'success' });
+    () => page.props.flash,
+    (flash) => {
+        if (flash?.status) toast({ message: flash.status, variant: 'success' });
     },
     { immediate: true },
 );
@@ -211,6 +215,8 @@ const columns = [
                 :accounts="accounts"
                 :stores="stores"
                 :default-vat-rate="defaultVatRate"
+                :round-off-enabled="!!settings.round_off_enabled"
+                :round-off-precision="String(settings.round_off_precision ?? '1')"
                 :branch-options="branchOptions"
                 :default-branch-id="defaultBranchId"
                 :projects="projects"

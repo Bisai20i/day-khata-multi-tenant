@@ -3,8 +3,11 @@
 namespace App\Observers;
 
 use App\Models\ActivityLog;
+use App\Models\Customer;
+use App\Models\Item;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Str;
 
 /**
  * A single generic observer, attached to a fixed list of financial models in
@@ -17,6 +20,16 @@ class ActivityLogObserver
      * Stored in place of a hidden attribute's value in a logged change set.
      */
     public const REDACTED = '[redacted]';
+
+    /**
+     * Models whose log description also carries their `name` attribute.
+     * Deliberately limited to the master records whose creation is logged
+     * by AppServiceProvider's created-only hooks, so every other model's
+     * description stays exactly "Class #id action".
+     *
+     * @var list<class-string<Model>>
+     */
+    private const NAMED_MODELS = [Item::class, Customer::class];
 
     public function created(Model $model): void
     {
@@ -66,8 +79,26 @@ class ActivityLogObserver
             'action' => $action,
             'subject_type' => $model->getMorphClass(),
             'subject_id' => $model->getKey(),
-            'description' => sprintf('%s #%s %s', class_basename($model), $model->getKey(), $action),
+            'description' => $this->description($model, $action),
             'changes' => $changes,
         ]);
+    }
+
+    /**
+     * "Sale #12 created" for every model, plus the record's name for the
+     * master-data models in NAMED_MODELS ("Item #5 (Rice 1kg) created"), so
+     * an item or customer is recognisable without opening it. Capped to fit
+     * activity_logs.description (VARCHAR 255) - an over-long value would
+     * fail the insert on MySQL and with it the save being logged.
+     */
+    private function description(Model $model, string $action): string
+    {
+        $name = in_array($model::class, self::NAMED_MODELS, true)
+            ? trim((string) $model->getAttribute('name'))
+            : '';
+
+        return $name === ''
+            ? sprintf('%s #%s %s', class_basename($model), $model->getKey(), $action)
+            : Str::limit(sprintf('%s #%s (%s) %s', class_basename($model), $model->getKey(), Str::limit($name, 150), $action), 250);
     }
 }

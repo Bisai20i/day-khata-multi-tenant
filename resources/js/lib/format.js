@@ -93,6 +93,84 @@ export function todayInKathmandu(now = new Date()) {
     return `${found.year}-${found.month}-${found.day}`;
 }
 
+/** @type {Intl.DateTimeFormat|null} */
+let kathmanduDateTimeFormatter = null;
+
+function getKathmanduDateTimeFormatter() {
+    if (kathmanduDateTimeFormatter === null) {
+        kathmanduDateTimeFormatter = new Intl.DateTimeFormat('en-US', {
+            timeZone: KATHMANDU_TIME_ZONE,
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hourCycle: 'h23',
+        });
+    }
+
+    return kathmanduDateTimeFormatter;
+}
+
+function formatInstantInKathmandu(date) {
+    const found = {};
+
+    for (const part of getKathmanduDateTimeFormatter().formatToParts(date)) {
+        found[part.type] = part.value;
+    }
+
+    return `${found.year}-${found.month}-${found.day} ${found.hour}:${found.minute}:${found.second}`;
+}
+
+/**
+ * Formats a timestamp as Nepal clock time (Asia/Kathmandu, UTC+05:45), `YYYY-MM-DD HH:mm:ss`
+ * in 24h. This is NPT clock time in AD, not Bikram Sambat. Used for audit/activity logs,
+ * whose `created_at` reaches the browser as a UTC ISO string
+ * (`2026-12-08T04:15:00.000000Z`).
+ *
+ * - A string that carries a timezone (`Z` or `+05:45` style offset) and any `Date` is an
+ *   exact instant, so it is converted to Kathmandu time.
+ * - A string with NO timezone (`"2026-09-12 10:30:00"`) is assumed to already be Kathmandu
+ *   wall-clock time (that is what the central log controller sends), so it is returned
+ *   as-is, normalised to `YYYY-MM-DD HH:mm:ss`. Parsing it with `new Date()` would treat it
+ *   as the browser's local zone and shift it wrongly.
+ * - Blank or unparsable input returns an empty string.
+ *
+ * @param {string|Date|null|undefined} value
+ * @returns {string}
+ */
+export function formatKathmanduDateTime(value) {
+    if (value === null || value === undefined || value === '') {
+        return '';
+    }
+
+    if (value instanceof Date) {
+        return Number.isNaN(value.getTime()) ? '' : formatInstantInKathmandu(value);
+    }
+
+    if (typeof value !== 'string') {
+        return '';
+    }
+
+    const text = value.trim();
+    const match = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::(\d{2}))?(?:\.\d+)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?$/i.exec(text);
+
+    if (!match) {
+        return '';
+    }
+
+    const [, datePart, hourMinute, seconds, zone] = match;
+
+    if (!zone) {
+        return `${datePart} ${hourMinute}:${seconds ?? '00'}`;
+    }
+
+    const instant = new Date(text.replace(' ', 'T'));
+
+    return Number.isNaN(instant.getTime()) ? '' : formatInstantInKathmandu(instant);
+}
+
 /**
  * Formats a stored AD date as its Bikram Sambat equivalent, `YYYY-MM-DD` (BS) - the same
  * shape `App\Support\NepaliCalendar::formatBs()` prints on PDFs.

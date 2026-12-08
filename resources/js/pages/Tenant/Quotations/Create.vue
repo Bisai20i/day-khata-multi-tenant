@@ -2,6 +2,7 @@
 import { computed, nextTick, ref } from 'vue';
 import { useForm } from '@inertiajs/vue3';
 import Card from '@/components/ui/Card.vue';
+import DismissibleAlert from '@/components/ui/DismissibleAlert.vue';
 import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
 import Label from '@/components/ui/Label.vue';
@@ -361,9 +362,7 @@ function submit() {
                     />
                 </div>
 
-                <p v-if="previewError" class="mt-2 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger">
-                    {{ previewError }}
-                </p>
+                <DismissibleAlert :message="previewError" />
             </Card>
 
             <Card variant="panel" title="Notes" class="!p-4">

@@ -1,6 +1,6 @@
 import { computed, watch } from 'vue';
 import { addMoney, calculateDocument, compareMoney, moneyEquals, parseMoney, subtractMoney } from '@/lib/money';
-import { totalBeforeRoundOff as totalBeforeRoundOffOf } from '@/lib/roundOff';
+import { normalizeRoundOff, roundOffLimitError, totalBeforeRoundOff as totalBeforeRoundOffOf } from '@/lib/roundOff';
 
 /**
  * POS totals: one preview, identical to the server's calculator.
@@ -35,9 +35,9 @@ export function usePosTotals({ props, form, itemsById, activeInvoiceType = null 
     // server, which forces 0 (CompanySetting::effectiveRoundOff()).
     const roundOffEnabled = computed(() => !!props.invoiceSettings?.round_off_enabled);
     const roundOffPrecision = computed(() => String(props.invoiceSettings?.round_off_precision ?? '1'));
-    const effectiveRoundOff = computed(() => (roundOffEnabled.value ? (form.round_off ?? '') : ''));
+    const effectiveRoundOff = computed(() => (roundOffEnabled.value ? normalizeRoundOff(form.round_off) : ''));
 
-    const preview = computed(() =>
+    const calculated = computed(() =>
         calculateDocument(
             form.lines.map((line) => ({
                 quantity: line.quantity,
@@ -58,6 +58,13 @@ export function usePosTotals({ props, form, itemsById, activeInvoiceType = null 
         ),
     );
 
+    // Over the server's +-limit: no total, so the sale cannot be completed and
+    // the message shows (previewError) instead of a 422 after the click.
+    const roundOffError = computed(() => roundOffLimitError(effectiveRoundOff.value));
+    const preview = computed(() =>
+        roundOffError.value ? { ok: false, reason: 'round_off_limit', message: roundOffError.value } : calculated.value,
+    );
+
     const totals = computed(() => (preview.value.ok ? preview.value.totals : null));
 
     // The bill total with Round Off taken back out - what the "Suggested"
@@ -72,6 +79,7 @@ export function usePosTotals({ props, form, itemsById, activeInvoiceType = null 
     }
 
     const previewError = computed(() => {
+        if (roundOffError.value) return roundOffError.value;
         if (preview.value.ok || form.lines.length === 0) return null;
 
         const unpriced = form.lines.filter(isRateMissing);

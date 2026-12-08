@@ -3,6 +3,7 @@ import { ref, computed, watch } from 'vue';
 import { useForm, usePage } from '@inertiajs/vue3';
 import Card from '@/components/ui/Card.vue';
 import Button from '@/components/ui/Button.vue';
+import DismissibleAlert from '@/components/ui/DismissibleAlert.vue';
 import SaleCreateCustomerCard from '@/components/sales/SaleCreateCustomerCard.vue';
 import SaleCreateCustomerModal from '@/components/sales/SaleCreateCustomerModal.vue';
 import SaleCreateItemModal from '@/components/sales/SaleCreateItemModal.vue';
@@ -17,6 +18,7 @@ import { useSaleCreatePreview } from '@/composables/useSaleCreatePreview';
 import { useSaleCreateCustomer } from '@/composables/useSaleCreateCustomer';
 import { compareMoney, percentOf } from '@/lib/money';
 import { toSaleCreatePayload } from '@/lib/saleCreate';
+import { normalizeRoundOff } from '@/lib/roundOff';
 import { todayInKathmandu } from '@/lib/format';
 import { usePermissions } from '@/composables/usePermissions';
 import PosEstimateModal from '@/components/pos/PosEstimateModal.vue';
@@ -26,6 +28,7 @@ import Badge from '@/components/ui/Badge.vue';
 import Combobox from '@/components/ui/Combobox.vue';
 import Label from '@/components/ui/Label.vue';
 import { useDocumentBranchStore } from '@/composables/useDocumentBranchStore';
+import { useAddAnotherPreference } from '@/composables/useAddAnotherPreference';
 
 /**
  * Every rupee shown on this form comes from calculateDocument(), the exact
@@ -131,26 +134,24 @@ const form = useForm(defaultFormData());
 const selectedCustomer = computed(() => props.customers.find((c) => c.id === form.customer_id) ?? null);
 const canToggleInvoiceType = computed(() => props.invoiceSettings?.active_invoice_type !== 'pan' && selectedCustomer.value?.invoicing_mode === 'both');
 
-watch(
-    selectedCustomer,
-    (customer) => {
-        if (props.invoiceSettings?.active_invoice_type === 'pan') {
-            form.invoice_type = 'pan';
-            return;
+function syncInvoiceType(customer) {
+    if (props.invoiceSettings?.active_invoice_type === 'pan') {
+        form.invoice_type = 'pan';
+        return;
+    }
+    const mode = customer?.invoicing_mode ?? null;
+    if (mode === 'full' || mode === 'abbreviated') {
+        form.invoice_type = mode;
+    } else if (mode === 'both') {
+        if (form.invoice_type !== 'full' && form.invoice_type !== 'abbreviated') {
+            form.invoice_type = props.invoiceSettings?.active_invoice_type === 'abbreviated' ? 'abbreviated' : 'full';
         }
-        const mode = customer?.invoicing_mode ?? null;
-        if (mode === 'full' || mode === 'abbreviated') {
-            form.invoice_type = mode;
-        } else if (mode === 'both') {
-            if (form.invoice_type !== 'full' && form.invoice_type !== 'abbreviated') {
-                form.invoice_type = props.invoiceSettings?.active_invoice_type === 'abbreviated' ? 'abbreviated' : 'full';
-            }
-        } else {
-            form.invoice_type = props.invoiceSettings?.active_invoice_type ?? 'full';
-        }
-    },
-    { immediate: true },
-);
+    } else {
+        form.invoice_type = props.invoiceSettings?.active_invoice_type ?? 'full';
+    }
+}
+
+watch(selectedCustomer, syncInvoiceType, { immediate: true });
 
 const invoiceType = computed(() => form.invoice_type || props.invoiceSettings?.active_invoice_type || 'full');
 
@@ -206,7 +207,7 @@ form.defaults('store_id', form.store_id);
 // The create payload, with Round Off always '' while the tenant has the
 // feature off so a stale value can never be submitted or estimated.
 function buildPayload(data) {
-    return { ...toSaleCreatePayload(data), round_off: roundOffEnabled.value ? data.round_off : '' };
+    return { ...toSaleCreatePayload(data), round_off: roundOffEnabled.value ? normalizeRoundOff(data.round_off) : '' };
 }
 
 const { isPanInvoice, effectiveVatRate, itemOptions, itemsById, selectLineUnit, selectLineItem, applyLineMrp } =
@@ -265,6 +266,25 @@ function selectAgent(agentId) {
     }
 }
 
+// "Add another": keep this form open after a save, blank and ready for the
+// next bill, instead of closing it back to the list. Remembered per browser.
+const addAnother = useAddAnotherPreference('daykhata.sale.addAnother');
+
+/**
+ * A fresh bill: the defaults a newly opened form has, apart from the branch
+ * and store, which stay as chosen (the branch picker is not reset, so the
+ * store must keep matching it). Setting the defaults first stops Inertia
+ * taking the just-posted bill as the new "unchanged" state.
+ */
+function resetForNextSale() {
+    form.defaults({ ...defaultFormData(), store_id: form.store_id });
+    form.reset();
+    form.clearErrors();
+    syncInvoiceType(selectedCustomer.value);
+    stagingRow.value?.reset();
+    stagingRow.value?.focusItem();
+}
+
 function submit(print = false, copies = 1) {
     if (!totals.value) return;
 
@@ -279,6 +299,10 @@ function submit(print = false, copies = 1) {
             const created = page.props.flash?.created;
             if (print && created?.print_url && can('sales.print')) {
                 window.open(`${created.print_url}?copies=${copies}`, '_blank');
+            }
+            if (addAnother.value) {
+                resetForNextSale();
+                return;
             }
             emit('posted');
         },
@@ -392,9 +416,7 @@ function submit(print = false, copies = 1) {
                 @remove="(index) => form.lines.splice(index, 1)"
             />
 
-            <p v-if="previewError" class="mt-2 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger">
-                {{ previewError }}
-            </p>
+            <DismissibleAlert :message="previewError" />
         </Card>
 
         <SaleCreatePaymentNotes
@@ -438,6 +460,8 @@ function submit(print = false, copies = 1) {
         <SaleCreateTotalsBar
             v-model:show-more-options="showMoreOptions"
             v-model:round-off="form.round_off"
+            v-model:add-another="addAnother"
+            show-add-another
             :totals="totals"
             :round-off-enabled="roundOffEnabled"
             :round-off-precision="String(invoiceSettings.round_off_precision ?? '1')"

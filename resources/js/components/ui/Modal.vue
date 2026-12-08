@@ -21,6 +21,9 @@ const props = defineProps({
     description: { type: String, default: '' },
     size: { type: String, default: 'default' },
     dirty: { type: Boolean, default: false },
+    // Stacking layer of the backdrop. The confirm dialog raises it so it always
+    // opens above whichever modal asked the question.
+    overlayClass: { type: String, default: 'z-50' },
     class: { type: [String, Array, Object], default: '' },
 });
 
@@ -84,7 +87,7 @@ function onOpenAutoFocus(event) {
 <template>
     <DialogRoot :open="open" @update:open="onOpenChange">
         <DialogPortal>
-            <DialogOverlay class="fixed inset-0 z-50 flex items-center justify-center bg-overlay p-3 sm:p-4">
+            <DialogOverlay :class="cn('fixed inset-0 flex items-center justify-center bg-overlay p-3 sm:p-4', overlayClass)">
                 <DialogContent
                     :class="cn(
                         'relative flex max-h-[calc(100dvh-1.5rem)] w-full flex-col overflow-hidden bg-bg-surface shadow-[0_10px_25px_rgba(0,0,0,.15)] outline-none sm:max-h-[85vh]',

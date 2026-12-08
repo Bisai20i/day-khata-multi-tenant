@@ -17,9 +17,10 @@ use Illuminate\Database\Eloquent\Relations\MorphTo;
 class ActivityLog extends Model
 {
     /**
-     * No updated_at column exists (this is an append-only log), and
-     * created_at is set by the database itself (useCurrent()) rather than
-     * Eloquent, but Eloquent still needs to know updated_at doesn't exist.
+     * No updated_at column exists (this is an append-only log), so Eloquent is
+     * told not to write one. created_at is still stamped by Eloquent with
+     * now() in the app timezone (Asia/Kathmandu); the migration's useCurrent()
+     * default is only a fallback for a raw insert that omits it.
      */
     const UPDATED_AT = null;
 

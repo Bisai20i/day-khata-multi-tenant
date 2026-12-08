@@ -210,7 +210,12 @@ function onStagingEnter(field) {
     addStagingLine();
 }
 
-defineExpose({ stage, focusItem });
+/** Drops a half-typed line (used after "Add another" resets the form). */
+function reset() {
+    stagingLine.value = emptyPurchaseLine();
+}
+
+defineExpose({ stage, focusItem, reset });
 </script>
 
 <template>

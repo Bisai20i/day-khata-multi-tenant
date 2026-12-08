@@ -47,7 +47,7 @@ export function useSaleCreateCustomer(form, props, { stageItem } = {}) {
     }
 
     const itemModalOpen = ref(false);
-    const itemForm = useForm({ item_category_id: null, name: '', unit: '', purchase_rate: '', sale_rate: '' });
+    const itemForm = useForm({ item_category_id: null, name: '', unit: '', purchase_rate: '', sale_rate: '', is_vatable: false });
     const itemCategoryOptions = computed(() => (props.itemCategories ?? []).map((c) => ({ value: c.id, label: c.name })));
 
     function openItemModal() {
@@ -73,6 +73,7 @@ export function useSaleCreateCustomer(form, props, { stageItem } = {}) {
             ...data,
             purchase_rate: data.purchase_rate === '' ? null : data.purchase_rate,
             sale_rate: data.sale_rate === '' ? null : data.sale_rate,
+            is_vatable: !!data.is_vatable,
             quick_add: true,
         })).post('/items', {
             preserveState: true,

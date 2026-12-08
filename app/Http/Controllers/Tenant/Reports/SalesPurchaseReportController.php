@@ -522,17 +522,6 @@ class SalesPurchaseReportController extends Controller
     }
 
     /**
-     * A capital document stores no round-off column, so its Round Off is
-     * whatever closes Sub Total + VAT to the stored Total (normally 0.00).
-     * Derived from the same signed strings, so the row adds up by
-     * construction and the book's column totals tie to its Total.
-     */
-    private function derivedRoundOff(string $total, string $subtotal, string $vat): string
-    {
-        return Money::of($total)->minus($subtotal)->minus($vat)->toString();
-    }
-
-    /**
      * @return array<string, mixed>
      */
     private function capitalSaleVatRow(CapitalSale $sale, string $date, string $entry): array
@@ -541,8 +530,6 @@ class SalesPurchaseReportController extends Controller
         $taxable = $this->signed($sale->taxable_amount, $sign);
         $nontaxable = $this->signed($sale->nontaxable_amount, $sign);
         $subtotal = Money::of($taxable)->plus(Money::of($nontaxable))->toString();
-        $vat = $this->signed($sale->vat_amount, $sign);
-        $total = $this->signed($sale->total, $sign);
 
         return [
             'kind' => 'capital_sale',
@@ -557,10 +544,10 @@ class SalesPurchaseReportController extends Controller
             'subtotal' => $subtotal,
             'nontaxable_amount' => $nontaxable,
             'taxable_amount' => $taxable,
-            'vat_amount' => $vat,
+            'vat_amount' => $this->signed($sale->vat_amount, $sign),
             'capital_amount' => $this->signed($sale->taxable_amount, $sign),
-            'round_off' => $this->derivedRoundOff($total, $subtotal, $vat),
-            'total' => $total,
+            'round_off' => $this->signed($sale->round_off, $sign),
+            'total' => $this->signed($sale->total, $sign),
             'capital' => true,
         ];
     }
@@ -689,8 +676,6 @@ class SalesPurchaseReportController extends Controller
         $taxable = $this->signed($purchase->taxable_amount, $sign);
         $nontaxable = $this->signed($purchase->nontaxable_amount, $sign);
         $subtotal = Money::of($taxable)->plus(Money::of($nontaxable))->toString();
-        $vat = $this->signed($purchase->vat_amount, $sign);
-        $total = $this->signed($purchase->total, $sign);
 
         return [
             'kind' => 'capital_purchase',
@@ -704,14 +689,14 @@ class SalesPurchaseReportController extends Controller
             'subtotal' => $subtotal,
             'nontaxable_amount' => $nontaxable,
             'taxable_amount' => $taxable,
-            'vat_amount' => $vat,
+            'vat_amount' => $this->signed($purchase->vat_amount, $sign),
             'capital_amount' => $purchase->type === 'capital' ? $this->signed($purchase->taxable_amount, $sign) : Money::zero()->toString(),
             // A whole CapitalPurchase document is already its own "capital"
             // bucket above, so it never contributes to the fixed-asset
             // breakdown of an ordinary Purchase's vat_amount.
             'fixed_asset_vat_amount' => Money::zero()->toString(),
-            'round_off' => $this->derivedRoundOff($total, $subtotal, $vat),
-            'total' => $total,
+            'round_off' => $this->signed($purchase->round_off, $sign),
+            'total' => $this->signed($purchase->total, $sign),
             // A CapitalPurchase document carries no TDS.
             'tds_amount' => Money::zero()->toString(),
             'capital' => $purchase->type === 'capital',

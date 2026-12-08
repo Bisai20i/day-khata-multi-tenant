@@ -212,7 +212,7 @@ const { can } = usePermissions();
         </Card>
 
         <!-- Totals -->
-        <Card v-if="totals || form.errors.lines || form.errors.expected_total || form.errors.branch_id || form.errors.store_id" variant="panel" class="shrink-0">
+        <Card v-if="totals || previewError || form.errors.lines || form.errors.expected_total || form.errors.branch_id || form.errors.store_id" variant="panel" class="shrink-0">
             <dl v-if="totals" class="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 text-[13px]" aria-live="polite">
                 <dt class="text-text-muted">Subtotal</dt>
                 <dd class="text-right font-medium text-text-strong tabular-nums">{{ formatMoney(addMoney(totals.vatable_subtotal, totals.non_vatable_subtotal)) }}</dd>
@@ -235,7 +235,8 @@ const { can } = usePermissions();
                 <dt class="pos-grand mt-1 border-t border-border pt-2">Grand total</dt>
                 <dd class="pos-grand-amt mt-1 border-t border-border pt-2 text-right tabular-nums">{{ formatMoney(totals.total) }}</dd>
             </dl>
-            <p v-else-if="!previewError" class="text-sm text-text-faint">Totals appear once the cart has items.</p>
+            <p v-else-if="previewError" class="text-sm font-semibold text-danger" role="alert">{{ previewError }}</p>
+            <p v-else class="text-sm text-text-faint">Totals appear once the cart has items.</p>
             <p v-if="form.errors.lines" class="mt-2 text-sm text-danger">{{ form.errors.lines }}</p>
             <p v-if="form.errors.expected_total" class="mt-2 text-sm text-danger">{{ form.errors.expected_total }}</p>
             <!-- Shown here too: the picker may be hidden and the store sits

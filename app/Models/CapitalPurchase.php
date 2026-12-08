@@ -10,6 +10,7 @@ use App\Models\Concerns\BelongsToBranch;
 use App\Support\Billing\BillingException;
 use App\Support\Billing\DocumentCalculator;
 use App\Support\Billing\DocumentTotals;
+use App\Support\Billing\RoundOffPosting;
 use App\Support\Branches\BranchContext;
 use App\Support\Branches\DocumentBranch;
 use App\Support\Money\InvalidAmount;
@@ -51,8 +52,9 @@ use InvalidArgumentException;
     'supplier_id', 'supplier_pan', 'store_id', 'journal_voucher_id', 'type',
     'bill_number', 'bill_number_guard', 'date', 'narration',
     'payment_mode', 'bank_account_id', 'cash_amount', 'bank_amount',
+    'discount', 'discount_type', 'discount_amount',
     'taxable_amount', 'nontaxable_amount', 'vat_rate', 'vat_amount',
-    'total', 'status', 'created_by',
+    'total', 'round_off', 'status', 'created_by',
     'cancelled_at', 'cancelled_by', 'cancel_reason', 'reversal_journal_voucher_id', 'branch_id',
     'project_id',
 ])]
@@ -70,11 +72,14 @@ class CapitalPurchase extends Model
             'cancelled_at' => 'datetime',
             'cash_amount' => Decimal::class.':2',
             'bank_amount' => Decimal::class.':2',
+            'discount' => Decimal::class.':2',
+            'discount_amount' => Decimal::class.':2',
             'taxable_amount' => Decimal::class.':2',
             'nontaxable_amount' => Decimal::class.':2',
             'vat_rate' => Decimal::class.':2',
             'vat_amount' => Decimal::class.':2',
             'total' => Decimal::class.':2',
+            'round_off' => Decimal::class.':2',
             'branch_id' => 'integer',
             'project_id' => 'integer',
         ];
@@ -289,8 +294,10 @@ class CapitalPurchase extends Model
      * handed over as quantity 1 at a rate of the line amount: a capital
      * purchase carries no items and no units, so quantity and conversion
      * factor are both fixed at 1 and the line's gross is the amount itself.
+     * A bill discount is spread over the lines (DocumentTotals::lineNetValues()),
+     * so each line is stored, debited and capitalised at its net value.
      *
-     * @param  array{supplier_id?: int|null, type: string, bill_number?: string|null, date: string, narration?: string|null, payment_mode: string, bank_account_id?: int|null, cash_amount?: mixed, bank_amount?: mixed, vat_rate?: mixed, expected_total?: mixed, store_id?: int, branch_id?: int|null, project_id?: int|string|null}  $data
+     * @param  array{supplier_id?: int|null, type: string, bill_number?: string|null, date: string, narration?: string|null, payment_mode: string, bank_account_id?: int|null, cash_amount?: mixed, bank_amount?: mixed, vat_rate?: mixed, discount?: mixed, discount_type?: string|null, round_off?: mixed, expected_total?: mixed, store_id?: int, branch_id?: int|null, project_id?: int|string|null}  $data
      * @param  array<int, array{account_id: int, amount: mixed, narration?: string|null, vatable?: bool}>  $lines
      */
     public static function post(array $data, array $lines, User $actor): self
@@ -353,17 +360,18 @@ class CapitalPurchase extends Model
 
             $totals = static::calculateTotals($data, $lines);
             $total = $totals->total;
+            $netValues = $totals->lineNetValues();
 
             $voucherLines = [];
             $preparedLines = [];
 
             foreach (array_values($lines) as $index => $line) {
-                $lineTotal = $totals->lines[$index]->lineTotal;
+                $netValue = $netValues[$index];
 
                 $preparedLines[] = [
                     'account_id' => $line['account_id'],
                     'narration' => $line['narration'] ?? null,
-                    'amount' => $lineTotal->toString(),
+                    'amount' => $netValue->toString(),
                     'vatable' => $totals->lines[$index]->vatable,
                     // Capital purchase asset register (item 5): a "capital"
                     // line may optionally create its own FixedAsset row,
@@ -379,7 +387,7 @@ class CapitalPurchase extends Model
 
                 $voucherLines[] = [
                     'account_id' => $line['account_id'],
-                    'debit' => $lineTotal->toString(),
+                    'debit' => $netValue->toString(),
                     'credit' => '0.00',
                     'narration' => $line['narration'] ?? null,
                 ];
@@ -393,6 +401,12 @@ class CapitalPurchase extends Model
                     'credit' => '0.00',
                     'narration' => 'Input VAT',
                 ];
+            }
+
+            // The supplier / cash / bank leg below already carries Round Off
+            // inside `total`; INI31 takes the other side (+ debits it, - credits it).
+            if ($roundOffLine = RoundOffPosting::line($totals->roundOff, creditWhenPositive: false)) {
+                $voucherLines[] = $roundOffLine;
             }
 
             $paymentMode = $data['payment_mode'];
@@ -503,11 +517,16 @@ class CapitalPurchase extends Model
                 'bank_account_id' => $data['bank_account_id'] ?? null,
                 'cash_amount' => $paymentMode === 'partial' ? $cashAmount?->toString() : null,
                 'bank_amount' => $paymentMode === 'partial' ? $bankAmount?->toString() : null,
+                // As typed (validated by the calculator) + the rupees taken off.
+                'discount' => Money::of(filled($data['discount'] ?? null) ? $data['discount'] : '0')->toString(),
+                'discount_type' => filled($data['discount_type'] ?? null) ? $data['discount_type'] : 'flat',
+                'discount_amount' => $totals->headerDiscount->toString(),
                 'taxable_amount' => $totals->taxableAmount->toString(),
                 'nontaxable_amount' => $totals->nontaxableAmount->toString(),
                 'vat_rate' => $totals->vatRate,
                 'vat_amount' => $totals->vatAmount->toString(),
                 'total' => $total->toString(),
+                'round_off' => $totals->roundOff->toString(),
                 'status' => 'posted',
                 'created_by' => $actor->id,
             ]);
@@ -604,7 +623,7 @@ class CapitalPurchase extends Model
      * browser's `expected_total`) with the identical calculation the posting
      * path uses.
      *
-     * @param  array{vat_rate?: mixed, expected_total?: mixed}  $data
+     * @param  array{vat_rate?: mixed, discount?: mixed, discount_type?: string|null, round_off?: mixed, expected_total?: mixed}  $data
      * @param  array<int, array{amount: mixed, vatable?: bool}>  $lines
      *
      * @throws BillingException
@@ -633,8 +652,12 @@ class CapitalPurchase extends Model
             ], array_values($lines)),
             [
                 'vat_rate' => $data['vat_rate'] ?? CompanySetting::current()->default_vat_rate ?? '13.00',
-                'discount' => '0',
-                'discount_type' => 'flat',
+                'discount' => $data['discount'] ?? '0',
+                'discount_type' => $data['discount_type'] ?? 'flat',
+                // Signed Round Off (+ adds to the bill, - reduces it). Zero
+                // unless the tenant has switched the feature on - decided
+                // here, on the server, like Purchase::post().
+                'round_off' => CompanySetting::current()->effectiveRoundOff($data['round_off'] ?? null),
                 'expected_total' => $data['expected_total'] ?? null,
             ],
         );

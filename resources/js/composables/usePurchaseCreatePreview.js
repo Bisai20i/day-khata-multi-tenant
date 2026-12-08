@@ -1,6 +1,6 @@
 import { computed } from 'vue';
 import { addMoney, calculateDocument, formatMoney, moneyEquals, parseMoney, percentOf } from '@/lib/money';
-import { totalBeforeRoundOff as totalBeforeRoundOffOf } from '@/lib/roundOff';
+import { normalizeRoundOff, roundOffLimitError, totalBeforeRoundOff as totalBeforeRoundOffOf } from '@/lib/roundOff';
 
 /**
  * Live bill preview for Purchases/Create.vue: totals, TDS preview, discount
@@ -11,7 +11,7 @@ export function usePurchaseCreatePreview(form, itemsById, isCorrectionSelected, 
     // Round Off only counts while the tenant has the feature on: a stale value
     // (a restored draft, a setting switched off meanwhile) must never reach the
     // total or expected_total, because the server forces it to 0 in that case.
-    const effectiveRoundOff = computed(() => (roundOffEnabled.value ? (form.round_off ?? '') : ''));
+    const effectiveRoundOff = computed(() => (roundOffEnabled.value ? normalizeRoundOff(form.round_off) : ''));
 
     function isVatable(line) {
         return itemsById.value.get(line.item_id)?.is_vatable ?? false;
@@ -86,7 +86,14 @@ export function usePurchaseCreatePreview(form, itemsById, isCorrectionSelected, 
         }
     });
 
-    const preview = computed(() => calculateDocument(previewLines.value, previewHeader(tdsPreviewAmount.value)));
+    // Over the server's +-limit: no total, so nothing can be submitted and the
+    // message shows (previewError) instead of a 422 after the click.
+    const roundOffError = computed(() => roundOffLimitError(effectiveRoundOff.value));
+    const preview = computed(() =>
+        roundOffError.value
+            ? { ok: false, reason: 'round_off_limit', message: roundOffError.value }
+            : calculateDocument(previewLines.value, previewHeader(tdsPreviewAmount.value)),
+    );
 
     const totals = computed(() => (preview.value.ok ? preview.value.totals : null));
     // The total with Round Off taken back out, for RoundOffField's suggestion;

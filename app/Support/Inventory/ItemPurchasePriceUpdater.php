@@ -22,8 +22,9 @@ use Illuminate\Support\Str;
  * base unit (conversion factor 1) and `item_units.purchase_rate` for each
  * alternate unit. A Yes on any unit sets that unit to the rate typed on the
  * bill and rescales every other active unit by its conversion factor, rounded
- * once HalfUp to 2 decimals, so the base rate StockCosting falls back on and
- * the per-unit prefills stay consistent with each other. A chosen unit with
+ * once HalfUp to 4 decimals (the columns' own scale), so the base rate
+ * StockCosting falls back on and the per-unit prefills stay consistent with
+ * each other. A chosen unit with
  * no usable conversion factor (null or <= 0) updates only itself.
  *
  * Rescaling is all or nothing per item: when any rescaled unit would round
@@ -301,7 +302,7 @@ final class ItemPurchasePriceUpdater
             $newRate = Quantity::of(
                 $rate->toBigDecimal()
                     ->multipliedBy($row['factor']->toBigDecimal())
-                    ->dividedBy($chosenFactor->toBigDecimal(), 2, RoundingMode::HalfUp)
+                    ->dividedBy($chosenFactor->toBigDecimal(), 4, RoundingMode::HalfUp)
             );
 
             if (! $newRate->isPositive() || $newRate->isGreaterThan(self::MAX_RATE)) {

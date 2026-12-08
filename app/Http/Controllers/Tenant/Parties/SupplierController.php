@@ -36,7 +36,19 @@ class SupplierController extends Controller
      *
      * @var list<string>
      */
-    private const IMPORT_COLUMNS = ['name', 'address', 'mobile_no', 'email', 'tpin', 'area'];
+    private const IMPORT_COLUMNS = ['name', 'address', 'mobile_no', 'email', 'tpin', 'area', 'vat_registered'];
+
+    /**
+     * Accepted (lower-cased) values of the optional `vat_registered` import column,
+     * mapped to suppliers.is_vat_registered. A blank cell or a file without the
+     * column is not listed here: it keeps the column default (VAT registered).
+     *
+     * @var array<string, bool>
+     */
+    private const VAT_REGISTERED_VALUES = [
+        'yes' => true, 'y' => true, 'true' => true, '1' => true, 'vat' => true,
+        'no' => false, 'n' => false, 'false' => false, '0' => false, 'pan' => false,
+    ];
 
     public function index(): Response
     {
@@ -155,7 +167,7 @@ class SupplierController extends Controller
         return response()->streamDownload(function (): void {
             $handle = fopen('php://output', 'w');
             fputcsv($handle, self::IMPORT_COLUMNS);
-            fputcsv($handle, ['ABC Traders', 'Kathmandu-10', '9800000001', 'contact@abctraders.com', '123456789', '']);
+            fputcsv($handle, ['ABC Traders', 'Kathmandu-10', '9800000001', 'contact@abctraders.com', '123456789', '', 'Yes']);
             fclose($handle);
         }, 'supplier-import-template.csv', ['Content-Type' => 'text/csv']);
     }
@@ -220,6 +232,18 @@ class SupplierController extends Controller
                 continue;
             }
 
+            // Same ordering reason as the area check above. Blank / absent column = keep the default.
+            // The header is also accepted as "VAT Registered" / "vat-registered" / "is_vat_registered",
+            // and a number-formatted Excel cell ("1.00") reads as its integer.
+            $vatRaw = trim((string) ($row['vat_registered'] ?? $row['vat registered'] ?? $row['vat-registered'] ?? $row['is_vat_registered'] ?? ''));
+            $vatKey = mb_strtolower(preg_replace('/^([01])\.0+$/', '$1', $vatRaw));
+
+            if ($vatRaw !== '' && ! array_key_exists($vatKey, self::VAT_REGISTERED_VALUES)) {
+                $skipped[] = ['row' => $rowNumber, 'name' => $data['name'], 'reason' => "Invalid vat_registered value \"{$vatRaw}\". Use Yes/No (or VAT/PAN), or leave it blank for VAT registered."];
+
+                continue;
+            }
+
             $mobileKey = strtolower($data['mobile_no']);
 
             if ($mobileKey !== '' && isset($seenMobiles[$mobileKey])) {
@@ -234,6 +258,10 @@ class SupplierController extends Controller
 
             $validRows[] = array_map(static fn (string $value): ?string => $value === '' ? null : $value, $data)
                 + ['area_id' => $areaName === '' ? null : $areaIds[mb_strtolower($areaName)]];
+
+            if ($vatRaw !== '') {
+                $validRows[array_key_last($validRows)]['is_vat_registered'] = self::VAT_REGISTERED_VALUES[$vatKey];
+            }
         }
 
         $imported = 0;

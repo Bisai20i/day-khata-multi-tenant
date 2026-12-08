@@ -19,6 +19,10 @@ const props = defineProps({
         type: Object,
         required: true,
     },
+    canEditName: {
+        type: Boolean,
+        default: false,
+    },
 });
 
 const page = usePage();
@@ -42,7 +46,8 @@ const profileForm = useForm({
 });
 
 function submitProfile() {
-    profileForm.put('/profile', {
+    // Non-admins cannot rename themselves, so the name is not sent at all.
+    profileForm.transform((data) => (props.canEditName ? data : { email: data.email })).put('/profile', {
         onSuccess: () => toast({ message: 'Account details saved.', variant: 'success' }),
     });
 }
@@ -77,9 +82,18 @@ function submitPassword() {
                     <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
                         <div>
                             <Label for="name" class="mb-1">
-                                Name <span class="text-danger">*</span>
+                                Name <span v-if="canEditName" class="text-danger">*</span>
                             </Label>
-                            <Input id="name" v-model="profileForm.name" type="text" autocomplete="name" placeholder="e.g. Jane Doe" required />
+                            <Input
+                                id="name"
+                                v-model="profileForm.name"
+                                type="text"
+                                autocomplete="name"
+                                placeholder="e.g. Jane Doe"
+                                :disabled="!canEditName"
+                                :required="canEditName"
+                            />
+                            <p v-if="!canEditName" class="mt-1 text-xs text-text-faint">Only an administrator can change your name.</p>
                             <p v-if="profileForm.errors.name" class="mt-1 text-sm text-danger">{{ profileForm.errors.name }}</p>
                         </div>
                         <div>

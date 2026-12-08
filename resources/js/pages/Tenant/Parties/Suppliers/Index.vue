@@ -20,6 +20,7 @@ import PartyAreaBulkBar from '@/components/parties/PartyAreaBulkBar.vue';
 import MergePartyModal from '@/components/parties/MergePartyModal.vue';
 import BothPartyToggle from '@/components/parties/BothPartyToggle.vue';
 import { usePartyAreaBulk } from '@/composables/usePartyAreaBulk';
+import { useAddAnotherPreference } from '@/composables/useAddAnotherPreference';
 import { useToast } from '@/composables/useToast';
 import { useConfirm } from '@/composables/useConfirm';
 import { usePermissions } from '@/composables/usePermissions';
@@ -65,11 +66,13 @@ watch(areaFilter, () => bulk.clear());
 
 // Flash status is watched (not just read on mount) because create/edit/delete
 // all redirect back to this same route + component, which Inertia re-renders
-// in place without an onMounted re-run.
+// in place without an onMounted re-run. The flash object (fresh on every
+// visit) is watched rather than the string so "Add another" saves in a row,
+// which flash the same "Supplier added." text, each still toast.
 watch(
-    () => page.props.flash?.status,
-    (status) => {
-        if (status) toast({ message: status, variant: 'success' });
+    () => page.props.flash,
+    (flash) => {
+        if (flash?.status) toast({ message: flash.status, variant: 'success' });
     },
     { immediate: true },
 );
@@ -86,6 +89,10 @@ watch(
 
 const modalOpen = ref(false);
 const editing = ref(null);
+// "Add another" (create modal only): keep the modal open on a blank form after
+// each save. Remembered in this browser, so it survives closing the modal and
+// the page remounting.
+const addAnother = useAddAnotherPreference('daykhata.supplier.addAnother');
 
 const importModalOpen = ref(false);
 const importForm = useForm({ file: null });
@@ -238,9 +245,20 @@ function onSubmitError(errors) {
     }
 }
 
+// After a create saved with "Add another" ticked: blank form, modal stays open.
+function resetForNextSupplier() {
+    form.reset();
+    form.was_combined = false;
+    form.clearErrors();
+    nextTick(() => document.getElementById('name')?.focus());
+}
+
 function submit() {
     if (editing.value) {
         form.put(`/suppliers/${editing.value.id}`, { onSuccess: closeModal, onError: onSubmitError });
+    } else if (addAnother.value) {
+        // preserveState keeps this page (and its open modal) mounted across the redirect.
+        form.post('/suppliers', { preserveState: true, preserveScroll: true, onSuccess: resetForNextSupplier, onError: onSubmitError });
     } else {
         form.post('/suppliers', { onSuccess: closeModal, onError: onSubmitError });
     }
@@ -469,6 +487,10 @@ const columns = [
             </form>
 
             <template #footer>
+                <label v-if="!editing" class="mr-auto flex cursor-pointer items-center gap-2 text-sm font-semibold text-text-base">
+                    <input v-model="addAnother" type="checkbox" class="size-4 border-[1.5px] border-border" :disabled="form.processing" />
+                    Add another
+                </label>
                 <Button variant="secondary" tone="neutral" type="button" @click="closeModal">Cancel</Button>
                 <Button variant="primary" tone="purple" type="button" :disabled="form.processing" @click="submit">
                     {{ form.processing ? 'Saving...' : editing ? 'Save changes' : 'Save supplier' }}
@@ -483,6 +505,8 @@ const columns = [
                     with a missing name, an invalid email, or a mobile number already in use (or repeated in the
                     file) are skipped and reported after import. The optional "area" column must name an area that
                     already exists (see Areas); leave it blank for no area, and a row naming an unknown area is skipped.
+                    The optional "vat_registered" column takes Yes/No (or VAT/PAN); leave it blank for VAT
+                    registered, and a row with any other value is skipped.
                 </p>
                 <div class="flex flex-wrap items-center gap-3">
                     <a

@@ -11,7 +11,7 @@ import Select from '@/components/ui/Select.vue';
 import NepaliDateInput from '@/components/ui/NepaliDateInput.vue';
 import Badge from '@/components/ui/Badge.vue';
 import Label from '@/components/ui/Label.vue';
-import { formatBsDate } from '@/lib/format';
+import { formatBsDate, formatKathmanduDateTime } from '@/lib/format';
 
 defineOptions({ layout: AppLayout });
 
@@ -180,8 +180,8 @@ const hasActiveFilters = computed(() => !!(props.filters.subject_type || props.f
                     </thead>
                     <tbody>
                         <tr v-for="log in logs.data" :key="log.id" class="group">
-                            <td class="border-y-[1.5px] border-border bg-white px-[9px] py-2 align-middle first:border-l-[1.5px] last:border-r-[1.5px]">
-                                {{ log.created_at }}
+                            <td class="border-y-[1.5px] border-border bg-white px-[9px] py-2 align-middle first:border-l-[1.5px] last:border-r-[1.5px]" title="Nepal time (NPT, UTC+05:45)">
+                                {{ formatKathmanduDateTime(log.created_at) }}
                             </td>
                             <td class="border-y-[1.5px] border-border bg-white px-[9px] py-2 align-middle">
                                 {{ log.user?.name ?? 'System' }}

@@ -125,7 +125,16 @@
     $taxable = Money::of($sale->taxable_amount);
     $nontaxable = Money::of($sale->nontaxable_amount);
     $vat = Money::of($sale->vat_amount);
-    $subtotal = $taxable->plus($nontaxable)->plus($headerDiscount);
+
+    // Same as the A4 bill (sale.blade.php): the Discount row is every discount
+    // on the document (each line's own plus the header one), and Subtotal is
+    // what the lines came to before any of it.
+    $lineDiscounts = $sale->lines->reduce(
+        fn (Money $carry, $line) => $carry->plus(Money::of($line->discount_amount)),
+        Money::zero(),
+    );
+    $totalDiscount = $headerDiscount->plus($lineDiscounts);
+    $subtotal = $taxable->plus($nontaxable)->plus($totalDiscount);
 
     // Exactly what the ledger booked: credit settles nothing up front, partial
     // uses its stored split, cash and bank settle the amount due (total less
@@ -213,7 +222,7 @@
                     <td>{{ $line->item->name }} <span style="color:#666;">({{ $line->itemUnit?->name ?? $line->item->unit }})</span></td>
                     <td class="text-right">{{ Quantity::of($line->quantity)->formatQuantity() }}</td>
                     <td class="text-right">{{ Quantity::of($line->rate)->formatRate() }}</td>
-                    <td class="text-right">{{ Money::of($line->line_total)->format() }}</td>
+                    <td class="text-right">{{ Money::of($line->line_total)->plus(Money::of($line->discount_amount))->format() }}</td>
                 </tr>
             @endforeach
         </tbody>
@@ -226,10 +235,10 @@
             <td>Subtotal</td>
             <td class="text-right">{{ $subtotal->format() }}</td>
         </tr>
-        @if($headerDiscount->isPositive())
+        @if($totalDiscount->isPositive())
             <tr>
                 <td>Discount</td>
-                <td class="text-right">-{{ $headerDiscount->format() }}</td>
+                <td class="text-right">-{{ $totalDiscount->format() }}</td>
             </tr>
         @endif
         {{-- A full tax invoice keeps its VAT breakdown even on thermal paper;

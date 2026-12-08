@@ -4,6 +4,7 @@ import { useForm, usePage } from '@inertiajs/vue3';
 import { Plus } from '@lucide/vue';
 import Card from '@/components/ui/Card.vue';
 import Button from '@/components/ui/Button.vue';
+import DismissibleAlert from '@/components/ui/DismissibleAlert.vue';
 import Select from '@/components/ui/Select.vue';
 import Label from '@/components/ui/Label.vue';
 import PurchaseCreateSupplierCard from '@/components/purchases/PurchaseCreateSupplierCard.vue';
@@ -22,6 +23,8 @@ import { usePurchaseCreateQuickAdd } from '@/composables/usePurchaseCreateQuickA
 import { usePurchasePriceConfirm } from '@/composables/usePurchasePriceConfirm';
 import { emptyPurchaseLine } from '@/lib/purchaseCreate';
 import { todayInKathmandu } from '@/lib/format';
+import { normalizeRoundOff } from '@/lib/roundOff';
+import { useAddAnotherPreference } from '@/composables/useAddAnotherPreference';
 
 /**
  * Laid out exactly like Sales/Create.vue: supplier card, one "Add item" row
@@ -319,6 +322,24 @@ async function requestCancel() {
     emit('cancel');
 }
 
+// "Add another": keep this form open after a save, blank and ready for the
+// next bill, instead of closing it back to the list. Remembered per browser.
+const addAnother = useAddAnotherPreference('daykhata.purchase.addAnother');
+
+/**
+ * A fresh bill: the defaults a newly opened form has, apart from the branch
+ * and store, which stay as chosen (the branch picker is not reset, so the
+ * store must keep matching it). Setting the defaults first stops Inertia
+ * taking the just-posted bill as the new "unchanged" state.
+ */
+function resetForNextPurchase() {
+    form.defaults({ ...defaultFormData(), store_id: form.store_id, branch_id: form.branch_id });
+    form.reset();
+    form.clearErrors();
+    stagingRow.value?.reset();
+    stagingRow.value?.focusItem();
+}
+
 // Every numeric field is submitted as the string the user typed. Number()
 // would turn "1.005" into a float that no longer round-trips, and the server's
 // decimal:0,N rules exist precisely to reject over-precise input rather than
@@ -344,7 +365,7 @@ function submit(print = false) {
         tds_amount: data.tds_rate === '' ? (data.tds_amount === '' ? '0' : data.tds_amount) : undefined,
         // Never a stale value when the feature is off (the server zeroes it
         // anyway; expected_total below must agree with that).
-        round_off: roundOffEnabled.value ? (data.round_off ?? '') : '',
+        round_off: roundOffEnabled.value ? normalizeRoundOff(data.round_off) : '',
         // The total the user is looking at. The server recomputes and refuses
         // the save if it lands anywhere else (CONTRACTS C8).
         expected_total: preview.value.totals.total,
@@ -372,6 +393,10 @@ function submit(print = false) {
             const printUrl = page.props.flash?.created?.print_url;
             if (print && printUrl) {
                 window.open(printUrl, '_blank');
+            }
+            if (addAnother.value) {
+                resetForNextPurchase();
+                return;
             }
             emit('posted');
         },
@@ -505,9 +530,7 @@ function submit(print = false) {
                 @toggle-discount-type="toggleLineDiscountType"
             />
 
-            <p v-if="previewError" class="mt-2 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger">
-                {{ previewError }}
-            </p>
+            <DismissibleAlert :message="previewError" />
         </Card>
 
         <PurchaseCreatePaymentNotes
@@ -534,6 +557,7 @@ function submit(print = false) {
             v-model:show-more-options="showMoreOptions"
             :totals="totals"
             v-model:round-off="form.round_off"
+            v-model:add-another="addAnother"
             :round-off-enabled="roundOffEnabled"
             :round-off-precision="roundOffPrecision"
             :total-before-round-off="totalBeforeRoundOff"

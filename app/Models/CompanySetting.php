@@ -78,16 +78,34 @@ class CompanySetting extends Model
      * saw a null VAT rate and was refused.
      *
      * New tenants start with the "S" full-invoice prefix (invoices S-1, S-2...).
+     *
+     * The company name starts as the name the platform admin entered when
+     * creating the tenant (see defaultCompanyName()), so the owner does not
+     * have to type it again. Only used when the row is first created - an
+     * existing row's name is never overwritten here.
      */
     public static function current(): self
     {
         $settings = static::firstOrCreate([], [
-            'company_name' => 'My Company',
+            'company_name' => self::defaultCompanyName(),
             'active_invoice_type' => 'full',
             'sale_full_prefix' => 'S',
         ]);
 
         return $settings->wasRecentlyCreated ? $settings->refresh() : $settings;
+    }
+
+    /**
+     * The current tenant's company name from the central tenants table, or
+     * "My Company" when tenancy is not initialized or that name is blank.
+     * tenant() resolves the tenant tenancy is currently initialized for (and
+     * null once it has ended), so this never reads another tenant's name.
+     */
+    private static function defaultCompanyName(): string
+    {
+        $tenantCompanyName = trim((string) tenant('company_name'));
+
+        return $tenantCompanyName !== '' ? mb_substr($tenantCompanyName, 0, 255) : 'My Company';
     }
 
     /**

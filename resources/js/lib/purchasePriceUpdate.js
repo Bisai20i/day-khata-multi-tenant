@@ -98,7 +98,7 @@ export function priceRows(item) {
 
 /**
  * `rate / chosenFactor x targetFactor`, multiplied first and rounded once
- * HalfUp to 2 decimals - exactly ItemPurchasePriceUpdater's rescale. Null
+ * HalfUp to 4 decimals - exactly ItemPurchasePriceUpdater's rescale. Null
  * when either factor is not positive, or the result is not above zero or
  * would not fit the column.
  *
@@ -110,9 +110,10 @@ export function rescaledRate(rate, chosenFactor, targetFactor) {
         return null;
     }
 
-    const result = divideRoundHalfUp(value * targetFactor, chosenFactor * 100n);
+    // scale 4 x scale 4 / scale 4 leaves the quotient at scale 4.
+    const result = divideRoundHalfUp(value * targetFactor, chosenFactor);
 
-    return result <= 0n || result * 100n > MAX_RATE_SCALED ? null : scaledString(result, 2);
+    return result <= 0n || result > MAX_RATE_SCALED ? null : scaledString(result, 4);
 }
 
 /**

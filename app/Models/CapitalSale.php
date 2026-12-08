@@ -8,6 +8,7 @@ use App\Models\Concerns\BelongsToBranch;
 use App\Support\Billing\BillingException;
 use App\Support\Billing\DocumentCalculator;
 use App\Support\Billing\DocumentTotals;
+use App\Support\Billing\RoundOffPosting;
 use App\Support\Branches\BranchContext;
 use App\Support\Branches\DocumentBranch;
 use App\Support\Money\InvalidAmount;
@@ -45,7 +46,7 @@ use InvalidArgumentException;
     'journal_voucher_id', 'fiscal_year_id', 'invoice_number', 'date', 'narration',
     'payment_mode', 'bank_account_id', 'cash_amount', 'bank_amount',
     'taxable_amount', 'nontaxable_amount', 'vat_rate', 'vat_amount',
-    'total', 'status', 'created_by',
+    'total', 'round_off', 'status', 'created_by',
     'cancelled_at', 'cancelled_by', 'cancel_reason', 'reversal_journal_voucher_id', 'branch_id',
     'project_id',
 ])]
@@ -71,6 +72,7 @@ class CapitalSale extends Model
             'vat_rate' => Decimal::class.':2',
             'vat_amount' => Decimal::class.':2',
             'total' => Decimal::class.':2',
+            'round_off' => Decimal::class.':2',
             'branch_id' => 'integer',
             'project_id' => 'integer',
         ];
@@ -193,7 +195,7 @@ class CapitalSale extends Model
      * carries no items and no units, so quantity and conversion factor are
      * both fixed at 1 and the line's gross is the amount itself, exactly.
      *
-     * @param  array{customer_id?: int|null, date: string, narration?: string|null, payment_mode: string, bank_account_id?: int|null, cash_amount?: mixed, bank_amount?: mixed, vat_rate?: mixed, expected_total?: mixed, store_id?: int, branch_id?: int|null, project_id?: int|string|null}  $data
+     * @param  array{customer_id?: int|null, date: string, narration?: string|null, payment_mode: string, bank_account_id?: int|null, cash_amount?: mixed, bank_amount?: mixed, vat_rate?: mixed, round_off?: mixed, expected_total?: mixed, store_id?: int, branch_id?: int|null, project_id?: int|string|null}  $data
      * @param  array<int, array{account_id: int, amount: mixed, narration?: string|null, vatable?: bool}>  $lines
      */
     public static function post(array $data, array $lines, User $actor): self
@@ -246,6 +248,12 @@ class CapitalSale extends Model
                     'credit' => $totals->vatAmount->toString(),
                     'narration' => 'Output VAT',
                 ];
+            }
+
+            // The party / cash / bank leg below already carries Round Off
+            // inside `total`; INI31 takes the other side (+ credits it, - debits it).
+            if ($roundOffLine = RoundOffPosting::line($totals->roundOff, creditWhenPositive: true)) {
+                $voucherLines[] = $roundOffLine;
             }
 
             $paymentMode = $data['payment_mode'];
@@ -347,6 +355,7 @@ class CapitalSale extends Model
                 'vat_rate' => $totals->vatRate,
                 'vat_amount' => $totals->vatAmount->toString(),
                 'total' => $total->toString(),
+                'round_off' => $totals->roundOff->toString(),
                 'status' => 'posted',
                 'created_by' => $actor->id,
             ]);
@@ -366,7 +375,7 @@ class CapitalSale extends Model
      * browser's `expected_total`) with the identical calculation the posting
      * path uses.
      *
-     * @param  array{vat_rate?: mixed, expected_total?: mixed}  $data
+     * @param  array{vat_rate?: mixed, round_off?: mixed, expected_total?: mixed}  $data
      * @param  array<int, array{amount: mixed, vatable?: bool}>  $lines
      *
      * @throws BillingException
@@ -397,6 +406,10 @@ class CapitalSale extends Model
                 'vat_rate' => $data['vat_rate'] ?? CompanySetting::current()->default_vat_rate ?? '13.00',
                 'discount' => '0',
                 'discount_type' => 'flat',
+                // Signed Round Off (+ adds to the bill, - reduces it). Zero
+                // unless the tenant has switched the feature on - decided
+                // here, on the server, like Sale::post().
+                'round_off' => CompanySetting::current()->effectiveRoundOff($data['round_off'] ?? null),
                 'expected_total' => $data['expected_total'] ?? null,
             ],
         );

@@ -16,7 +16,7 @@ import { usePermissions } from '@/composables/usePermissions';
 import { useStockScopeLabel } from '@/composables/useStockScopeLabel';
 import { generateItemBarcode } from '@/lib/barcode.js';
 import { findCreatedByName, hasAnyError, hasAnyValue } from '@/lib/formModal.js';
-import { formatQuantity, rateExcludingVat, rateIncludingVat } from '@/lib/money.js';
+import { formatQuantity, formatRate, rateExcludingVat, rateIncludingVat } from '@/lib/money.js';
 
 const props = defineProps({
     categories: {
@@ -279,9 +279,11 @@ function onSaleRateInput(value) {
         return;
     }
     const vatRate = form.is_vatable ? '13' : '0';
-    const result = rateIncludingVat(value, vatRate, 2);
+    // Rates carry up to 4 decimals end to end: the derived price keeps all 4 (one HalfUp
+    // rounding inside the money lib) and only trims trailing zeros past the 2nd for display.
+    const result = rateIncludingVat(value, vatRate, 4);
     if (result.ok) {
-        form.mrp = result.value;
+        form.mrp = formatRate(result.value);
     }
 }
 
@@ -291,9 +293,9 @@ function onMrpInput(value) {
         return;
     }
     const vatRate = form.is_vatable ? '13' : '0';
-    const result = rateExcludingVat(value, vatRate, 2);
+    const result = rateExcludingVat(value, vatRate, 4);
     if (result.ok) {
-        form.sale_rate = result.value;
+        form.sale_rate = formatRate(result.value);
     }
 }
 
@@ -302,14 +304,14 @@ watch(
     (isVatable) => {
         const vatRate = isVatable ? '13' : '0';
         if (form.sale_rate !== '' && form.sale_rate !== null && form.sale_rate !== undefined) {
-            const result = rateIncludingVat(form.sale_rate, vatRate, 2);
+            const result = rateIncludingVat(form.sale_rate, vatRate, 4);
             if (result.ok) {
-                form.mrp = result.value;
+                form.mrp = formatRate(result.value);
             }
         } else if (form.mrp !== '' && form.mrp !== null && form.mrp !== undefined) {
-            const result = rateExcludingVat(form.mrp, vatRate, 2);
+            const result = rateExcludingVat(form.mrp, vatRate, 4);
             if (result.ok) {
-                form.sale_rate = result.value;
+                form.sale_rate = formatRate(result.value);
             }
         }
     },
@@ -435,7 +437,7 @@ defineExpose({ openCreate, openEdit });
                             id="item-purchase-rate"
                             v-model="form.purchase_rate"
                             type="number"
-                            step="0.01"
+                            step="0.0001"
                             min="0"
                             placeholder="0.00"
                             :aria-describedby="describedBy"
@@ -448,7 +450,7 @@ defineExpose({ openCreate, openEdit });
                             id="item-sale-rate"
                             :model-value="form.sale_rate"
                             type="number"
-                            step="0.01"
+                            step="0.0001"
                             min="0"
                             placeholder="0.00"
                             :aria-describedby="describedBy"
@@ -462,7 +464,7 @@ defineExpose({ openCreate, openEdit });
                             id="item-mrp"
                             :model-value="form.mrp"
                             type="number"
-                            step="0.01"
+                            step="0.0001"
                             min="0"
                             placeholder="Optional"
                             :aria-describedby="describedBy"

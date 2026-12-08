@@ -38,10 +38,14 @@ const props = defineProps({
         default: () => ({ total: '0.00' }),
     },
     suppliers: { type: Array, default: () => [] },
+    // Areas for the create form's quick-add supplier (Area::options()).
+    areas: { type: Array, default: () => [] },
     accounts: { type: Array, default: () => [] },
     bankAccounts: { type: Array, default: () => [] },
     stores: { type: Array, default: () => [] },
     defaultVatRate: { type: String, default: '13.00' },
+    // Round Off settings of the create form: { round_off_enabled, round_off_precision }.
+    settings: { type: Object, default: () => ({ round_off_enabled: false, round_off_precision: '1' }) },
     depreciationCategories: { type: Array, default: () => [] },
     depreciationMethods: { type: Array, default: () => [] },
     // Branch picker of the settlement and create forms (BranchFormOptions::props()).
@@ -75,10 +79,12 @@ const canPrintVoucher = computed(() => can('journal_vouchers.print'));
 // Store/cancel both redirect back to this same route + component, which
 // Inertia re-renders in place without an onMounted re-run - watch flash
 // status instead (same pattern as Purchases/Index.vue).
+// The flash object is watched, not its text: cancelling two documents in a row
+// flashes the very same string, which alone would not toast the second time.
 watch(
-    () => page.props.flash?.status,
-    (status) => {
-        if (status) toast({ message: status, variant: 'success' });
+    () => page.props.flash,
+    (flash) => {
+        if (flash?.status) toast({ message: flash.status, variant: 'success' });
     },
     { immediate: true },
 );
@@ -303,10 +309,13 @@ function moreActionsFor(purchase) {
         <template v-if="showCreateForm">
             <Create
                 :suppliers="suppliers"
+                :areas="areas"
                 :accounts="accounts"
                 :bank-accounts="bankAccounts"
                 :stores="stores"
                 :default-vat-rate="defaultVatRate"
+                :round-off-enabled="!!settings.round_off_enabled"
+                :round-off-precision="String(settings.round_off_precision ?? '1')"
                 :depreciation-categories="depreciationCategories"
                 :depreciation-methods="depreciationMethods"
                 :branch-options="branchOptions"

@@ -52,7 +52,7 @@ export function usePurchaseCreateQuickAdd(form, props, { selectSupplier, stageIt
     }
 
     const itemModalOpen = ref(false);
-    const itemForm = useForm({ item_category_id: null, name: '', unit: '', purchase_rate: '', sale_rate: '' });
+    const itemForm = useForm({ item_category_id: null, name: '', unit: '', purchase_rate: '', sale_rate: '', is_vatable: false });
     const itemCategoryOptions = computed(() => props.itemCategories.map((c) => ({ value: c.id, label: c.name })));
 
     function openItemModal() {

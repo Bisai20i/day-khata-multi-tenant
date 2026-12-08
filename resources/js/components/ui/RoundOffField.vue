@@ -1,11 +1,11 @@
 <script setup>
-import { computed } from 'vue';
-import { WandSparkles } from '@lucide/vue';
+import { computed, ref, watch } from 'vue';
+import { WandSparkles, X } from '@lucide/vue';
 import Input from '@/components/ui/Input.vue';
 import InfoTip from '@/components/ui/InfoTip.vue';
 import Label from '@/components/ui/Label.vue';
 import { formatMoney, parseMoney } from '@/lib/money';
-import { suggestRoundOff } from '@/lib/roundOff';
+import { normalizeRoundOff, suggestRoundOff } from '@/lib/roundOff';
 
 /**
  * The signed Round Off box shared by the sale and purchase create screens:
@@ -38,10 +38,20 @@ const suggestion = computed(() =>
 const showSuggestion = computed(() => {
     if (suggestion.value === null) return false;
 
-    const entered = parseMoney(props.modelValue === '' ? '0' : props.modelValue);
+    const cleaned = normalizeRoundOff(props.modelValue);
+    const entered = parseMoney(cleaned === '' ? '0' : cleaned);
 
     return !entered.ok || entered.value !== suggestion.value;
 });
+
+// The server's error can be closed; a different message shows again.
+const errorDismissed = ref(false);
+watch(
+    () => props.error,
+    () => {
+        errorDismissed.value = false;
+    },
+);
 
 function signed(value) {
     return (value[0] === '-' ? '' : '+') + formatMoney(value);
@@ -100,6 +110,21 @@ function signed(value) {
                 Suggested {{ signed(suggestion) }} &middot; Apply
             </button>
         </template>
-        <p v-if="error" :class="['text-danger', compact ? 'mt-0.5 text-xs' : 'mt-1 text-sm']">{{ error }}</p>
+        <p
+            v-if="error && !errorDismissed"
+            :class="['flex items-start gap-1 text-danger', compact ? 'mt-0.5 text-xs' : 'mt-1 text-sm']"
+            role="alert"
+        >
+            <span class="min-w-0 flex-1">{{ error }}</span>
+            <button
+                type="button"
+                class="flex size-4 shrink-0 items-center justify-center hover:bg-danger/10"
+                aria-label="Dismiss round off error"
+                title="Dismiss"
+                @click="errorDismissed = true"
+            >
+                <X class="size-3" />
+            </button>
+        </p>
     </div>
 </template>

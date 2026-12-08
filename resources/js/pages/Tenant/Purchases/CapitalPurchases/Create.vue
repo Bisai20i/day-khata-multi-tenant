@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { useForm } from '@inertiajs/vue3';
 import Card from '@/components/ui/Card.vue';
+import DismissibleAlert from '@/components/ui/DismissibleAlert.vue';
 import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
 import Select from '@/components/ui/Select.vue';
@@ -11,11 +12,14 @@ import Label from '@/components/ui/Label.vue';
 import CapitalPurchaseCreateHeaderCard from '@/components/purchases/CapitalPurchaseCreateHeaderCard.vue';
 import CapitalPurchaseCreateLines from '@/components/purchases/CapitalPurchaseCreateLines.vue';
 import CapitalPurchaseCreateMoreOptions from '@/components/purchases/CapitalPurchaseCreateMoreOptions.vue';
+import SupplierQuickAddModal from '@/components/purchases/SupplierQuickAddModal.vue';
 import SaleCreateTotalsBar from '@/components/sales/SaleCreateTotalsBar.vue';
 import { addMoney, calculateDocument, moneyEquals, parseMoney } from '@/lib/money';
 import { todayInKathmandu } from '@/lib/format';
+import { normalizeRoundOff, roundOffLimitError, totalBeforeRoundOff as totalBeforeRoundOffOf } from '@/lib/roundOff';
 import { useBranchField } from '@/composables/useBranchField';
 import { useConfirm } from '@/composables/useConfirm';
+import { usePermissions } from '@/composables/usePermissions';
 
 /**
  * Laid out like Purchases/Create.vue: one header card, the bill's lines, a
@@ -29,10 +33,16 @@ import { useConfirm } from '@/composables/useConfirm';
 
 const props = defineProps({
     suppliers: { type: Array, default: () => [] },
+    // Areas for the quick-add supplier's optional Area field (Area::options()).
+    areas: { type: Array, default: () => [] },
     accounts: { type: Array, default: () => [] },
     bankAccounts: { type: Array, default: () => [] },
     stores: { type: Array, default: () => [] },
     defaultVatRate: { type: String, default: '13.00' },
+    // Round Off box: only while the tenant has the feature switched on
+    // (Settings > Round off); the step is the tenant's chosen precision.
+    roundOffEnabled: { type: Boolean, default: false },
+    roundOffPrecision: { type: String, default: '1' },
     depreciationCategories: { type: Array, default: () => [] },
     depreciationMethods: { type: Array, default: () => [] },
     // Branch picker (BranchFormOptions::props() on the server, plan 12).
@@ -52,6 +62,17 @@ const { branchId, branchOptions, showPicker, withBranch, storesForBranch, keepSt
     () => props.branchOptions,
     () => props.defaultBranchId,
 );
+
+// "+" beside the supplier picker (Capital and Service bills alike): POST
+// /suppliers is gated suppliers.create. The new supplier is selected for the
+// bill once the reloaded `suppliers` prop holds it (SupplierQuickAddModal).
+const { can } = usePermissions();
+const canAddSupplier = computed(() => can('suppliers.create'));
+const supplierModalOpen = ref(false);
+
+function selectCreatedSupplier(supplierId) {
+    form.supplier_id = supplierId;
+}
 
 const supplierOptions = computed(() => props.suppliers.map((s) => ({
     value: s.id,
@@ -138,7 +159,13 @@ const form = useForm({
     bank_account_id: null,
     cash_amount: '',
     bank_amount: '',
+    // Bill-level discount, taken off the lines' subtotal before VAT (as on a
+    // regular purchase): a rupee amount ('flat') or a percent ('percentage').
+    discount: '',
+    discount_type: 'flat',
     vat_rate: props.defaultVatRate,
+    // Signed Round Off (+ adds to the bill, - reduces it); blank means none.
+    round_off: '',
     // Optional project; every line of the bill's voucher is tagged with it.
     project_id: null,
     lines: [emptyLine()],
@@ -174,9 +201,9 @@ function removeLine(index) {
     form.lines.splice(index, 1);
 }
 
-// Progressive disclosure for the rare fields (store, supplier PAN, VAT rate).
+// Progressive disclosure for the rare fields (store, supplier PAN, bill discount, VAT rate).
 const showMoreOptions = ref(false);
-const MORE_OPTIONS_FIELDS = ['store_id', 'supplier_pan', 'vat_rate'];
+const MORE_OPTIONS_FIELDS = ['store_id', 'supplier_pan', 'discount', 'discount_type', 'vat_rate'];
 
 // A server error on a field that lives behind "More options" would otherwise
 // be invisible, so the panel opens itself to show it.
@@ -256,7 +283,7 @@ function orZero(value) {
 // DocumentCalculator. Input VAT is computed from the vatable lines and the
 // rate; it used to be a number the user typed with nothing tying it to the
 // lines (audit P0-20).
-const preview = computed(() =>
+const calculated = computed(() =>
     calculateDocument(
         form.lines.map((line) => ({
             quantity: '1',
@@ -266,15 +293,49 @@ const preview = computed(() =>
             vatable: line.vatable === true,
             conversion_factor: '1',
         })),
-        { vat_rate: orZero(form.vat_rate), discount: '0', discount_type: 'flat' },
+        {
+            vat_rate: orZero(form.vat_rate),
+            discount: orZero(form.discount),
+            discount_type: form.discount_type,
+            // Ignored (blank) while the tenant has the feature off, matching
+            // the server which forces 0.
+            round_off: props.roundOffEnabled ? normalizeRoundOff(form.round_off) : '',
+        },
     ),
+);
+
+// Over the server's +-limit: no total, so it cannot be submitted and the
+// message shows instead of a 422 after the click.
+const roundOffError = computed(() => (props.roundOffEnabled ? roundOffLimitError(form.round_off) : null));
+const preview = computed(() =>
+    roundOffError.value ? { ok: false, reason: 'round_off_limit', message: roundOffError.value } : calculated.value,
 );
 
 const totals = computed(() => (preview.value.ok ? preview.value.totals : null));
 
+// The bill total with Round Off taken back out - what the "Suggested" chip rounds.
+const totalBeforeRoundOff = computed(() =>
+    totals.value ? totalBeforeRoundOffOf(totals.value.total, props.roundOffEnabled ? form.round_off : '') : null,
+);
+
+// %/Rs toggle, as on a regular purchase. Percentage to flat keeps the exact
+// rupee amount the calculator already worked out, so nothing is recomputed in
+// the browser; flat to percentage starts the percent box empty.
+function toggleHeaderDiscountType() {
+    if (form.discount_type === 'percentage') {
+        form.discount = totals.value ? totals.value.header_discount : '';
+        form.discount_type = 'flat';
+    } else {
+        form.discount = '';
+        form.discount_type = 'percentage';
+    }
+}
+
 const hasLineInput = computed(() => form.lines.some((line) => line.amount !== ''));
 
-const previewError = computed(() => (!preview.value.ok && hasLineInput.value ? preview.value.message : null));
+const previewError = computed(
+    () => roundOffError.value ?? (!preview.value.ok && hasLineInput.value ? preview.value.message : null),
+);
 
 const showBankAccount = computed(() => form.payment_mode === 'bank' || form.payment_mode === 'partial');
 const showPartialSplit = computed(() => form.payment_mode === 'partial');
@@ -308,6 +369,10 @@ function submit() {
     form.transform((data) => withBranch({
         ...data,
         vat_rate: orZero(data.vat_rate),
+        discount: orZero(data.discount),
+        discount_type: data.discount_type,
+        // Left out entirely while the feature is off, so a stale value is never sent.
+        round_off: props.roundOffEnabled && normalizeRoundOff(data.round_off) !== '' ? normalizeRoundOff(data.round_off) : undefined,
         bill_number: data.bill_number || undefined,
         supplier_pan: data.supplier_pan || undefined,
         project_id: data.project_id ?? undefined,
@@ -367,12 +432,14 @@ function submit() {
                 :form="form"
                 :supplier-options="supplierOptions"
                 :supplier-required="supplierRequired"
+                :can-add-supplier="canAddSupplier"
                 :type-options="typeOptions"
                 :project-options="projectOptions"
                 :has-projects="projects.length > 0"
                 :no-project-value="NO_PROJECT"
                 :branch-options="branchOptions"
                 :show-branch-picker="showPicker"
+                @add-supplier="supplierModalOpen = true"
             />
 
             <Card variant="panel" class="!p-4">
@@ -389,9 +456,7 @@ function submit() {
                     @remove="removeLine"
                 />
 
-                <p v-if="previewError" class="mt-2 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger" role="alert">
-                    {{ previewError }}
-                </p>
+                <DismissibleAlert :message="previewError" />
             </Card>
 
             <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
@@ -452,12 +517,17 @@ function submit() {
             <!-- Toggled from the sticky bar below; rendered here, directly above
                  the totals, so it never fights the floating bar for space. -->
             <Transition name="extras">
-                <CapitalPurchaseCreateMoreOptions v-if="showMoreOptions" ref="moreOptionsPanel" :form="form" :store-options="storeOptions" :vat-rate-options="vatRateOptions" />
+                <CapitalPurchaseCreateMoreOptions v-if="showMoreOptions" ref="moreOptionsPanel" :form="form" :store-options="storeOptions" :vat-rate-options="vatRateOptions" @toggle-discount-type="toggleHeaderDiscountType" />
             </Transition>
 
             <SaleCreateTotalsBar
                 v-model:show-more-options="showMoreOptions"
+                v-model:round-off="form.round_off"
                 :totals="totals"
+                :round-off-enabled="roundOffEnabled"
+                :round-off-precision="roundOffPrecision"
+                :total-before-round-off="totalBeforeRoundOff"
+                :round-off-error="form.errors.round_off"
                 :show-partial-fields="showPartialSplit"
                 :partial-balanced="splitIsExact"
                 :can-submit="canSubmit"
@@ -465,13 +535,23 @@ function submit() {
                 :submit-label="form.type === 'service' ? 'Create service purchase' : 'Create capital purchase'"
                 processing-label="Saving..."
                 total-label="Bill total"
-                :more-options-label="`More options (store, supplier PAN, VAT rate ${formatRateLabel(form.vat_rate)}%)`"
+                :more-options-label="`More options (store, supplier PAN, bill discount, VAT rate ${formatRateLabel(form.vat_rate)}%)`"
                 :show-estimate="false"
                 :show-print="false"
                 cannot-submit-hint="Choose a date, add at least one line with an amount, and check the supplier, bank account and the cash and bank split to post."
                 @cancel="requestCancel"
             />
         </form>
+
+        <!-- Outside the bill's <form>: the quick-add has its own form and Enter
+             in it must never reach blockEnterSubmit / post the bill. -->
+        <SupplierQuickAddModal
+            v-if="canAddSupplier"
+            v-model:open="supplierModalOpen"
+            :suppliers="suppliers"
+            :areas="areas"
+            @created="selectCreatedSupplier"
+        />
     </div>
 </template>
 

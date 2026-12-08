@@ -92,6 +92,18 @@
     </table>
 
     <table class="totals-table">
+        @php($discountAmount = $discountAmount ?? \App\Support\Money\Money::zero())
+        @if($discountAmount->isPositive())
+            <tr>
+                <td>
+                    Discount (already deducted from the line amounts)
+                    @if($capitalPurchase->discount_type === 'percentage')
+                        ({{ \App\Support\Money\Money::of($capitalPurchase->discount)->toString() }}%)
+                    @endif
+                </td>
+                <td class="text-right">-{{ $discountAmount->format() }}</td>
+            </tr>
+        @endif
         <tr>
             <td>Taxable Amount</td>
             <td class="text-right">{{ $taxable->format() }}</td>
@@ -106,6 +118,13 @@
             <td>VAT ({{ $capitalPurchase->vat_rate }}%)</td>
             <td class="text-right">{{ $vat->format() }}</td>
         </tr>
+        @php($roundOff = \App\Support\Money\Money::of($capitalPurchase->round_off ?? '0'))
+        @if(! $roundOff->isZero())
+            <tr>
+                <td>Round Off</td>
+                <td class="text-right">{{ ($roundOff->isPositive() ? '+' : '').$roundOff->format() }}</td>
+            </tr>
+        @endif
         <tr class="grand-total">
             <td>Grand Total</td>
             <td class="text-right">{{ $total->format() }}</td>

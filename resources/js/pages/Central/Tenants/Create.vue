@@ -19,6 +19,7 @@ const props = defineProps({
     moduleCatalog: { type: Array, default: () => [] },
     defaultModules: { type: Array, default: () => [] },
     tenantBaseDomain: { type: String, default: 'localhost' },
+    adminEmail: { type: String, default: '' },
 });
 
 const form = useForm({
@@ -26,7 +27,6 @@ const form = useForm({
     subdomain: '',
     contact_email: '',
     admin_name: '',
-    admin_email: '',
     admin_password: '',
     // Always sent explicitly, so the server never falls back to its default.
     enabled_modules: [...props.defaultModules],
@@ -106,15 +106,8 @@ function submit() {
                     <FormField v-slot="{ describedBy }" label="Full name" for="admin_name" required :error="form.errors.admin_name">
                         <Input id="admin_name" v-model="form.admin_name" type="text" placeholder="e.g. Jane Doe" autocomplete="off" required :aria-describedby="describedBy" />
                     </FormField>
-                    <FormField
-                        v-slot="{ describedBy }"
-                        label="Email"
-                        for="admin_email"
-                        required
-                        help="Their login email."
-                        :error="form.errors.admin_email"
-                    >
-                        <Input id="admin_email" v-model="form.admin_email" type="email" placeholder="jane@acme.com" autocomplete="off" required :aria-describedby="describedBy" />
+                    <FormField v-slot="{ describedBy }" label="Email" for="admin_email" help="Fixed login email for every new tenant's first admin.">
+                        <Input id="admin_email" :model-value="adminEmail" type="email" readonly :aria-describedby="describedBy" />
                     </FormField>
                     <FormField
                         v-slot="{ describedBy }"

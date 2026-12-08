@@ -11,7 +11,8 @@ use Inertia\Response;
 
 /**
  * Self-service account page for the authenticated tenant user: update own
- * name/email and change own password. Distinct from
+ * email (and name, only for users holding `users.manage`) and change own
+ * password. Distinct from
  * Tenant\Admin\UserController, which manages other employees'
  * accounts (name/email/role/status) and is gated by `can:users.manage` - this one
  * is open to every authenticated tenant user managing themselves, so it
@@ -30,23 +31,45 @@ class ProfileController extends Controller
 
         return Inertia::render('Tenant/Profile/Edit', [
             'user' => $request->user('web')->only(['id', 'name', 'email']),
+            'canEditName' => $this->canEditName($request),
         ]);
     }
 
     public function update(Request $request): RedirectResponse
     {
         $user = $request->user('web');
+        $canEditName = $this->canEditName($request);
 
-        $data = $request->validate([
-            'name' => ['required', 'string', 'max:255'],
+        // Only users who may manage users (owner / admins) can change a name,
+        // their own included. For everyone else the submitted name is
+        // ignored and the stored one is kept; the page never sends it.
+        $rules = [
             'email' => ['required', 'email', 'max:255', Rule::unique('users')->ignore($user)],
-        ]);
+        ];
 
-        $user->name = $data['name'];
+        if ($canEditName) {
+            $rules['name'] = ['required', 'string', 'max:255'];
+        }
+
+        $data = $request->validate($rules);
+
+        if ($canEditName) {
+            $user->name = $data['name'];
+        }
+
         $user->email = $data['email'];
         $user->save();
 
         return redirect()->route('tenant.profile.edit')->with('status', 'Profile updated.');
+    }
+
+    /**
+     * Name changes follow the same permission that guards the admin
+     * user-management screen (`users.manage`); the owner always passes.
+     */
+    private function canEditName(Request $request): bool
+    {
+        return $request->user('web')->can('users.manage');
     }
 
     public function updatePassword(Request $request): RedirectResponse

@@ -123,10 +123,12 @@ useLayoutChrome('Sales Returns');
 // a button that would 403.
 const { can } = usePermissions();
 
+// The flash object is watched, not its text: cancelling two documents in a row
+// flashes the very same string, which alone would not toast the second time.
 watch(
-    () => page.props.flash?.status,
-    (status) => {
-        if (status) toast({ message: status, variant: 'success' });
+    () => page.props.flash,
+    (flash) => {
+        if (flash?.status) toast({ message: flash.status, variant: 'success' });
     },
     { immediate: true },
 );

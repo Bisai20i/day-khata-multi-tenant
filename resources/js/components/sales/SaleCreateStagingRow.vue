@@ -126,7 +126,17 @@ function stage(itemId, unitId = '') {
     focusStagingField(stagingQuantityEl);
 }
 
-defineExpose({ stage });
+/** Puts the cursor back in the Item search (used after "Add another" resets the form). */
+function focusItem() {
+    focusStagingField(stagingItemEl);
+}
+
+/** Drops a half-typed line (used after "Add another" resets the form). */
+function reset() {
+    stagingLine.value = emptyLine();
+}
+
+defineExpose({ stage, focusItem, reset });
 </script>
 
 <template>

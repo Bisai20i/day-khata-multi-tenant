@@ -240,10 +240,13 @@ useLayoutChrome(props.abbreviatedOnly ? 'Abbreviated Sales' : 'Sales');
 // Posting/cancelling a sale redirects back to this same route + component,
 // which Inertia re-renders in place without an onMounted re-run - watch the
 // flash prop instead (same pattern as every other module in this app).
+// The flash object itself is watched (a fresh one arrives with every response),
+// not its text: cancelling two sales in a row, or saving twice with "Add
+// another", flashes the very same string, which alone would not toast again.
 watch(
-    () => page.props.flash?.status,
-    (status) => {
-        if (status) toast({ message: status, variant: 'success' });
+    () => page.props.flash,
+    (flash) => {
+        if (flash?.status) toast({ message: flash.status, variant: 'success' });
     },
     { immediate: true },
 );

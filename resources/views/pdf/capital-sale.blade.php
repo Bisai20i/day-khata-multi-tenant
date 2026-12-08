@@ -84,6 +84,13 @@
             <td>VAT ({{ $capitalSale->vat_rate }}%)</td>
             <td class="text-right">{{ $vat->format() }}</td>
         </tr>
+        @php($roundOff = \App\Support\Money\Money::of($capitalSale->round_off ?? '0'))
+        @if(! $roundOff->isZero())
+            <tr>
+                <td>Round Off</td>
+                <td class="text-right">{{ ($roundOff->isPositive() ? '+' : '').$roundOff->format() }}</td>
+            </tr>
+        @endif
         <tr class="grand-total">
             <td>Grand Total</td>
             <td class="text-right">{{ $total->format() }}</td>

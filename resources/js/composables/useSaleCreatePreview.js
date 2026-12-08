@@ -1,14 +1,14 @@
 import { computed } from 'vue';
 import { addMoney, calculateDocument, moneyEquals } from '@/lib/money';
 import { enteredAmount, toggleDiscountTypeOn } from '@/lib/saleCreate';
-import { totalBeforeRoundOff as totalBeforeRoundOffOf } from '@/lib/roundOff';
+import { normalizeRoundOff, roundOffLimitError, totalBeforeRoundOff as totalBeforeRoundOffOf } from '@/lib/roundOff';
 
 /**
  * The single totals preview for Sales/Create.vue, mirroring the server step
  * for step (calculateDocument), plus the submit-gating state derived from it.
  */
 export function useSaleCreatePreview(form, { itemsById, isPanInvoice, effectiveVatRate, roundOffEnabled = computed(() => false) }) {
-    const preview = computed(() =>
+    const calculated = computed(() =>
         calculateDocument(
             form.lines.map((line) => {
                 const item = itemsById.value[line.item_id];
@@ -31,9 +31,16 @@ export function useSaleCreatePreview(form, { itemsById, isPanInvoice, effectiveV
                 force_non_taxable: isPanInvoice.value,
                 // Signed manual adjustment; ignored (blank) while the tenant
                 // has the feature off, matching the server which forces 0.
-                round_off: roundOffEnabled.value ? form.round_off : '',
+                round_off: roundOffEnabled.value ? normalizeRoundOff(form.round_off) : '',
             },
         ),
+    );
+
+    // Over the server's +-limit: no total, so nothing can be submitted and the
+    // message shows (previewError) instead of a 422 after the click.
+    const roundOffError = computed(() => (roundOffEnabled.value ? roundOffLimitError(form.round_off) : null));
+    const preview = computed(() =>
+        roundOffError.value ? { ok: false, reason: 'round_off_limit', message: roundOffError.value } : calculated.value,
     );
 
     const totals = computed(() => (preview.value.ok ? preview.value.totals : null));
@@ -51,6 +58,7 @@ export function useSaleCreatePreview(form, { itemsById, isPanInvoice, effectiveV
         form.lines.some((line) => line.item_id && line.quantity !== '' && line.rate !== ''),
     );
     const previewError = computed(() => {
+        if (roundOffError.value) return roundOffError.value;
         if (preview.value.ok) return null;
 
         // Items with no sale price are added with a blank rate, which the

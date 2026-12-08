@@ -33,6 +33,13 @@ use Throwable;
 class TenantController extends Controller
 {
     /**
+     * The fixed login email of every new tenant's first admin. It is never
+     * typed by the platform admin, and any `admin_email` sent by a client is
+     * ignored.
+     */
+    public const DEFAULT_ADMIN_EMAIL = 'daykhatapvtltd@gmail.com';
+
+    /**
      * Display a listing of the tenants, each with its domain. Searchable by
      * company name, contact email, or domain, and filterable by status;
      * paginated - fine to load everything unpaginated at today's tenant
@@ -67,6 +74,7 @@ class TenantController extends Controller
             'created_at' => $tenant->created_at?->toDateString(),
             'past_grace_period' => $tenant->isPastGracePeriod($gracePeriodDays),
             'trial_expired' => $tenant->isTrialExpired(),
+            'license_expired' => $tenant->isLicenseExpired(),
         ]);
 
         return Inertia::render('Central/Tenants/Index', [
@@ -92,6 +100,7 @@ class TenantController extends Controller
         return Inertia::render('Central/Tenants/Create', [
             'moduleCatalog' => self::moduleCatalog(),
             'tenantBaseDomain' => self::tenantBaseDomain(),
+            'adminEmail' => self::DEFAULT_ADMIN_EMAIL,
             'defaultModules' => UpdateTenantModulesRequest::canonicalModules(
                 array_values(array_diff(config('permissions.default_modules', []), ['branches']))
             ),
@@ -161,7 +170,6 @@ class TenantController extends Controller
             ],
             'contact_email' => ['nullable', 'string', 'email', 'max:255'],
             'admin_name' => ['required', 'string', 'max:255'],
-            'admin_email' => ['required', 'string', 'email', 'max:255'],
             'admin_password' => ['required', 'string', 'min:8'],
             ...UpdateTenantModulesRequest::moduleRules(required: false),
         ]);
@@ -207,7 +215,7 @@ class TenantController extends Controller
             // nothing at that point.
             $tenant->pending_admin = [
                 'name' => $validated['admin_name'],
-                'email' => $validated['admin_email'],
+                'email' => self::DEFAULT_ADMIN_EMAIL,
                 'password' => Hash::make($validated['admin_password']),
                 'domain' => self::tenantDomain($validated['subdomain']),
             ];
@@ -284,6 +292,9 @@ class TenantController extends Controller
                 'past_grace_period' => $tenant->isPastGracePeriod($gracePeriodDays),
                 'trial_ends_at' => $tenant->trial_ends_at?->toDateString(),
                 'trial_expired' => $tenant->isTrialExpired(),
+                'license_starts_at' => $tenant->license_starts_at?->toDateString(),
+                'license_ends_at' => $tenant->license_ends_at?->toDateString(),
+                'license_expired' => $tenant->isLicenseExpired(),
                 'provisioning_error' => $lastFailure !== null ? ($lastFailure->metadata['error'] ?? null) : null,
                 // Independent of `status` - a tenant can be flagged Active
                 // with no database behind it if an earlier provisioning run
@@ -542,6 +553,39 @@ class TenantController extends Controller
         return redirect()
             ->route('central.tenants.show', $tenant)
             ->with('status', 'Trial expiry updated.');
+    }
+
+    /**
+     * Update a tenant's license period (start and end dates). Its own
+     * action/route for the same reason as updateTrial(): gated platform-owner
+     * (see routes/central-tenants.php), separate from the company_name /
+     * contact_email edits any platform admin can make. Informational only -
+     * the period is stored and shown, never enforced against the tenant.
+     * Either date may be cleared by submitting it blank.
+     */
+    public function updateLicense(Request $request, Tenant $tenant): RedirectResponse
+    {
+        $validated = $request->validate([
+            'license_starts_at' => ['nullable', 'date'],
+            'license_ends_at' => ['nullable', 'date', 'after_or_equal:license_starts_at'],
+        ]);
+
+        $licenseStartsAt = $validated['license_starts_at'] ?? null;
+        $licenseEndsAt = $validated['license_ends_at'] ?? null;
+
+        $tenant->update([
+            'license_starts_at' => $licenseStartsAt,
+            'license_ends_at' => $licenseEndsAt,
+        ]);
+
+        PlatformAdminActivityLog::record('tenant.update_license', $tenant, [
+            'license_starts_at' => $licenseStartsAt,
+            'license_ends_at' => $licenseEndsAt,
+        ]);
+
+        return redirect()
+            ->route('central.tenants.show', $tenant)
+            ->with('status', 'License period updated.');
     }
 
     /**

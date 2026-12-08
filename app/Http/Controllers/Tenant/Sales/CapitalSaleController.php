@@ -13,6 +13,8 @@ use App\Models\Project;
 use App\Rules\OpenProject;
 use App\Support\AmountInWords;
 use App\Support\Billing\BillingException;
+use App\Support\Billing\RoundOffAccountMissing;
+use App\Support\Billing\RoundOffPosting;
 use App\Support\Branches\BranchAccounts;
 use App\Support\Branches\BranchFormOptions;
 use App\Support\Branches\BranchListFilter;
@@ -40,6 +42,8 @@ class CapitalSaleController extends Controller
      */
     public function index(Request $request): Response
     {
+        $company = CompanySetting::current();
+
         return Inertia::render('Tenant/Sales/CapitalSales/Index', [
             'capitalSales' => BranchListFilter::apply(CapitalSale::query(), $request)
                 ->with(['customer:id,name', 'lines.account:id,code,name', 'journalVoucher:id,voucher_number', 'project:id,code,name'])
@@ -52,7 +56,12 @@ class CapitalSaleController extends Controller
             // (BranchAccounts), so the pickers never offer them.
             'accounts' => BranchAccounts::exclude(Account::query())->orderBy('name')->get(['id', 'code', 'name']),
             'stores' => $this->branchStoreOptions($request),
-            'defaultVatRate' => (string) (CompanySetting::current()->default_vat_rate ?? '13.00'),
+            'defaultVatRate' => (string) ($company->default_vat_rate ?? '13.00'),
+            // Round Off box of the create form: shown only while the tenant has it on.
+            'settings' => [
+                'round_off_enabled' => $company->round_off_enabled,
+                'round_off_precision' => $company->round_off_precision,
+            ],
             ...BranchFormOptions::props($request),
             // Project picker of the create form.
             'projects' => Project::query()->active()->orderBy('name')->get(['id', 'code', 'name']),
@@ -78,6 +87,9 @@ class CapitalSaleController extends Controller
             'cash_amount' => ['nullable', 'numeric', 'min:0', 'decimal:0,2'],
             'bank_amount' => ['nullable', 'numeric', 'min:0', 'decimal:0,2'],
             'vat_rate' => ['nullable', 'numeric', 'min:0', 'max:100', 'decimal:0,2'],
+            // Signed (+ adds to the bill, - reduces it), so deliberately no
+            // `min`. CapitalSale::post() zeroes it unless the tenant enabled Round Off.
+            'round_off' => ['nullable', 'numeric', 'decimal:0,2', 'between:-'.CompanySetting::ROUND_OFF_LIMIT.','.CompanySetting::ROUND_OFF_LIMIT],
             'expected_total' => ['nullable', 'string'],
             'lines' => ['required', 'array', 'min:1'],
             'lines.*.account_id' => ['required', 'exists:accounts,id', BranchAccounts::notControlAccountRule()],
@@ -92,11 +104,15 @@ class CapitalSaleController extends Controller
             // C8: the browser previewed a total with money.js and sent it back.
             // A difference means the bill on screen was not the bill being
             // saved, so the save is refused rather than booking another amount.
-            throw ValidationException::withMessages(
-                $e->reason === BillingException::REASON_TOTAL_MISMATCH
-                    ? ['expected_total' => 'The bill total changed. Please review it before saving.']
-                    : ['lines' => $e->getMessage()]
-            );
+            throw ValidationException::withMessages(match (true) {
+                $e->reason === BillingException::REASON_TOTAL_MISMATCH => ['expected_total' => 'The bill total changed. Please review it before saving.'],
+                // A negative Round Off that takes the bill to zero or below is the
+                // Round Off field's problem, not a line's.
+                $e->reason === BillingException::REASON_TOTAL_NOT_POSITIVE && RoundOffPosting::isNegativeInput($data['round_off'] ?? null) => ['round_off' => 'Round off cannot take the bill total to zero or below.'],
+                default => ['lines' => $e->getMessage()],
+            });
+        } catch (RoundOffAccountMissing $e) {
+            throw ValidationException::withMessages(['round_off' => $e->getMessage()]);
         } catch (InvalidArgumentException|AuthorizationException $e) {
             // A refused branch goes on the branch picker and a store of
             // another branch on the store field; the rest stays on `lines`.

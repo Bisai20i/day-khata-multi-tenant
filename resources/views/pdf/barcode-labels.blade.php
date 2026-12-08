@@ -67,7 +67,7 @@
             <div class="label-name">{{ $label['name'] }}</div>
 
             @if ($label['price'] !== null)
-                <div class="label-price">Rs. {{ number_format((float) $label['price'], 2) }}</div>
+                <div class="label-price">Rs. {{ \App\Support\Money\Quantity::of($label['price'])->formatRate() }}</div>
             @endif
 
             @if ($label['barcodeImage'])

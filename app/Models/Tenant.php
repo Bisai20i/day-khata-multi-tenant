@@ -10,7 +10,7 @@ use Stancl\Tenancy\Database\Concerns\HasDatabase;
 use Stancl\Tenancy\Database\Concerns\HasDomains;
 use Stancl\Tenancy\Database\Models\Tenant as BaseTenant;
 
-#[Fillable(['company_name', 'status', 'suspended_at', 'trial_ends_at', 'contact_email', 'enabled_modules'])]
+#[Fillable(['company_name', 'status', 'suspended_at', 'trial_ends_at', 'license_starts_at', 'license_ends_at', 'contact_email', 'enabled_modules'])]
 class Tenant extends BaseTenant implements TenantWithDatabase
 {
     use HasDatabase, HasDomains;
@@ -26,6 +26,8 @@ class Tenant extends BaseTenant implements TenantWithDatabase
             'status' => TenantStatus::class,
             'suspended_at' => 'datetime',
             'trial_ends_at' => 'datetime',
+            'license_starts_at' => 'date',
+            'license_ends_at' => 'date',
             'enabled_modules' => 'array',
         ];
     }
@@ -105,6 +107,21 @@ class Tenant extends BaseTenant implements TenantWithDatabase
     }
 
     /**
+     * Whether this tenant's license period is over. The end date is
+     * inclusive: the license is still valid for the whole of license_ends_at
+     * and expires from the next calendar day (app timezone, Asia/Kathmandu).
+     * Informational only (tenant show) - never blocks or suspends a tenant.
+     */
+    public function isLicenseExpired(): bool
+    {
+        if ($this->license_ends_at === null) {
+            return false;
+        }
+
+        return now()->startOfDay()->greaterThan($this->license_ends_at->copy()->startOfDay());
+    }
+
+    /**
      * Whether this tenant's own database actually exists on disk/server,
      * independent of what the `status` column claims. A tenant can end up
      * Active with no database behind it (e.g. an interrupted provisioning
@@ -133,6 +150,8 @@ class Tenant extends BaseTenant implements TenantWithDatabase
             'status',
             'suspended_at',
             'trial_ends_at',
+            'license_starts_at',
+            'license_ends_at',
             'contact_email',
             'enabled_modules',
         ];

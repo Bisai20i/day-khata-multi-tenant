@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { useForm } from '@inertiajs/vue3';
 import Card from '@/components/ui/Card.vue';
+import DismissibleAlert from '@/components/ui/DismissibleAlert.vue';
 import Button from '@/components/ui/Button.vue';
 import CapitalSaleCreateHeaderCard from '@/components/sales/CapitalSaleCreateHeaderCard.vue';
 import CapitalSaleCreateLinesTable from '@/components/sales/CapitalSaleCreateLinesTable.vue';
@@ -10,6 +11,7 @@ import CapitalSaleCreateMoreOptions from '@/components/sales/CapitalSaleCreateMo
 import SaleCreateTotalsBar from '@/components/sales/SaleCreateTotalsBar.vue';
 import { addMoney, calculateDocument, moneyEquals, parseMoney } from '@/lib/money';
 import { todayInKathmandu } from '@/lib/format';
+import { normalizeRoundOff, roundOffLimitError, totalBeforeRoundOff as totalBeforeRoundOffOf } from '@/lib/roundOff';
 import { useConfirm } from '@/composables/useConfirm';
 import { useDocumentBranchStore } from '@/composables/useDocumentBranchStore';
 
@@ -18,6 +20,10 @@ const props = defineProps({
     accounts: { type: Array, default: () => [] },
     stores: { type: Array, default: () => [] },
     defaultVatRate: { type: String, default: '13.00' },
+    // Round Off box: only while the tenant has the feature switched on
+    // (Settings > Round off); the step is the tenant's chosen precision.
+    roundOffEnabled: { type: Boolean, default: false },
+    roundOffPrecision: { type: String, default: '1' },
     // Branch picker (BranchFormOptions::props()); empty unless the company
     // runs several branches.
     branchOptions: { type: Array, default: () => [] },
@@ -50,6 +56,8 @@ const form = useForm({
     cash_amount: '',
     bank_amount: '',
     vat_rate: props.defaultVatRate,
+    // Signed Round Off (+ adds to the bill, - reduces it); blank means none.
+    round_off: '',
     // Optional project; every line of the invoice's voucher is tagged with it.
     project_id: null,
     lines: [emptyLine()],
@@ -90,7 +98,7 @@ function orZero(value) {
 // rate of the line amount - the same shape the server hands DocumentCalculator.
 // VAT is computed from the vatable lines and the rate; it used to be a number
 // the user typed with nothing tying it to the lines (audit P0-20).
-const preview = computed(() =>
+const calculated = computed(() =>
     calculateDocument(
         form.lines.map((line) => ({
             quantity: '1',
@@ -100,15 +108,36 @@ const preview = computed(() =>
             vatable: line.vatable === true,
             conversion_factor: '1',
         })),
-        { vat_rate: orZero(form.vat_rate), discount: '0', discount_type: 'flat' },
+        {
+            vat_rate: orZero(form.vat_rate),
+            discount: '0',
+            discount_type: 'flat',
+            // Ignored (blank) while the tenant has the feature off, matching
+            // the server which forces 0.
+            round_off: props.roundOffEnabled ? normalizeRoundOff(form.round_off) : '',
+        },
     ),
+);
+
+// Over the server's +-limit: no total, so it cannot be submitted and the
+// message shows instead of a 422 after the click.
+const roundOffError = computed(() => (props.roundOffEnabled ? roundOffLimitError(form.round_off) : null));
+const preview = computed(() =>
+    roundOffError.value ? { ok: false, reason: 'round_off_limit', message: roundOffError.value } : calculated.value,
 );
 
 const totals = computed(() => (preview.value.ok ? preview.value.totals : null));
 
+// The bill total with Round Off taken back out - what the "Suggested" chip rounds.
+const totalBeforeRoundOff = computed(() =>
+    totals.value ? totalBeforeRoundOffOf(totals.value.total, props.roundOffEnabled ? form.round_off : '') : null,
+);
+
 const hasLineInput = computed(() => form.lines.some((line) => line.amount !== ''));
 
-const previewError = computed(() => (!preview.value.ok && hasLineInput.value ? preview.value.message : null));
+const previewError = computed(
+    () => roundOffError.value ?? (!preview.value.ok && hasLineInput.value ? preview.value.message : null),
+);
 
 const showBankAccount = computed(() => form.payment_mode === 'bank' || form.payment_mode === 'partial');
 const showPartialSplit = computed(() => form.payment_mode === 'partial');
@@ -218,6 +247,8 @@ function submit() {
     form.transform((data) => withBranch({
         ...data,
         vat_rate: orZero(data.vat_rate),
+        // Left out entirely while the feature is off, so a stale value is never sent.
+        round_off: props.roundOffEnabled && normalizeRoundOff(data.round_off) !== '' ? normalizeRoundOff(data.round_off) : undefined,
         project_id: data.project_id ?? undefined,
         expected_total: totals.value?.total,
         cash_amount: data.payment_mode === 'partial' ? orZero(data.cash_amount) : undefined,
@@ -287,9 +318,7 @@ function submit() {
                     @remove="removeLine"
                 />
 
-                <p v-if="previewError" class="mt-2 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger" role="alert">
-                    {{ previewError }}
-                </p>
+                <DismissibleAlert :message="previewError" />
             </Card>
 
             <CapitalSaleCreatePaymentNotes
@@ -305,7 +334,12 @@ function submit() {
 
             <SaleCreateTotalsBar
                 v-model:show-more-options="showMoreOptions"
+                v-model:round-off="form.round_off"
                 :totals="totals"
+                :round-off-enabled="roundOffEnabled"
+                :round-off-precision="roundOffPrecision"
+                :total-before-round-off="totalBeforeRoundOff"
+                :round-off-error="form.errors.round_off"
                 :show-partial-fields="showPartialSplit"
                 :partial-balanced="splitIsExact"
                 :can-submit="canSubmit"

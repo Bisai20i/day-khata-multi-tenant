@@ -214,6 +214,15 @@ function updateTrial() {
     trialForm.put(`/tenants/${props.tenant.id}/trial`);
 }
 
+const licenseForm = useForm({
+    license_starts_at: props.tenant.license_starts_at ?? '',
+    license_ends_at: props.tenant.license_ends_at ?? '',
+});
+
+function updateLicense() {
+    licenseForm.put(`/tenants/${props.tenant.id}/license`, { preserveScroll: true });
+}
+
 const modulesForm = useForm({ enabled_modules: [...(props.tenant.enabled_modules ?? [])] });
 
 // Per-item errors (enabled_modules.2) are folded into one line under the list.
@@ -268,6 +277,7 @@ function removeDomain(domain) {
                 <Badge :variant="statusBadgeVariant[tenant.status] ?? 'neutral'" pill>{{ statusLabel }}</Badge>
                 <Badge v-if="tenant.past_grace_period" variant="danger" pill>Past grace period</Badge>
                 <Badge v-else-if="tenant.trial_expired" variant="warning" pill>Trial expired</Badge>
+                <Badge v-if="tenant.license_expired" variant="warning" pill>License expired</Badge>
             </template>
 
             <Button v-if="tenant.status === 'active'" variant="secondary" tone="blue" :loading="impersonating" @click="impersonate">
@@ -342,6 +352,14 @@ function removeDomain(domain) {
                             <dt class="shrink-0 text-text-muted">Contact email</dt>
                             <dd class="min-w-0 text-right break-all text-text-strong">{{ tenant.contact_email || 'Not set' }}</dd>
                         </div>
+                        <div class="flex items-center justify-between gap-3 border-t border-border-soft py-2.5">
+                            <dt class="shrink-0 text-text-muted">License starts</dt>
+                            <dd class="min-w-0 text-right text-text-strong">{{ tenant.license_starts_at || 'Not set' }}</dd>
+                        </div>
+                        <div class="flex items-center justify-between gap-3 border-t border-border-soft py-2.5">
+                            <dt class="shrink-0 text-text-muted">License ends</dt>
+                            <dd class="min-w-0 text-right text-text-strong">{{ tenant.license_ends_at || 'Not set' }}</dd>
+                        </div>
                     </dl>
                 </Card>
 
@@ -403,6 +421,43 @@ function removeDomain(domain) {
                         </div>
                         <p v-if="trialForm.errors.trial_ends_at" id="trial_ends_at-error" class="mt-1.5 text-sm text-danger" role="alert">{{ trialForm.errors.trial_ends_at }}</p>
                         <p v-else id="trial_ends_at-help" class="sr-only">Leave blank to remove the trial expiry.</p>
+                    </form>
+                </Card>
+
+                <Card v-if="isOwner" variant="panel" title="License period" class="bg-bg-surface p-4 sm:p-5">
+                    <form class="flex flex-col gap-4" @submit.prevent="updateLicense">
+                        <div>
+                            <div class="mb-1.5 flex items-center gap-1">
+                                <Label for="license_starts_at">License starts on</Label>
+                                <InfoTip text="Leave blank if the license has no start date." />
+                            </div>
+                            <Input
+                                id="license_starts_at"
+                                v-model="licenseForm.license_starts_at"
+                                type="date"
+                                :aria-describedby="licenseForm.errors.license_starts_at ? 'license_starts_at-error' : 'license_starts_at-help'"
+                            />
+                            <p v-if="licenseForm.errors.license_starts_at" id="license_starts_at-error" class="mt-1.5 text-sm text-danger" role="alert">{{ licenseForm.errors.license_starts_at }}</p>
+                            <p v-else id="license_starts_at-help" class="sr-only">Leave blank if the license has no start date.</p>
+                        </div>
+                        <div>
+                            <div class="mb-1.5 flex items-center gap-1">
+                                <Label for="license_ends_at">License ends on</Label>
+                                <InfoTip text="Leave blank to remove the license expiry. Must be on or after the start date." />
+                            </div>
+                            <Input
+                                id="license_ends_at"
+                                v-model="licenseForm.license_ends_at"
+                                type="date"
+                                :aria-describedby="licenseForm.errors.license_ends_at ? 'license_ends_at-error' : 'license_ends_at-help'"
+                            />
+                            <p v-if="licenseForm.errors.license_ends_at" id="license_ends_at-error" class="mt-1.5 text-sm text-danger" role="alert">{{ licenseForm.errors.license_ends_at }}</p>
+                            <p v-else id="license_ends_at-help" class="sr-only">Leave blank to remove the license expiry. Must be on or after the start date.</p>
+                        </div>
+                        <Button type="submit" class="self-start" variant="secondary" tone="blue" :loading="licenseForm.processing">
+                            <Check class="size-4" />
+                            Save license
+                        </Button>
                     </form>
                 </Card>
 

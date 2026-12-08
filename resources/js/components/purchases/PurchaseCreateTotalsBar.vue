@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import { ChevronDown, ChevronUp } from '@lucide/vue';
 import Button from '@/components/ui/Button.vue';
 import RoundOffField from '@/components/ui/RoundOffField.vue';
-import { addMoney, formatMoney, isZeroMoney } from '@/lib/money';
+import { addMoney, formatMoney, isZeroMoney, sumMoney } from '@/lib/money';
 
 // Same sticky bar as SaleCreateTotalsBar: the bill's figures in the order the
 // printed bill shows them, the "more options" toggle and the save buttons,
@@ -20,13 +20,26 @@ const props = defineProps({
     showMoreOptions: { type: Boolean, default: false },
     canSubmit: { type: Boolean, default: false },
     processing: { type: Boolean, default: false },
+    // "Add another": v-model; the page keeps a blank form open after a save.
+    addAnother: { type: Boolean, default: false },
 });
 
-const emit = defineEmits(['update:showMoreOptions', 'update:roundOff', 'cancel', 'print']);
+const emit = defineEmits(['update:showMoreOptions', 'update:roundOff', 'update:addAnother', 'cancel', 'print']);
 
 // TDS never changes the bill total, only what is left to pay the supplier -
 // so those two columns only appear once something is actually withheld.
 const hasTds = computed(() => !!props.totals && !isZeroMoney(props.totals.tds_amount));
+
+// Item discounts are already netted out of each line_total, so showing the
+// line-total sum as "Subtotal" next to the bill discount alone hid them. The
+// bar shows the gross subtotal (qty x rate) and every rupee of discount (item +
+// bill), so Subtotal - Discount = Taxable + Non-taxable still holds exactly.
+const lineDiscount = computed(() => (props.totals ? sumMoney(props.totals.lines.map((line) => line.discount_amount)) : '0'));
+const grossSubtotal = computed(() => (props.totals ? sumMoney(props.totals.lines.map((line) => line.gross)) : '0'));
+const totalDiscount = computed(() => (props.totals ? addMoney(lineDiscount.value, props.totals.header_discount) : '0'));
+const discountBreakdown = computed(() =>
+    props.totals ? `Item discounts ${formatMoney(lineDiscount.value)} + bill discount ${formatMoney(props.totals.header_discount)}` : '',
+);
 </script>
 
 <template>
@@ -61,8 +74,8 @@ const hasTds = computed(() => !!props.totals && !isZeroMoney(props.totals.tds_am
                 </thead>
                 <tbody>
                     <tr class="divide-x divide-border">
-                        <td class="px-3 py-1.5 font-bold text-text-strong">{{ formatMoney(addMoney(totals.vatable_subtotal, totals.non_vatable_subtotal)) }}</td>
-                        <td class="px-3 py-1.5 font-bold text-text-strong">{{ formatMoney(totals.header_discount) }}</td>
+                        <td class="px-3 py-1.5 font-bold text-text-strong">{{ formatMoney(grossSubtotal) }}</td>
+                        <td class="px-3 py-1.5 font-bold text-text-strong" :title="discountBreakdown">{{ formatMoney(totalDiscount) }}</td>
                         <td class="px-3 py-1.5 font-bold text-text-strong">{{ formatMoney(totals.taxable_amount) }}</td>
                         <td class="px-3 py-1.5 font-bold text-text-strong">{{ formatMoney(totals.nontaxable_amount) }}</td>
                         <td class="px-3 py-1.5 font-bold text-text-strong">{{ formatMoney(totals.vat_amount) }}</td>
@@ -91,6 +104,20 @@ const hasTds = computed(() => !!props.totals && !isZeroMoney(props.totals.tds_am
                 </tbody>
             </table>
         </div>
+        <!-- No totals (an unreadable or out-of-range Round Off blanks them): keep
+             the box on screen so it can be corrected, never unmount it mid-typing. -->
+        <div v-else-if="roundOffEnabled" class="flex items-center justify-end gap-2">
+            <label for="purchase-round-off" class="text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">Round off</label>
+            <RoundOffField
+                id="purchase-round-off"
+                compact
+                :model-value="roundOff"
+                :total-before-round-off="totalBeforeRoundOff"
+                :precision="roundOffPrecision"
+                :error="roundOffError"
+                @update:model-value="(v) => emit('update:roundOff', v)"
+            />
+        </div>
 
         <p v-if="partialSplitError" class="text-xs font-semibold text-danger">{{ partialSplitError }}</p>
 
@@ -107,6 +134,18 @@ const hasTds = computed(() => !!props.totals && !isZeroMoney(props.totals.tds_am
             </button>
 
             <div class="flex items-center gap-2">
+                <label
+                    class="mr-1 flex items-center gap-2 text-[13px] text-text-base"
+                    title="After saving, stay on this page with a blank form instead of going back to the list"
+                >
+                    <input
+                        type="checkbox"
+                        :checked="addAnother"
+                        class="size-4 border-[1.5px] border-border"
+                        @change="emit('update:addAnother', $event.target.checked)"
+                    />
+                    Add another
+                </label>
                 <Button variant="secondary" tone="purple" type="button" @click="$emit('cancel')">Cancel</Button>
                 <Button variant="secondary" tone="purple" type="button" :disabled="!canSubmit || processing" @click="$emit('print')">
                     Save &amp; Print

@@ -76,7 +76,7 @@ class DashboardController extends Controller
                 'action' => $log->action,
                 'platform_admin' => $log->platformAdmin?->name,
                 'tenant' => $log->tenant?->company_name,
-                'created_at' => $log->created_at?->format('Y-m-d H:i:s'),
+                'created_at' => $log->created_at?->copy()->setTimezone('Asia/Kathmandu')->format('Y-m-d H:i:s'),
             ])->values(),
         ]);
     }

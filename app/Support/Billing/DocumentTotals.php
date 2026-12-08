@@ -45,6 +45,62 @@ final readonly class DocumentTotals
     }
 
     /**
+     * Each line's value after its own discount AND its share of the header
+     * discount, excluding VAT, in line order.
+     *
+     * The calculator has already split the header discount between the
+     * vatable and exempt groups exactly; this splits each group's share over
+     * the lines in it, largest-remainder, so the net values always add back up
+     * to taxableAmount + nontaxableAmount to the paisa. A document posting its
+     * lines at these values therefore balances against `total` with only the
+     * VAT and Round Off legs beside them.
+     *
+     * Same arithmetic as Purchase::lineNetValues() (which predates this and
+     * still keeps its own copy).
+     *
+     * @return list<Money>
+     */
+    public function lineNetValues(): array
+    {
+        $indexes = array_keys($this->lines);
+
+        $vatableWeights = array_map(
+            fn (int $index): Money => $this->lines[$index]->vatable ? $this->lines[$index]->lineTotal : Money::zero(),
+            $indexes
+        );
+        $nonVatableWeights = array_map(
+            fn (int $index): Money => $this->lines[$index]->vatable ? Money::zero() : $this->lines[$index]->lineTotal,
+            $indexes
+        );
+
+        $vatableShares = self::sharesOf($this->headerDiscountVatable, $vatableWeights);
+        $nonVatableShares = self::sharesOf($this->headerDiscountNonVatable, $nonVatableWeights);
+
+        return array_map(
+            fn (int $index): Money => $this->lines[$index]->lineTotal
+                ->minus($vatableShares[$index])
+                ->minus($nonVatableShares[$index]),
+            $indexes
+        );
+    }
+
+    /**
+     * Splits a document-level amount over the given weights with no paisa
+     * lost. Nothing to split, or nothing to split it over, gives all zeroes.
+     *
+     * @param  list<Money>  $weights
+     * @return list<Money>
+     */
+    private static function sharesOf(Money $amount, array $weights): array
+    {
+        if ($weights === [] || $amount->isZero() || ! Money::sum($weights)->isPositive()) {
+            return array_map(static fn (): Money => Money::zero(), $weights);
+        }
+
+        return $amount->allocate($weights);
+    }
+
+    /**
      * Snake_case keys, string values: the `expected` shape of the golden-vector
      * fixture and of the frontend mirror's `totals`. `roundOff` is deliberately
      * not a key: it is an input the caller already holds, and it is already

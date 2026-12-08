@@ -1,6 +1,7 @@
 <script setup>
 import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
+import CheckboxField from '@/components/ui/CheckboxField.vue';
 import Combobox from '@/components/ui/Combobox.vue';
 import Modal from '@/components/ui/Modal.vue';
 import Label from '@/components/ui/Label.vue';
@@ -49,6 +50,15 @@ defineEmits(['close', 'submit']);
                     <Input v-model="itemForm.purchase_rate" type="number" min="0" step="0.0001" placeholder="Optional" />
                     <p v-if="itemForm.errors.purchase_rate" class="mt-1 text-sm text-danger">{{ itemForm.errors.purchase_rate }}</p>
                 </div>
+            </div>
+            <div>
+                <CheckboxField
+                    id="sale-item-is-vatable"
+                    v-model="itemForm.is_vatable"
+                    label="Vatable (taxable)"
+                    hint="VAT applies to this item. Leave unticked for a non-taxable item."
+                />
+                <p v-if="itemForm.errors.is_vatable" class="mt-1 text-sm text-danger">{{ itemForm.errors.is_vatable }}</p>
             </div>
         </form>
         <template #footer>
