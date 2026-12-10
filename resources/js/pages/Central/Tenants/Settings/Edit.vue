@@ -66,6 +66,12 @@ const paperSizeOptions = [
 const invoiceTypeOptions = [
     { value: 'full', label: 'Full tax invoice', prefixKey: 'sale_full_prefix', prefixPlaceholder: 'S' },
     { value: 'abbreviated', label: 'Abbreviated tax invoice', prefixKey: 'sale_abbreviated_prefix', prefixPlaceholder: 'SLA' },
+    {
+        value: 'both',
+        label: 'ABIT + Full tax invoice',
+        prefixKey: null,
+        helper: 'The cashier picks ABIT or Full tax on each sale. Each uses its own number series, with the Full tax and Abbreviated prefixes set in the other cards.',
+    },
     { value: 'pan', label: 'PAN invoice', prefixKey: 'sale_pan_prefix', prefixPlaceholder: 'SLP' },
 ];
 
@@ -279,15 +285,15 @@ function submitLogo() {
                             </div>
 
                             <div class="border-t border-border pt-4">
-                                <p class="mb-1 text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">Invoice type (fixed per tenant)</p>
+                                <p class="mb-1 text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">Invoice type</p>
                                 <p class="mb-3 text-sm text-text-muted">
                                     Set this to whichever invoice type this tenant is registered to issue under IRD - it is
-                                    never a choice the cashier makes per sale. An abbreviated or PAN invoice may not be
+                                    never a choice the cashier makes per sale, except with ABIT + Full tax, where the cashier picks one per sale. An abbreviated or PAN invoice may not be
                                     issued once a bill's taxable value exceeds NPR 10,000; use Full tax invoice for a
                                     business that regularly bills above that.
                                 </p>
                                 <p v-if="form.errors.active_invoice_type" class="mb-3 text-sm text-danger">{{ form.errors.active_invoice_type }}</p>
-                                <div class="grid grid-cols-1 gap-3 md:grid-cols-3 md:gap-4">
+                                <div class="grid grid-cols-1 gap-3 md:grid-cols-2 md:gap-4 xl:grid-cols-4">
                                     <label
                                         v-for="option in invoiceTypeOptions"
                                         :key="option.value"
@@ -298,15 +304,18 @@ function submitLogo() {
                                             <input v-model="form.active_invoice_type" type="radio" :value="option.value" class="size-4" />
                                             <span class="text-sm font-semibold text-text-base">{{ option.label }}</span>
                                         </span>
-                                        <span class="text-xs text-text-muted">Number prefix (e.g. {{ option.prefixPlaceholder }}-1)</span>
-                                        <Input
-                                            v-model="form[option.prefixKey]"
-                                            type="text"
-                                            :placeholder="option.prefixPlaceholder"
-                                            :aria-label="`${option.label} prefix`"
-                                            @click.stop
-                                        />
-                                        <p v-if="form.errors[option.prefixKey]" class="text-sm text-danger">{{ form.errors[option.prefixKey] }}</p>
+                                        <template v-if="option.prefixKey">
+                                            <span class="text-xs text-text-muted">Number prefix (e.g. {{ option.prefixPlaceholder }}-1)</span>
+                                            <Input
+                                                v-model="form[option.prefixKey]"
+                                                type="text"
+                                                :placeholder="option.prefixPlaceholder"
+                                                :aria-label="`${option.label} prefix`"
+                                                @click.stop
+                                            />
+                                            <p v-if="form.errors[option.prefixKey]" class="text-sm text-danger">{{ form.errors[option.prefixKey] }}</p>
+                                        </template>
+                                        <span v-else class="text-xs text-text-muted">{{ option.helper }}</span>
                                     </label>
                                 </div>
                             </div>

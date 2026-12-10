@@ -126,8 +126,8 @@ function buildSalePrintTestSale(string $invoiceType, string $paymentMode): array
     $item = Item::factory()->create(['is_vatable' => true, 'is_stockable' => false]);
     $bankAccountId = $paymentMode === 'bank' ? Account::factory()->create()->id : null;
 
-    // The invoice type is the tenant's setting, never a Sale::post() input
-    // (see Sale::post()), so the tenant is registered for it first.
+    // No invoice_type is passed to Sale::post() below, so the sale takes the
+    // tenant's setting (see Sale::resolveInvoiceType()); register it first.
     CompanySetting::current()->update(['active_invoice_type' => $invoiceType]);
 
     $sale = Sale::post(

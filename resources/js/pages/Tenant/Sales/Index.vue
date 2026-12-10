@@ -405,6 +405,12 @@ const columns = computed(() => [
         cell: ({ row }) => row.original.customer?.name ?? '-',
     },
     {
+        id: 'chalani_number',
+        header: 'Chalani #',
+        numeric: false,
+        cell: ({ row }) => row.original.chalani_number || '-',
+    },
+    {
         id: 'agent',
         header: 'Agent',
         numeric: false,

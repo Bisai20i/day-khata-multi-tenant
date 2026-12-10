@@ -47,6 +47,7 @@ export function usePosSplit({ form, carts, makeCart, toast }) {
         const newCart = makeCart();
         newCart.customer_id = form.customer_id;
         newCart.store_id = form.store_id;
+        newCart.invoice_type = form.invoice_type;
         // The free units stay with the line they were entered on: splitting a
         // paid quantity in two must not hand the customer twice the bonus stock,
         // and splitting bonus units proportionally would need a division nobody

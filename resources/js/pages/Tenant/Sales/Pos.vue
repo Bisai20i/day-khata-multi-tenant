@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useLayoutChrome } from '@/composables/useLayoutChrome';
 import PosTopBar from '@/components/pos/PosTopBar.vue';
@@ -19,6 +19,7 @@ import { usePermissions } from '@/composables/usePermissions';
 import { usePosCarts } from '@/composables/usePosCarts';
 import { usePosCheckout } from '@/composables/usePosCheckout';
 import { usePosCustomerBridge } from '@/composables/usePosCustomerBridge';
+import { usePosInvoiceType } from '@/composables/usePosInvoiceType';
 import { usePosEstimate } from '@/composables/usePosEstimate';
 import { usePosShortcuts } from '@/composables/usePosShortcuts';
 import { usePosSplit } from '@/composables/usePosSplit';
@@ -58,8 +59,9 @@ import { addQuantity, compareQuantity, stepQuantity } from '@/lib/quantity';
  * rather than a gap: "+ New customer" stays a modal (legacy's new-tab flow
  * has no way back to the cart), cart drafts are still persisted to
  * localStorage (legacy's "Hold" is a no-op toast - drafts vanish on refresh),
- * and the invoice-type badge is read-only (legacy's live ABIT/TAX/PAN switch
- * needs backend work this screen-level rebuild doesn't attempt).
+ * and the invoice-type badge is a read-only label except when the company
+ * is on "ABIT + Full tax" (or the customer allows both), where it toggles
+ * between full and ABIT; PAN is never switched per sale.
  */
 defineOptions({ layout: AppLayout });
 
@@ -140,37 +142,12 @@ const {
     persistCartsNow,
     restoreCartsFromStorage,
     holdCarts,
+    cartLoadToken,
 } = usePosCarts({ props, searchQuery, confirm, toast, closeMergeModal });
 
-const activeInvoiceType = computed(() => form.invoice_type || props.invoiceSettings?.active_invoice_type || 'full');
-
-function setInvoiceType(type) {
-    form.invoice_type = type;
-}
-
-const selectedCustomer = computed(() => props.customers.find((c) => c.id === form.customer_id) ?? null);
-const canToggleInvoiceType = computed(() => props.invoiceSettings?.active_invoice_type !== 'pan' && selectedCustomer.value?.invoicing_mode === 'both');
-
-watch(
-    selectedCustomer,
-    (customer) => {
-        if (props.invoiceSettings?.active_invoice_type === 'pan') {
-            setInvoiceType('pan');
-            return;
-        }
-        const mode = customer?.invoicing_mode;
-        if (mode === 'full' || mode === 'abbreviated') {
-            setInvoiceType(mode);
-        } else if (mode === 'both') {
-            if (activeInvoiceType.value !== 'full' && activeInvoiceType.value !== 'abbreviated') {
-                setInvoiceType(props.invoiceSettings?.active_invoice_type === 'abbreviated' ? 'abbreviated' : 'full');
-            }
-        } else {
-            setInvoiceType(props.invoiceSettings?.active_invoice_type ?? 'full');
-        }
-    },
-    { immediate: true },
-);
+// Which of Full Tax / ABIT / PAN the active cart is sold as, and whether the
+// cashier may toggle it (company 'both' is a setting, never a cart's own type).
+const { activeInvoiceType, canToggleInvoiceType, setInvoiceType } = usePosInvoiceType({ props, form, cartLoadToken });
 
 // One branch per terminal; held carts' stores are re-checked against it.
 const { branchId, withBranch, storeOptions, revalidateAndTell, stockBlocksSale } = usePosBranch({ props, form, carts, activeCartIndex, toast });

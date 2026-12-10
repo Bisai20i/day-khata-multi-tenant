@@ -35,7 +35,7 @@ const CART_FORM_FIELDS = [
  * `form`, and localStorage persistence of the drafts.
  *
  * @param {{
- *   props: { customers: Array, walkInCustomerId: number|null },
+ *   props: { customers: Array, walkInCustomerId: number|null, invoiceSettings: object },
  *   searchQuery: import('vue').Ref<string>,
  *   confirm: Function,
  *   toast: Function,
@@ -44,6 +44,28 @@ const CART_FORM_FIELDS = [
  */
 export function usePosCarts({ props, searchQuery, confirm, toast, closeMergeModal }) {
     let nextCartId = 1;
+
+    // Bumped on every loadCartIntoForm so usePosInvoiceType can tell a cart
+    // load (customer_id and invoice_type arrive together) from the cashier
+    // changing the customer.
+    const cartLoadToken = ref(0);
+
+    // Clamps a cart's invoice type against the CURRENT company setting and the
+    // cart's customer, so a held/restored cart can't keep a stale type. The
+    // company-level 'both' (ABIT + Full Tax) is never a cart's own type: the
+    // cashier picks 'full' or 'abbreviated' per sale, so it starts on 'full'.
+    function resolveCartInvoiceType(value, customerId = null) {
+        const companyType = props.invoiceSettings?.active_invoice_type;
+        if (companyType === 'pan') return 'pan';
+
+        const mode = props.customers.find((c) => c.id === customerId)?.invoicing_mode;
+        if (mode === 'full' || mode === 'abbreviated') return mode;
+
+        const fallback = companyType && companyType !== 'both' ? companyType : 'full';
+        const mayChoose = mode === 'both' || companyType === 'both';
+
+        return mayChoose && (value === 'full' || value === 'abbreviated') ? value : fallback;
+    }
 
     function freshCartData() {
         return {
@@ -68,7 +90,7 @@ export function usePosCarts({ props, searchQuery, confirm, toast, closeMergeModa
             // Signed Round Off; only used while the tenant has it switched on.
             round_off: '',
             narration: '',
-            invoice_type: props.invoiceSettings?.active_invoice_type ?? 'full',
+            invoice_type: resolveCartInvoiceType(null, props.walkInCustomerId ?? null),
             lines: [],
         };
     }
@@ -120,7 +142,9 @@ export function usePosCarts({ props, searchQuery, confirm, toast, closeMergeModa
         }
         // A cart held in localStorage before Round Off existed has no field.
         form.round_off = cart.round_off ?? '';
-        form.invoice_type = cart.invoice_type ?? props.invoiceSettings?.active_invoice_type ?? 'full';
+        form.invoice_type = resolveCartInvoiceType(cart.invoice_type, cart.customer_id);
+        cart.invoice_type = form.invoice_type;
+        cartLoadToken.value += 1;
         form.clearErrors();
     }
 
@@ -265,7 +289,7 @@ export function usePosCarts({ props, searchQuery, confirm, toast, closeMergeModa
             if (!Array.isArray(parsed.carts) || parsed.carts.length === 0 || !cartsHaveContent(parsed.carts)) return false;
 
             nextCartId = Math.max(...parsed.carts.map((c) => c.id ?? 0)) + 1;
-            carts.value = parsed.carts;
+            carts.value = parsed.carts.map((cart) => ({ ...cart, invoice_type: resolveCartInvoiceType(cart.invoice_type, cart.customer_id) }));
             activeCartIndex.value = Math.min(Math.max(parsed.activeCartIndex ?? 0, 0), carts.value.length - 1);
             loadCartIntoForm(carts.value[activeCartIndex.value]);
             return true;
@@ -299,5 +323,6 @@ export function usePosCarts({ props, searchQuery, confirm, toast, closeMergeModa
         persistCartsNow,
         restoreCartsFromStorage,
         holdCarts,
+        cartLoadToken,
     };
 }

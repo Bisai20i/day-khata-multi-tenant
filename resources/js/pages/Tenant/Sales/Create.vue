@@ -98,13 +98,20 @@ async function requestCancel() {
     emit('cancel');
 }
 
+// The company-wide type 'both' (ABIT + Full Tax) is a choice made per sale, so
+// the form itself only ever carries 'full', 'abbreviated' or 'pan' - never 'both'.
+function defaultInvoiceType() {
+    const type = props.invoiceSettings?.active_invoice_type ?? 'full';
+    return type === 'both' ? 'full' : type;
+}
+
 function defaultFormData() {
     return {
         // Defaults to the walk-in customer (audit section 3 "Sales") - still
         // freely changeable, this just saves the cashier a click on the
         // common case of a counter sale nobody bothers to name.
         customer_id: props.walkInCustomerId ?? null,
-        invoice_type: props.invoiceSettings?.active_invoice_type ?? 'full',
+        invoice_type: defaultInvoiceType(),
         store_id: props.invoiceSettings.default_store_id ?? null,
         chalani_number: '',
         // Asia/Kathmandu, not UTC: between midnight and 05:45 local time a
@@ -132,7 +139,21 @@ function defaultFormData() {
 const form = useForm(defaultFormData());
 
 const selectedCustomer = computed(() => props.customers.find((c) => c.id === form.customer_id) ?? null);
-const canToggleInvoiceType = computed(() => props.invoiceSettings?.active_invoice_type !== 'pan' && selectedCustomer.value?.invoicing_mode === 'both');
+// The cashier may pick Full Tax / ABIT per sale when the customer accepts
+// both, or - for a customer with no restriction - when the company type is
+// 'both'. A customer locked to one mode (and a PAN company) never toggles.
+function invoiceTypeTogglable(customer) {
+    const companyType = props.invoiceSettings?.active_invoice_type;
+    if (companyType === 'pan') return false;
+    const mode = customer?.invoicing_mode ?? null;
+    return mode === 'both' || (companyType === 'both' && mode !== 'full' && mode !== 'abbreviated');
+}
+
+const canToggleInvoiceType = computed(() => invoiceTypeTogglable(selectedCustomer.value));
+
+// True while form.invoice_type was forced by a customer's fixed mode rather
+// than picked by the cashier, so it is not carried over as a "choice".
+let invoiceTypeForcedByCustomer = false;
 
 function syncInvoiceType(customer) {
     if (props.invoiceSettings?.active_invoice_type === 'pan') {
@@ -142,18 +163,22 @@ function syncInvoiceType(customer) {
     const mode = customer?.invoicing_mode ?? null;
     if (mode === 'full' || mode === 'abbreviated') {
         form.invoice_type = mode;
-    } else if (mode === 'both') {
-        if (form.invoice_type !== 'full' && form.invoice_type !== 'abbreviated') {
-            form.invoice_type = props.invoiceSettings?.active_invoice_type === 'abbreviated' ? 'abbreviated' : 'full';
+        invoiceTypeForcedByCustomer = true;
+    } else if (invoiceTypeTogglable(customer)) {
+        const isChoice = form.invoice_type === 'full' || form.invoice_type === 'abbreviated';
+        if (!isChoice || invoiceTypeForcedByCustomer) {
+            form.invoice_type = defaultInvoiceType();
         }
+        invoiceTypeForcedByCustomer = false;
     } else {
-        form.invoice_type = props.invoiceSettings?.active_invoice_type ?? 'full';
+        form.invoice_type = defaultInvoiceType();
+        invoiceTypeForcedByCustomer = false;
     }
 }
 
 watch(selectedCustomer, syncInvoiceType, { immediate: true });
 
-const invoiceType = computed(() => form.invoice_type || props.invoiceSettings?.active_invoice_type || 'full');
+const invoiceType = computed(() => form.invoice_type || defaultInvoiceType());
 
 const invoiceTypeDetails = computed(() => {
     switch (invoiceType.value) {

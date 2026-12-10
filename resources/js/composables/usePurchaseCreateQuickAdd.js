@@ -18,7 +18,7 @@ import { findCreatedByName } from '@/lib/formModal';
  */
 export function usePurchaseCreateQuickAdd(form, props, { selectSupplier, stageItem }) {
     const supplierModalOpen = ref(false);
-    const supplierForm = useForm({ name: '', mobile_no: '', area_id: null });
+    const supplierForm = useForm({ name: '', mobile_no: '', tpin: '', area_id: null });
 
     function openSupplierModal() {
         supplierForm.reset();

@@ -194,9 +194,8 @@ test('a PAN invoice charges no VAT and is numbered in its own SalePan series', f
         $customer = Customer::factory()->create();
         $item = Item::factory()->create(['is_vatable' => true, 'is_stockable' => false]);
 
-        // The invoice type is never a request field - it's whatever the
-        // tenant's CompanySetting::active_invoice_type says (set only by the
-        // platform admin from the central panel).
+        // No invoice_type is requested here, so the sale takes the tenant's
+        // CompanySetting::active_invoice_type (a PAN company is always PAN).
         CompanySetting::current()->update(['active_invoice_type' => 'pan']);
 
         // Audit P0-10: a PAN bill used to charge a hidden 13% that the PDF then
@@ -234,30 +233,29 @@ test('a PAN invoice charges no VAT and is numbered in its own SalePan series', f
     $tenant->delete();
 });
 
-test('Sale::post() ignores a client-submitted invoice_type and always uses the settings-configured one', function () {
+test('Sale::post() honours a requested invoice_type for an unrestricted customer', function () {
     $tenant = provisionSaleBillingTenant('sale-type-not-client-chosen.tenant-test');
 
     $tenant->run(function () {
         saleBillingOpenYear();
-        // IRD requires a business to issue exactly the invoice type it is
-        // registered under - the platform admin fixes this centrally
-        // (TenantCompanySettingController), never a per-sale cashier choice.
+        // A customer without an invoicing mode of its own takes the requested
+        // type (commit 61c5ba2, same as BillingInvoiceTypesTest's PAN post);
+        // only the company's PAN setting and a customer's full/abbreviated
+        // lock override it.
         CompanySetting::current()->update(['default_vat_rate' => '13.00', 'active_invoice_type' => 'full']);
         $admin = saleBillingAdmin();
         $customer = Customer::factory()->create();
         $item = Item::factory()->create(['is_vatable' => true, 'is_stockable' => false]);
 
-        // A request trying to smuggle a different type through (here 'pan',
-        // which would force zero VAT) must be silently ignored - the stored
-        // sale still comes out 'full', VAT and all.
         $sale = Sale::post(
             ['customer_id' => $customer->id, 'invoice_type' => 'pan', 'date' => '2026-06-01', 'payment_mode' => 'credit'],
             [['item_id' => $item->id, 'quantity' => '1', 'rate' => '100.00']],
             $admin,
         );
 
-        expect($sale->invoice_type)->toBe('full')
-            ->and($sale->vat_amount)->toBe('13.00');
+        // 'pan' forces zero VAT.
+        expect($sale->invoice_type)->toBe('pan')
+            ->and($sale->vat_amount)->toBe('0.00');
     });
 
     $tenant->delete();

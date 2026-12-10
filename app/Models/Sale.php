@@ -839,6 +839,16 @@ class Sale extends Model
             return 'pan';
         }
 
+        // Company setting "ABIT + Full Tax" ('both'): the cashier picks full or
+        // abbreviated per sale, and 'both' itself is never a storable type.
+        if ($default === 'both' && ! in_array($customer->invoicing_mode, ['full', 'abbreviated', 'both'], true)) {
+            if ($requested !== null && ! in_array($requested, ['full', 'abbreviated'], true)) {
+                throw new InvalidArgumentException('Choose either a full or an abbreviated tax invoice.');
+            }
+
+            return $requested ?? 'full';
+        }
+
         return match ($customer->invoicing_mode) {
             'full' => match (true) {
                 $requested !== null && $requested !== 'full' => throw new InvalidArgumentException('This customer only accepts full tax invoices.'),

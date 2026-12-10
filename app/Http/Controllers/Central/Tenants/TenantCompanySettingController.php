@@ -137,10 +137,10 @@ class TenantCompanySettingController extends Controller
             'sale_abbreviated_prefix' => ['required', 'string', 'max:20'],
             'sale_pan_prefix' => ['required', 'string', 'max:20'],
             // The invoice type a business issues is fixed by how it's
-            // registered with IRD, never a per-sale cashier choice - one
-            // active type only, set here by the platform admin (see
-            // App\Models\Sale::post()).
-            'active_invoice_type' => ['required', 'in:full,abbreviated,pan'],
+            // registered with IRD, set here by the platform admin. The one
+            // exception is 'both' (ABIT + Full Tax), where the cashier picks
+            // full or abbreviated per sale (see App\Models\Sale::post()).
+            'active_invoice_type' => ['required', 'in:full,abbreviated,pan,both'],
             'purchase_prefix' => ['required', 'string', 'max:20'],
             'sale_return_prefix' => ['required', 'string', 'max:20'],
             'purchase_return_prefix' => ['required', 'string', 'max:20'],

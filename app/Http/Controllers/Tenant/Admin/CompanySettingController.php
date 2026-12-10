@@ -126,7 +126,7 @@ class CompanySettingController extends Controller
             'sale_full_prefix' => ['required', 'string', 'max:20'],
             'sale_abbreviated_prefix' => ['required', 'string', 'max:20'],
             'sale_pan_prefix' => ['required', 'string', 'max:20'],
-            'active_invoice_type' => ['required', 'in:full,abbreviated,pan'],
+            'active_invoice_type' => ['required', 'in:full,abbreviated,pan,both'],
             'purchase_prefix' => ['required', 'string', 'max:20'],
             'sale_return_prefix' => ['required', 'string', 'max:20'],
             'purchase_return_prefix' => ['required', 'string', 'max:20'],

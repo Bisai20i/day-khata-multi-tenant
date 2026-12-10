@@ -33,7 +33,7 @@ const emit = defineEmits(['created']);
 
 const open = defineModel('open', { type: Boolean, default: false });
 
-const supplierForm = useForm({ name: '', mobile_no: '', area_id: null });
+const supplierForm = useForm({ name: '', mobile_no: '', tpin: '', area_id: null });
 
 function reset() {
     supplierForm.reset();
@@ -92,6 +92,11 @@ function submit() {
                 <Label class="mb-1" for="quick-supplier-mobile">Mobile No</Label>
                 <Input id="quick-supplier-mobile" v-model="supplierForm.mobile_no" type="text" placeholder="98XXXXXXXX" />
                 <p v-if="supplierForm.errors.mobile_no" class="mt-1 text-sm text-danger">{{ supplierForm.errors.mobile_no }}</p>
+            </div>
+            <div>
+                <Label class="mb-1" for="quick-supplier-tpin">TPIN</Label>
+                <Input id="quick-supplier-tpin" v-model="supplierForm.tpin" type="text" maxlength="50" placeholder="Optional" />
+                <p v-if="supplierForm.errors.tpin" class="mt-1 text-sm text-danger">{{ supplierForm.errors.tpin }}</p>
             </div>
             <AreaSelect
                 v-if="areas.length > 0"

@@ -304,6 +304,7 @@ class SaleController extends Controller
             ->map(fn (Sale $sale): array => [
                 'date' => $sale->date->format('Y-m-d'),
                 'invoice_number' => $sale->invoice_number,
+                'chalani_number' => $sale->chalani_number,
                 'invoice_type' => ucfirst($sale->invoice_type),
                 'customer' => $sale->customer?->name,
                 'agent' => $sale->agent?->name,

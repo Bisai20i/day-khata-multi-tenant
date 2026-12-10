@@ -40,6 +40,7 @@ class SalesExport implements FromCollection, WithColumnFormatting, WithHeadings,
         return $this->rows->values()->push([
             'date' => null,
             'invoice_number' => 'Total',
+            'chalani_number' => null,
             'invoice_type' => null,
             'customer' => null,
             'agent' => null,
@@ -58,7 +59,7 @@ class SalesExport implements FromCollection, WithColumnFormatting, WithHeadings,
      */
     public function headings(): array
     {
-        return ['Date (BS)', 'Date (AD)', 'Invoice #', 'Type', 'Customer', 'Agent', 'Payment', 'Status', 'Taxable', 'Exempt', 'VAT', 'Round Off', 'Total'];
+        return ['Date (BS)', 'Date (AD)', 'Invoice #', 'Chalani #', 'Type', 'Customer', 'Agent', 'Payment', 'Status', 'Taxable', 'Exempt', 'VAT', 'Round Off', 'Total'];
     }
 
     /**
@@ -67,11 +68,11 @@ class SalesExport implements FromCollection, WithColumnFormatting, WithHeadings,
     public function columnFormats(): array
     {
         return [
-            'I' => NumberFormat::FORMAT_NUMBER_00,
             'J' => NumberFormat::FORMAT_NUMBER_00,
             'K' => NumberFormat::FORMAT_NUMBER_00,
             'L' => NumberFormat::FORMAT_NUMBER_00,
             'M' => NumberFormat::FORMAT_NUMBER_00,
+            'N' => NumberFormat::FORMAT_NUMBER_00,
         ];
     }
 
@@ -85,6 +86,7 @@ class SalesExport implements FromCollection, WithColumnFormatting, WithHeadings,
             $row['date'] === null ? '' : NepaliCalendar::formatBs($row['date']),
             $row['date'] ?? '',
             $row['invoice_number'] ?? '',
+            $row['chalani_number'] ?? '',
             $row['invoice_type'] ?? '',
             $row['customer'] ?? '',
             $row['agent'] ?? '',
