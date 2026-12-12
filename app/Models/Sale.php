@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Casts\Decimal;
+use App\Enums\FiscalYearStatus;
 use App\Enums\StockMovementType;
 use App\Enums\VoucherType;
 use App\Models\Concerns\BelongsToBranch;
@@ -18,6 +19,7 @@ use App\Support\Inventory\PerpetualStockGuard;
 use App\Support\Manufacturing\ManufacturingAccounts;
 use App\Support\Money\Money;
 use App\Support\Money\Quantity;
+use App\Support\NepaliCalendar;
 use App\Support\SettlementNarration;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -61,7 +63,7 @@ use InvalidArgumentException;
     'vat_rate', 'vat_amount', 'total', 'round_off', 'cash_amount', 'bank_amount',
     'tds_account_id', 'tds_amount', 'narration', 'status', 'created_by',
     'cancelled_at', 'cancelled_by', 'cancel_reason', 'reversal_journal_voucher_id', 'branch_id',
-    'project_id',
+    'project_id', 'edited_at', 'edited_by', 'edit_count',
 ])]
 class Sale extends Model
 {
@@ -78,6 +80,8 @@ class Sale extends Model
         return [
             'date' => 'date:Y-m-d',
             'cancelled_at' => 'datetime',
+            'edited_at' => 'datetime',
+            'edit_count' => 'integer',
             'discount' => Decimal::class.':2',
             'discount_amount' => Decimal::class.':2',
             'taxable_amount' => Decimal::class.':2',
@@ -186,6 +190,17 @@ class Sale extends Model
     public function canceller(): BelongsTo
     {
         return $this->belongsTo(User::class, 'cancelled_by');
+    }
+
+    /**
+     * The user who last edited this bill through amend(), or null if it was
+     * never edited.
+     *
+     * @return BelongsTo<User, $this>
+     */
+    public function editor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'edited_by');
     }
 
     /**
@@ -386,117 +401,490 @@ class Sale extends Model
      */
     public static function post(array $data, array $lines, User $actor): self
     {
-        return DB::transaction(function () use ($data, $lines, $actor) {
-            $settings = CompanySetting::current();
-            $customer = Customer::findOrFail($data['customer_id']);
-            $invoiceType = static::resolveInvoiceType($customer, $data['invoice_type'] ?? null, $settings);
-            // Branch and store together (plan 12, I5/I6): the requested
-            // branch, else the store's, else the actor's posting branch; the
-            // store defaults inside that branch. The voucher below and the
-            // row are filed under this same branch.
-            $placement = DocumentBranch::forStoreDocument($actor, $data['branch_id'] ?? null, $data['store_id'] ?? null, $settings);
-            $storeId = $placement->requireStoreId();
+        return DB::transaction(fn () => static::issue($data, $lines, $actor));
+    }
 
-            $items = Item::with('units')->whereIn('id', collect($lines)->pluck('item_id'))->get()->keyBy('id');
+    /**
+     * Why this bill cannot be edited right now, as plain English sentences;
+     * an empty array means amend() may go ahead. A superset of cancel()'s
+     * blockers, because an edit is a cancellation plus a re-issue:
+     *
+     * - a cancelled bill (or one whose voucher is missing or already
+     *   reversed) has nothing left to edit;
+     * - a live return or a pending return request is a decision someone
+     *   still has to make against these exact lines;
+     * - a cancelled or rejected return still holds a foreign key on the
+     *   lines (sale_return_lines.sale_line_id, restrictOnDelete), and an
+     *   edit replaces the lines, so it blocks too;
+     * - a live receipt allocation settles this exact total;
+     * - a bill of a fiscal year that is no longer Open cannot be reversed
+     *   (JournalVoucher::reverse() refuses it, and a sale only ever posts
+     *   into the open year), so it is corrected with a return instead.
+     *
+     * Read outside the branch access scope, exactly as cancel() does (plan
+     * 12, section 5.7): a return or receipt filed in a branch the editor
+     * cannot see must still block the edit.
+     *
+     * @return list<string>
+     */
+    public function editBlockers(): array
+    {
+        if ($this->status === 'cancelled') {
+            return ['This sale has been cancelled.'];
+        }
 
-            [$calculatorLines, $preparedLines] = static::prepareLines($lines, $items);
+        $blockers = [];
 
-            $totals = DocumentCalculator::calculate($calculatorLines, [
-                'vat_rate' => $settings->default_vat_rate,
-                'discount' => $data['discount'] ?? '0',
-                'discount_type' => $data['discount_type'] ?? 'flat',
-                'tds_amount' => $data['tds_amount'] ?? '0',
-                'round_off' => $settings->effectiveRoundOff($data['round_off'] ?? null),
-                'force_non_taxable' => $invoiceType === 'pan',
-                'expected_total' => $data['expected_total'] ?? null,
-            ]);
+        if ($this->status !== 'posted') {
+            $blockers[] = 'Only a posted sale can be edited.';
+        }
 
-            static::assertAbbreviatedCeiling($invoiceType, $totals->total);
+        return BranchContext::unrestricted(function () use ($blockers): array {
+            $voucherStatus = $this->journal_voucher_id === null
+                ? null
+                : JournalVoucher::query()->whereKey($this->journal_voucher_id)->value('status');
 
-            $commissionAmount = static::validatedCommission($data, $totals->total);
-            $agentId = $data['agent_id'] ?? null;
-            $agent = $agentId ? Agent::findOrFail($agentId) : null;
-
-            $saleDate = CarbonImmutable::parse($data['date'])->toDateString();
-
-            static::assertStockAvailable($preparedLines, $totals, $storeId, $settings, $saleDate);
-
-            // Costed only now, after assertStockAvailable() has locked the
-            // items (MC3: issueCost() is called under the item lock) and
-            // before the voucher takes the fiscal year, so the COGS lines
-            // below and the movements persistLines() writes carry the very
-            // same figures.
-            $perpetualCosts = static::perpetualCostByLine($preparedLines, $totals, $saleDate);
-
-            $tdsAccountId = $data['tds_account_id'] ?? null;
-
-            if ($totals->tdsAmount->isPositive() && ! $tdsAccountId) {
-                throw new InvalidArgumentException('A TDS account is required when a TDS amount is set.');
+            if ($voucherStatus !== 'posted') {
+                $blockers[] = 'This sale\'s journal voucher is missing or has already been reversed.';
             }
 
-            [$paymentMode, $cashAmount, $bankAmount, $bankAccountId] = static::resolvePayment($data, $totals->settlementDue);
+            $lineIds = $this->lines()->pluck('id');
 
-            $projectId = isset($data['project_id']) && $data['project_id'] !== '' ? (int) $data['project_id'] : null;
+            $returnStatuses = SalesReturn::query()
+                ->where(fn ($query) => $query
+                    ->where('sale_id', $this->getKey())
+                    ->orWhereIn('id', SaleReturnLine::query()->whereIn('sale_line_id', $lineIds)->select('sales_return_id')))
+                ->pluck('status');
 
-            $voucher = JournalVoucher::post(
-                [
-                    'voucher_type' => static::voucherTypeFor($invoiceType)->value,
-                    'date' => $data['date'],
-                    'narration' => $data['narration'] ?? "Sale to {$customer->name}",
-                    'branch_id' => $placement->branchId,
-                    'project_id' => $projectId,
+            if ($returnStatuses->contains(fn ($status): bool => ! in_array($status, ['cancelled', 'rejected'], true))) {
+                $blockers[] = 'This sale has a sales return or a pending return request against it.';
+            } elseif ($returnStatuses->isNotEmpty()) {
+                $blockers[] = 'A cancelled or rejected sales return still refers to this sale\'s lines, so they cannot be replaced.';
+            }
+
+            if ($this->receiptAllocations()
+                ->whereHas('receipt', fn ($query) => $query->where('status', '!=', 'cancelled'))
+                ->exists()) {
+                $blockers[] = 'This sale has a payment received against it.';
+            }
+
+            $fiscalYear = FiscalYear::query()->find($this->fiscal_year_id ?? JournalVoucher::query()->whereKey($this->journal_voucher_id)->value('fiscal_year_id'));
+
+            if ($fiscalYear === null || $fiscalYear->status !== FiscalYearStatus::Open) {
+                $name = $fiscalYear?->name ?? 'an unknown fiscal year';
+                $blockers[] = "This sale belongs to {$name}, which is not the open fiscal year. Record a sales return in the current year instead.";
+            }
+
+            // The reversal is dated today and the repost keeps the bill's
+            // date, so a bill from an earlier month would leave the VAT
+            // month it was filed in unreconciled. Corrected with a return.
+            if ($this->date !== null && ! NepaliCalendar::isCurrentBsMonth($this->date)) {
+                $blockers[] = 'This sale is dated in an earlier month, and editing it would change a month that may already be filed. Record a sales return instead.';
+            }
+
+            return $blockers;
+        });
+    }
+
+    /**
+     * Edits a posted bill in place of the customer's copy: reverse & repost
+     * under the SAME invoice number (no gap, no second number issued).
+     *
+     * One transaction, CONTRACTS C5 style: the sale row is re-read with
+     * lockForUpdate() and editBlockers() re-checked under that lock (receipts
+     * and returns lock this same row before touching it, so neither can slip
+     * in between the check and the repost). Then issue() runs the exact
+     * calculation path post() uses - DocumentCalculator, the tenant VAT rate,
+     * PAN forcing, stock checks, perpetual costing, payment split, commission
+     * and TDS - with three differences:
+     *
+     * - the old voucher is reversed (JournalVoucher::reverse(), Reversal
+     *   series) and the old lines and their stock movements are removed
+     *   BEFORE the stock check, so the bill's own previous quantity is back
+     *   on the shelf and not counted twice (retireForAmendment());
+     * - invoice_number, invoice_type, created_by and created_at are kept, and
+     *   so is the buyer snapshot while the customer is unchanged
+     *   (buyerSnapshot()); the invoice type cannot change on an edit, and
+     *   the branch is the original's (DocumentBranch::inherited());
+     * - the replacement voucher posts as VoucherType::SaleAmendment, never in
+     *   the sale series, because a sale-series voucher would claim a new invoice
+     *   number that no bill carries - exactly the printed-series hole C7 and
+     *   P0-15 exist to prevent (see issue()).
+     *
+     * The superseded voucher and its reversal stay in the ledger with their
+     * narrations; the row gains edited_at/edited_by/edit_count, and an
+     * 'edited' ActivityLog row keeps the previous header and lines.
+     *
+     * @param  array<string, mixed>  $data  Same shape as post()'s $data, plus `edit_count`: the count the
+     *                                      edit form was opened at; a different count on the locked row is refused.
+     * @param  array<int, array<string, mixed>>  $lines  Same shape as post()'s $lines.
+     *
+     * @throws InvalidArgumentException When a blocker applies, the form is stale, or the new content is invalid.
+     */
+    public function amend(array $data, array $lines, User $actor): self
+    {
+        $amended = DB::transaction(function () use ($data, $lines, $actor) {
+            /** @var self $sale */
+            $sale = static::whereKey($this->getKey())->lockForUpdate()->firstOrFail();
+
+            if (($blockers = $sale->editBlockers()) !== []) {
+                throw new InvalidArgumentException('This sale cannot be edited. '.implode(' ', $blockers));
+            }
+
+            // The new date must be in the current month too, for the same
+            // reason editBlockers() refuses an earlier-month bill.
+            if (isset($data['date']) && ! NepaliCalendar::isCurrentBsMonth($data['date'])) {
+                throw new InvalidArgumentException('An edited sale must be dated in the current month. To change an earlier month, record a sales return instead.');
+            }
+
+            // Stale-form guard: the edit form sends back the edit_count it
+            // was opened at (SaleController requires it). Compared against
+            // the locked row, before anything is reversed, so a second
+            // editor's older form cannot silently overwrite the first edit.
+            if (array_key_exists('edit_count', $data) && (int) $data['edit_count'] !== (int) $sale->edit_count) {
+                throw new InvalidArgumentException('This bill was changed by someone else after you opened it. Reload the page and try again.');
+            }
+
+            $before = $sale->amendmentSnapshot();
+            $previousVoucherId = $sale->journal_voucher_id;
+
+            $amended = static::issue($data, $lines, $actor, $sale);
+
+            ActivityLog::create([
+                'user_id' => $actor->id,
+                'action' => 'edited',
+                'subject_type' => $amended->getMorphClass(),
+                'subject_id' => $amended->getKey(),
+                'description' => mb_substr("Sale #{$amended->getKey()} ({$amended->invoice_number}) edited", 0, 255),
+                'changes' => [
+                    'before' => $before,
+                    'superseded_journal_voucher_id' => $previousVoucherId,
+                    'reversal_journal_voucher_id' => BranchContext::unrestricted(fn () => JournalVoucher::query()->where('reversal_of_id', $previousVoucherId)->value('id')),
+                    'journal_voucher_id' => $amended->journal_voucher_id,
                 ],
-                static::voucherLines($customer, $totals, $preparedLines, $paymentMode, $cashAmount, $bankAmount, $bankAccountId, $tdsAccountId, $agent, $commissionAmount, $perpetualCosts),
-                $actor,
-                // Every line of this voucher carries the same compact
-                // narration (audit section 3 "Sales", "ledger narrations"), so
-                // the customer's ledger reads "S-42 - Cash Settlement"
-                // instead of a bare "Sale total"/"Settlement". The invoice
-                // number comes from this voucher's own number (C7), so it is
-                // resolved inside post() once that number exists.
-                lineNarration: fn (JournalVoucher $voucher): string => SettlementNarration::line(static::invoiceNumberFor($invoiceType, $voucher, $settings), $paymentMode),
-            );
+            ]);
 
-            $sale = static::create([
-                'customer_id' => $customer->id,
-                'agent_id' => $agentId,
-                'commission_amount' => $commissionAmount,
-                'store_id' => $storeId,
+            return $amended;
+        });
+
+        $this->setRawAttributes($amended->getAttributes(), true);
+        $this->unsetRelations();
+
+        return $amended;
+    }
+
+    /**
+     * The bill as it stood before an edit: header figures and every line,
+     * as the exact decimal strings the casts return. Kept in the 'edited'
+     * ActivityLog row because the old SaleLine rows are removed by the edit.
+     *
+     * @return array<string, mixed>
+     */
+    private function amendmentSnapshot(): array
+    {
+        return [
+            'invoice_type' => $this->invoice_type,
+            'branch_id' => $this->branch_id,
+            'fiscal_year_id' => $this->fiscal_year_id,
+            'customer_id' => $this->customer_id,
+            'buyer_name' => $this->buyer_name,
+            'buyer_pan' => $this->buyer_pan,
+            'buyer_address' => $this->buyer_address,
+            'date' => $this->date?->format('Y-m-d'),
+            'store_id' => $this->store_id,
+            'project_id' => $this->project_id,
+            'payment_mode' => $this->payment_mode,
+            'bank_account_id' => $this->bank_account_id,
+            'cash_amount' => $this->cash_amount,
+            'bank_amount' => $this->bank_amount,
+            'discount' => $this->discount,
+            'discount_type' => $this->discount_type,
+            'discount_amount' => $this->discount_amount,
+            'taxable_amount' => $this->taxable_amount,
+            'nontaxable_amount' => $this->nontaxable_amount,
+            'vat_rate' => $this->vat_rate,
+            'vat_amount' => $this->vat_amount,
+            'round_off' => $this->round_off,
+            'total' => $this->total,
+            'tds_account_id' => $this->tds_account_id,
+            'tds_amount' => $this->tds_amount,
+            'agent_id' => $this->agent_id,
+            'commission_amount' => $this->commission_amount,
+            'chalani_number' => $this->chalani_number,
+            'narration' => $this->narration,
+            'lines' => $this->lines()->orderBy('id')->get()->map(fn (SaleLine $line): array => [
+                'item_id' => $line->item_id,
+                'item_unit_id' => $line->item_unit_id,
+                'quantity' => $line->quantity,
+                'bonus_quantity' => $line->bonus_quantity,
+                'unit_conversion_factor' => $line->unit_conversion_factor,
+                'rate' => $line->rate,
+                'discount' => $line->discount,
+                'discount_type' => $line->discount_type,
+                'discount_amount' => $line->discount_amount,
+                'vatable' => $line->vatable,
+                'line_total' => $line->line_total,
+            ])->all(),
+        ];
+    }
+
+    /**
+     * The one posting path behind post() (a new bill) and amend() (an edit
+     * of $amending). Runs inside the caller's transaction.
+     *
+     * @param  array<string, mixed>  $data
+     * @param  array<int, array<string, mixed>>  $lines
+     */
+    private static function issue(array $data, array $lines, User $actor, ?self $amending = null): self
+    {
+        $settings = CompanySetting::current();
+        $customer = Customer::findOrFail($data['customer_id']);
+        $invoiceType = $amending !== null
+            ? static::lockedInvoiceType($amending, $customer, $data['invoice_type'] ?? null)
+            : static::resolveInvoiceType($customer, $data['invoice_type'] ?? null, $settings);
+        // Branch and store together (plan 12, I5/I6): the requested
+        // branch, else the store's, else the actor's posting branch; the
+        // store defaults inside that branch. The voucher below and the
+        // row are filed under this same branch. An edited bill stays in its
+        // own branch (a different one is refused); its store may change only
+        // to another store of that branch.
+        $placement = $amending !== null
+            ? DocumentBranch::inherited(
+                $actor,
+                (int) $amending->branch_id,
+                $amending->store_id !== null ? (int) $amending->store_id : null,
+                $data['branch_id'] ?? null,
+                $data['store_id'] ?? null,
+            )
+            : DocumentBranch::forStoreDocument($actor, $data['branch_id'] ?? null, $data['store_id'] ?? null, $settings);
+        $storeId = $placement->requireStoreId();
+
+        $items = Item::with('units')->whereIn('id', collect($lines)->pluck('item_id'))->get()->keyBy('id');
+
+        [$calculatorLines, $preparedLines] = static::prepareLines($lines, $items);
+
+        $totals = DocumentCalculator::calculate($calculatorLines, [
+            'vat_rate' => $settings->default_vat_rate,
+            'discount' => $data['discount'] ?? '0',
+            'discount_type' => $data['discount_type'] ?? 'flat',
+            'tds_amount' => $data['tds_amount'] ?? '0',
+            'round_off' => $settings->effectiveRoundOff($data['round_off'] ?? null),
+            'force_non_taxable' => $invoiceType === 'pan',
+            'expected_total' => $data['expected_total'] ?? null,
+        ]);
+
+        static::assertAbbreviatedCeiling($invoiceType, $totals->total);
+
+        $commissionAmount = static::validatedCommission($data, $totals->total);
+        $agentId = $data['agent_id'] ?? null;
+        $agent = $agentId ? Agent::findOrFail($agentId) : null;
+
+        $saleDate = CarbonImmutable::parse($data['date'])->toDateString();
+
+        if ($amending !== null) {
+            static::retireForAmendment($amending, $preparedLines, $actor);
+        }
+
+        static::assertStockAvailable($preparedLines, $totals, $storeId, $settings, $saleDate);
+
+        // Costed only now, after assertStockAvailable() has locked the
+        // items (MC3: issueCost() is called under the item lock) and
+        // before the voucher takes the fiscal year, so the COGS lines
+        // below and the movements persistLines() writes carry the very
+        // same figures.
+        $perpetualCosts = static::perpetualCostByLine($preparedLines, $totals, $saleDate);
+
+        $tdsAccountId = $data['tds_account_id'] ?? null;
+
+        if ($totals->tdsAmount->isPositive() && ! $tdsAccountId) {
+            throw new InvalidArgumentException('A TDS account is required when a TDS amount is set.');
+        }
+
+        [$paymentMode, $cashAmount, $bankAmount, $bankAccountId] = static::resolvePayment($data, $totals->settlementDue);
+
+        $projectId = isset($data['project_id']) && $data['project_id'] !== '' ? (int) $data['project_id'] : null;
+
+        $baseNarration = $data['narration'] ?? "Sale to {$customer->name}";
+        $keptInvoiceNumber = $amending !== null ? ($amending->invoice_number ?? "Sale #{$amending->getKey()}") : null;
+
+        $voucher = JournalVoucher::post(
+            [
+                // An edit reposts in its own SaleAmendment series: a
+                // sale-series voucher would claim the next invoice number,
+                // which no bill would ever carry (the edited bill keeps its
+                // own), and leave a hole in the printed series (C7, P0-15);
+                // a Journal voucher would read as a manual journal in party
+                // summaries and the Cancelled Documents report.
+                'voucher_type' => $amending !== null ? VoucherType::SaleAmendment->value : static::voucherTypeFor($invoiceType)->value,
+                'date' => $data['date'],
+                'narration' => $keptInvoiceNumber !== null ? mb_substr("Edited sale {$keptInvoiceNumber}: {$baseNarration}", 0, 255) : $baseNarration,
                 'branch_id' => $placement->branchId,
                 'project_id' => $projectId,
-                'journal_voucher_id' => $voucher->id,
-                'fiscal_year_id' => $voucher->fiscal_year_id,
+                // An edit may keep the project the bill was already posted
+                // to even if it has been completed or put on hold since
+                // (SaleController::storeRules() accepts it the same way).
+                'allow_inactive_project' => $amending !== null && JournalVoucher::isSameProject($projectId, $amending->project_id),
+            ],
+            static::voucherLines($customer, $totals, $preparedLines, $paymentMode, $cashAmount, $bankAmount, $bankAccountId, $tdsAccountId, $agent, $commissionAmount, $perpetualCosts),
+            $actor,
+            // Every line of this voucher carries the same compact
+            // narration (audit section 3 "Sales", "ledger narrations"), so
+            // the customer's ledger reads "S-42 - Cash Settlement"
+            // instead of a bare "Sale total"/"Settlement". The invoice
+            // number comes from this voucher's own number (C7), so it is
+            // resolved inside post() once that number exists; an edit
+            // quotes the number the bill already carries.
+            lineNarration: fn (JournalVoucher $voucher): string => SettlementNarration::line($keptInvoiceNumber ?? static::invoiceNumberFor($invoiceType, $voucher, $settings), $paymentMode),
+        );
+
+        $attributes = [
+            'customer_id' => $customer->id,
+            'agent_id' => $agentId,
+            'commission_amount' => $commissionAmount,
+            'store_id' => $storeId,
+            'branch_id' => $placement->branchId,
+            'project_id' => $projectId,
+            'journal_voucher_id' => $voucher->id,
+            'fiscal_year_id' => $voucher->fiscal_year_id,
+            ...static::buyerSnapshot($customer, $amending),
+            'chalani_number' => $data['chalani_number'] ?? null,
+            'date' => $data['date'],
+            'payment_mode' => $paymentMode,
+            'bank_account_id' => $bankAccountId,
+            'discount' => static::storedHeaderDiscount($data, $totals),
+            'discount_type' => $data['discount_type'] ?? 'flat',
+            'discount_amount' => $totals->headerDiscount,
+            'taxable_amount' => $totals->taxableAmount,
+            'nontaxable_amount' => $totals->nontaxableAmount,
+            'vat_rate' => $totals->vatRate,
+            'vat_amount' => $totals->vatAmount,
+            'total' => $totals->total,
+            'round_off' => $totals->roundOff,
+            'cash_amount' => $paymentMode === 'partial' ? $cashAmount : null,
+            'bank_amount' => $paymentMode === 'partial' ? $bankAmount : null,
+            'tds_account_id' => $tdsAccountId,
+            'tds_amount' => $totals->tdsAmount,
+            'narration' => $data['narration'] ?? null,
+        ];
+
+        if ($amending !== null) {
+            $amending->update($attributes + [
+                'edited_at' => now(),
+                'edited_by' => $actor->id,
+                'edit_count' => (int) $amending->edit_count + 1,
+            ]);
+            $sale = $amending;
+        } else {
+            $sale = static::create($attributes + [
                 'invoice_number' => static::invoiceNumberFor($invoiceType, $voucher, $settings),
-                'buyer_name' => $customer->name,
-                'buyer_pan' => $customer->tpin,
-                'buyer_address' => $customer->address,
                 'invoice_type' => $invoiceType,
-                'chalani_number' => $data['chalani_number'] ?? null,
-                'date' => $data['date'],
-                'payment_mode' => $paymentMode,
-                'bank_account_id' => $bankAccountId,
-                'discount' => static::storedHeaderDiscount($data, $totals),
-                'discount_type' => $data['discount_type'] ?? 'flat',
-                'discount_amount' => $totals->headerDiscount,
-                'taxable_amount' => $totals->taxableAmount,
-                'nontaxable_amount' => $totals->nontaxableAmount,
-                'vat_rate' => $totals->vatRate,
-                'vat_amount' => $totals->vatAmount,
-                'total' => $totals->total,
-                'round_off' => $totals->roundOff,
-                'cash_amount' => $paymentMode === 'partial' ? $cashAmount : null,
-                'bank_amount' => $paymentMode === 'partial' ? $bankAmount : null,
-                'tds_account_id' => $tdsAccountId,
-                'tds_amount' => $totals->tdsAmount,
-                'narration' => $data['narration'] ?? null,
                 'status' => 'posted',
                 'created_by' => $actor->id,
             ]);
+        }
 
-            static::persistLines($sale, $preparedLines, $totals, $storeId, $data['date'], $perpetualCosts);
+        static::persistLines($sale, $preparedLines, $totals, $storeId, $data['date'], $perpetualCosts);
 
-            return $sale;
-        });
+        return $sale;
+    }
+
+    /**
+     * The invoice type an edited bill keeps. It was fixed when the bill was
+     * issued (it picked the numbering series), so a different requested type
+     * is refused rather than silently ignored. The company's current invoice
+     * setting is deliberately not consulted: switching the company to PAN
+     * later must not make every older full invoice uneditable. A changed
+     * customer must still accept this type (their invoicing_mode).
+     */
+    private static function lockedInvoiceType(self $sale, Customer $customer, ?string $requested): string
+    {
+        $type = (string) $sale->invoice_type;
+
+        if ($requested !== null && $requested !== '' && $requested !== $type) {
+            throw new InvalidArgumentException('An issued bill keeps its invoice type. Cancel it and issue a new bill to change the type.');
+        }
+
+        if ((int) $customer->id !== (int) $sale->customer_id
+            && in_array($type, ['full', 'abbreviated'], true)
+            && in_array($customer->invoicing_mode, ['full', 'abbreviated'], true)
+            && $customer->invoicing_mode !== $type) {
+            throw new InvalidArgumentException("This customer only accepts {$customer->invoicing_mode} tax invoices.");
+        }
+
+        return $type;
+    }
+
+    /**
+     * The buyer printed on the bill (C9). A new bill, or an edit that moves
+     * the bill to a different customer, copies the customer as they are now.
+     * An edit that keeps the customer keeps the buyer the bill was issued to:
+     * re-copying would silently change the name, PAN or address on an
+     * already-issued tax invoice whenever the customer master was edited
+     * since.
+     *
+     * @return array{buyer_name: ?string, buyer_pan: ?string, buyer_address: ?string}
+     */
+    private static function buyerSnapshot(Customer $customer, ?self $amending): array
+    {
+        if ($amending !== null && (int) $amending->customer_id === (int) $customer->id) {
+            return [
+                'buyer_name' => $amending->buyer_name,
+                'buyer_pan' => $amending->buyer_pan,
+                'buyer_address' => $amending->buyer_address,
+            ];
+        }
+
+        return [
+            'buyer_name' => $customer->name,
+            'buyer_pan' => $customer->tpin,
+            'buyer_address' => $customer->address,
+        ];
+    }
+
+    /**
+     * Takes the bill's previous posting out of the books before amend()
+     * reposts it, in the posting lock order Item::lockForStockOut()
+     * documents (sale row - held by amend() - then items, then the fiscal
+     * year): every stockable item of the old and the new lines is locked
+     * first, then the old voucher is reversed, which takes the fiscal year.
+     * Reversing first would hold the year while waiting for an item a
+     * concurrent sale already holds while waiting for the year.
+     *
+     * The old lines and their stock movements are deleted, not flagged
+     * cancelled and kept: lines are only ever read through sale_id, so a
+     * kept line would be counted again by every report, print and return
+     * screen; and a kept movement would point at a deleted line. The edit
+     * blockers guarantee nothing else references these lines (a return of
+     * any status blocks the edit), and a deleted movement leaves on-hand
+     * quantity and perpetual cost_value exactly as a cancelled one does
+     * (both are read with cancelled = false). The voucher reversal keeps the
+     * money history; the 'edited' ActivityLog row keeps the old lines.
+     *
+     * @param  array<int, array<string, mixed>>  $preparedLines  The NEW lines.
+     */
+    private static function retireForAmendment(self $sale, array $preparedLines, User $actor): JournalVoucher
+    {
+        $oldLineIds = $sale->lines()->pluck('id')->all();
+        $oldMovements = fn () => ItemStockMovement::query()
+            ->where('reference_type', (new SaleLine)->getMorphClass())
+            ->whereIn('reference_id', $oldLineIds);
+
+        $newStockableItemIds = collect($preparedLines)
+            ->filter(fn (array $prepared): bool => (bool) $prepared['item']->is_stockable)
+            ->map(fn (array $prepared): int => (int) $prepared['item']->id);
+
+        Item::lockForStockOut($newStockableItemIds->merge($oldMovements()->pluck('item_id'))->all());
+
+        $reversal = JournalVoucher::reverse(
+            BranchContext::unrestricted(fn () => $sale->journalVoucher()->firstOrFail()),
+            $actor,
+            'Edit of sale '.($sale->invoice_number ?? "#{$sale->getKey()}"),
+        );
+
+        $oldMovements()->delete();
+        SaleLine::query()->whereKey($oldLineIds)->delete();
+
+        return $reversal;
     }
 
     /**

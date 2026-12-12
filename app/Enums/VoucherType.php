@@ -18,6 +18,26 @@ namespace App\Enums;
  * See day-khata-multi-tenant mem.md's Sales module section for the full
  * research this was built from.
  *
+ * SaleAmendment backs the replacement voucher Sale::amend() posts when a
+ * posted bill is edited: the edited bill keeps the invoice number it already
+ * carries, so reposting under Sale/SaleAbbreviated/SalePan would claim a
+ * fresh invoice number no bill ever prints and leave a hole in that series
+ * (C7, P0-15). It is its own gapless series rather than Journal so the
+ * voucher still reads as a sale everywhere a report classifies by type (the
+ * combined-party summary counts it as a sale) and is never mistaken for a
+ * standalone manual journal: it is owned by its Sale, superseded (reversed)
+ * by the next edit or cancelled with the Sale, and never cancelled manually
+ * (it is deliberately absent from manuallyCancellableTypes()).
+ *
+ * PurchaseAmendment is the purchase-side twin: the replacement voucher
+ * Purchase::amend() posts when a posted purchase bill is edited. The bill
+ * keeps its purchase_number, so reposting under Purchase would claim a fresh
+ * PU- number and leave a hole in that series. Its own gapless series, read
+ * as a purchase wherever a report classifies by type, owned by its Purchase
+ * (superseded by the next edit or cancelled with the Purchase) and never
+ * cancelled manually (deliberately absent from manuallyCancellableTypes()
+ * and cashBankTypes()).
+ *
  * Reversal is the single series every cancellation reversal posts into, for
  * the same reason: a cancelled bill used to mirror itself as a SaleReturn (and
  * a cancelled return as a Sale), which burned a real credit-note or invoice
@@ -67,8 +87,10 @@ enum VoucherType: string
     case Sale = 'sale';
     case SaleAbbreviated = 'sale_abbreviated';
     case SalePan = 'sale_pan';
+    case SaleAmendment = 'sale_amendment';
     case SaleReturn = 'sale_return';
     case Purchase = 'purchase';
+    case PurchaseAmendment = 'purchase_amendment';
     case PurchaseReturn = 'purchase_return';
     case CapitalPurchase = 'capital_purchase';
     case CapitalSale = 'capital_sale';

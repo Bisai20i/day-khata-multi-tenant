@@ -18,11 +18,14 @@ use App\Models\PrintLog;
 use App\Models\Project;
 use App\Models\Sale;
 use App\Models\SaleNoteTemplate;
+use App\Models\Store;
+use App\Models\User;
 use App\Rules\OpenProject;
 use App\Support\AmountInWords;
 use App\Support\Billing\BillingException;
 use App\Support\Billing\RoundOffAccountMissing;
 use App\Support\Billing\RoundOffPosting;
+use App\Support\Branches\ActiveBranchSelection;
 use App\Support\Branches\BranchAccounts;
 use App\Support\Branches\BranchFormOptions;
 use App\Support\Branches\BranchListFilter;
@@ -98,7 +101,12 @@ class SaleController extends Controller
         return $this->renderList($request, true);
     }
 
-    private function renderList(Request $request, bool $abbreviatedOnly = false): Response
+    /**
+     * @param  array<string, mixed>  $extraProps  Added on top of the list's own props (edit() passes `editingSale`).
+     * @param  Sale|null  $editing  The bill edit() opens: its own items, units, store and project stay
+     *                              offered even if retired since it was posted (storeRules() accepts them).
+     */
+    private function renderList(Request $request, bool $abbreviatedOnly = false, array $extraProps = [], ?Sale $editing = null): Response
     {
         $filters = $this->listFilters($request);
         $settings = CompanySetting::current();
@@ -124,6 +132,16 @@ class SaleController extends Controller
             ->paginate(25)
             ->withQueryString();
 
+        // Cheap per-row hint for the Edit action: permission and status only.
+        // The real blockers (returns, receipts, closed year) cost several
+        // queries per bill, so edit() and Sale::amend() check them instead.
+        $mayEdit = (bool) $request->user()?->can('sales.edit');
+        $sales->through(function (Sale $sale) use ($mayEdit): Sale {
+            $sale->can_edit = $mayEdit && $sale->status === 'posted';
+
+            return $sale;
+        });
+
         return Inertia::render('Tenant/Sales/Index', [
             'sales' => $sales,
             'abbreviatedOnly' => $abbreviatedOnly,
@@ -135,19 +153,26 @@ class SaleController extends Controller
             'totals' => $this->filteredTotals($filters, $request, $abbreviatedOnly),
             'customers' => Customer::query()->withCombinedFlag(['id', 'name', 'mobile_no', 'area_id', 'invoicing_mode'])->orderBy('name')->get(),
             'areas' => Area::options(),
-            'items' => $this->itemsForPicker($stockDisplay),
+            'items' => $this->itemsForPicker($stockDisplay, $editing),
             'itemCategories' => ItemCategory::query()->orderBy('name')->get(['id', 'name']),
             // What the picker's stock figures cover; null when not
             // multi-branch.
             'stockScope' => $stockDisplay->scope(),
             'bankAccounts' => $this->bankAccounts(),
             'tdsAccounts' => $this->settlementAccounts(),
-            'stores' => $this->branchStoreOptions($request),
+            'stores' => $this->storeOptions($request, $editing),
             'agents' => Agent::query()->where('is_active', true)->orderBy('name')->get(['id', 'name', 'commission_rate']),
             'noteTemplates' => SaleNoteTemplate::query()->orderBy('text')->get(['id', 'text']),
-            // Optional cost centre for a new bill. A sale is never edited, so
-            // only active projects are offered.
-            'projects' => Project::query()->active()->orderBy('name')->get(['id', 'code', 'name']),
+            // Optional cost centre. Only active projects are offered, plus an
+            // edited bill's own project: its repost may keep it even when
+            // completed or on hold since (storeRules(), Sale::issue()).
+            'projects' => Project::query()
+                ->where(fn (Builder $query) => $query->active()->when(
+                    $editing?->project_id,
+                    fn (Builder $own, mixed $projectId) => $own->orWhere('id', $projectId),
+                ))
+                ->orderBy('name')
+                ->get(['id', 'code', 'name']),
             'walkInCustomerId' => Customer::walkIn()?->id,
             'invoiceSettings' => [
                 'default_vat_rate' => $settings->default_vat_rate,
@@ -157,6 +182,7 @@ class SaleController extends Controller
                 'round_off_precision' => $settings->round_off_precision,
             ],
             ...BranchFormOptions::props($request),
+            ...$extraProps,
         ]);
     }
 
@@ -359,12 +385,23 @@ class SaleController extends Controller
      * the stores BranchStockDisplay covers (BR22 C1), so a restricted user
      * never sees another branch's stock.
      *
+     * An edited bill ($editing) also gets its own items and units retired
+     * since it was posted, as PurchaseController::edit() does: without them
+     * the form could not show the line, and its preview would price it as
+     * non-VATable at a 1:1 unit, so the total it submits would never match.
+     *
      * @return Collection<int, Item>
      */
-    private function itemsForPicker(BranchStockDisplay $stockDisplay): Collection
+    private function itemsForPicker(BranchStockDisplay $stockDisplay, ?Sale $editing = null): Collection
     {
-        $items = Item::query()->where('is_active', true)->orderBy('name')
-            ->with(['units' => fn ($q) => $q->where('is_active', true)->orderBy('name')])
+        $billLines = $editing?->lines()->get(['item_id', 'item_unit_id']) ?? collect();
+        $billItemIds = $billLines->pluck('item_id')->unique()->values()->all();
+        $billUnitIds = $billLines->pluck('item_unit_id')->filter()->unique()->values()->all();
+
+        $items = Item::query()
+            ->where(fn (Builder $query) => $query->where('is_active', true)->when($billItemIds !== [], fn (Builder $own) => $own->orWhereIn('id', $billItemIds)))
+            ->orderBy('name')
+            ->with(['units' => fn ($q) => $q->where(fn ($unit) => $unit->where('is_active', true)->when($billUnitIds !== [], fn ($own) => $own->orWhereIn('id', $billUnitIds)))->orderBy('name')])
             ->get(['id', 'name', 'unit', 'is_vatable', 'is_stockable', 'barcode', 'sale_rate', 'hs_code', 'min_stock']);
 
         $stock = Item::currentStockByItem($items->pluck('id')->all(), $stockDisplay->storeIds());
@@ -376,6 +413,31 @@ class SaleController extends Controller
 
             return $item;
         });
+    }
+
+    /**
+     * The store dropdown: OffersDocumentBranch's active stores, plus an
+     * edited bill's own store when it has been retired since, in the same
+     * row shape, so the form still shows where the bill was sold from.
+     *
+     * @return Collection<int, mixed>
+     */
+    private function storeOptions(Request $request, ?Sale $editing): Collection
+    {
+        $stores = $this->branchStoreOptions($request);
+        $retiredOwnStore = $editing?->store_id === null
+            ? null
+            : Store::query()->whereKey($editing->store_id)->where('is_active', false)->first(['id', 'name', 'branch_id']);
+
+        if ($retiredOwnStore === null) {
+            return $stores;
+        }
+
+        $row = ActiveBranchSelection::isMultiBranch($request) && $request->user() instanceof User
+            ? ['id' => $retiredOwnStore->id, 'name' => $retiredOwnStore->name, 'branch_id' => (int) $retiredOwnStore->branch_id, 'is_branch_default' => false]
+            : ['id' => $retiredOwnStore->id, 'name' => $retiredOwnStore->name];
+
+        return $stores->push($row)->sortBy(fn (mixed $store): string => (string) data_get($store, 'name'))->values();
     }
 
     /**
@@ -431,7 +493,91 @@ class SaleController extends Controller
                 $data['lines'],
                 $request->user(),
             );
-        } catch (BillingException $e) {
+        } catch (InvalidArgumentException|AuthorizationException $e) {
+            return $this->postingFailure($e, $data);
+        }
+
+        // C11: the posted document identifies itself in the flash, so the page
+        // can open its print view directly instead of guessing the newest id
+        // out of the list it was redirected to (audit P0-6, which made every
+        // POS sale throw and left the posted cart on screen).
+        return redirect()->route('tenant.sales.index')
+            ->with('status', 'Sale posted.')
+            ->with('created', [
+                'type' => 'sale',
+                'id' => $sale->id,
+                'print_url' => route('tenant.sales.print', $sale),
+                'receipt' => $this->receiptPayload($sale),
+            ]);
+    }
+
+    /**
+     * The sales list with the entry form open on an existing bill (the
+     * entry form is a component of Tenant/Sales/Index, not a page of its
+     * own), so the edit form gets every prop a new bill gets plus
+     * `editingSale`. A bill that cannot be edited goes back to its list
+     * with the reasons on the `sale` error key.
+     */
+    public function edit(Request $request, Sale $sale): Response|RedirectResponse
+    {
+        $abbreviatedOnly = $sale->invoice_type === 'abbreviated';
+
+        if (($blockers = $sale->editBlockers()) !== []) {
+            return redirect()->route($abbreviatedOnly ? 'tenant.sales.abbreviated' : 'tenant.sales.index')
+                ->withErrors(['sale' => 'This sale cannot be edited. '.implode(' ', $blockers)]);
+        }
+
+        return $this->renderList($request, $abbreviatedOnly, [
+            'editingSale' => $this->editingSalePayload($sale),
+        ], $sale);
+    }
+
+    /**
+     * Saves an edited bill: the same validation as store(), then
+     * Sale::amend() (reverse & repost under the same invoice number). Errors
+     * land on the same fields store() uses.
+     */
+    public function update(Request $request, Sale $sale): RedirectResponse
+    {
+        $data = $request->validate($this->storeRules($sale), [
+            'date.before_or_equal' => 'The bill date cannot be in the future.',
+            'edit_count' => 'This form is out of date. Reload the page and try again.',
+        ]);
+
+        try {
+            $sale = $sale->amend(
+                Arr::except($data, ['lines']),
+                $data['lines'],
+                $request->user(),
+            );
+        } catch (InvalidArgumentException|AuthorizationException $e) {
+            return $this->postingFailure($e, $data);
+        }
+
+        $route = $sale->invoice_type === 'abbreviated' ? 'tenant.sales.abbreviated' : 'tenant.sales.index';
+
+        // Same C11 payload as store(), so "Save & Print" works on an edit.
+        return redirect()->route($route)
+            ->with('status', "Sale {$sale->invoice_number} updated.")
+            ->with('created', [
+                'type' => 'sale',
+                'id' => $sale->id,
+                'edited' => true,
+                'print_url' => route('tenant.sales.print', $sale),
+                'receipt' => $this->receiptPayload($sale),
+            ]);
+    }
+
+    /**
+     * Where a refused posting (store()) or edit (update()) shows its reason.
+     *
+     * @param  array<string, mixed>  $data  The validated request.
+     *
+     * @throws ValidationException For the errors that belong to one specific field.
+     */
+    private function postingFailure(InvalidArgumentException|AuthorizationException $e, array $data): RedirectResponse
+    {
+        if ($e instanceof BillingException) {
             // The browser previewed one total and the server computed another,
             // so the bill on screen is not the bill being saved (C8). Surfaced
             // on the `expected_total` field rather than as a generic line
@@ -449,36 +595,78 @@ class SaleController extends Controller
             }
 
             return back()->withErrors(['lines' => $e->getMessage()])->withInput();
-        } catch (RoundOffAccountMissing $e) {
+        }
+
+        if ($e instanceof RoundOffAccountMissing) {
             throw ValidationException::withMessages(['round_off' => $e->getMessage()]);
-        } catch (InvalidArgumentException $e) {
+        }
+
+        if ($e instanceof InvalidArgumentException) {
             // A refused branch belongs on the branch picker and a store of
             // another branch on the store field (plan 12, BR12); everything
             // else stays under `lines` as before.
             return back()->withErrors([BranchFormOptions::errorField($e, 'lines', 'branch_id', 'store_id') => $e->getMessage()])->withInput();
-        } catch (AuthorizationException $e) {
-            // The fiscal-year guard now lives inside JournalVoucher::write()
-            // (C4), and it raises an AuthorizationException - not an
-            // InvalidArgumentException - when someone who is not an admin
-            // posts into a year that was reopened for correction. Shown on the
-            // date field, since the date is what put the bill in that year.
-            // The voucher's own branch check (I6) also raises one; that is the
-            // branch picker's problem.
-            return back()->withErrors([BranchFormOptions::errorField($e, 'date') => $e->getMessage()])->withInput();
         }
 
-        // C11: the posted document identifies itself in the flash, so the page
-        // can open its print view directly instead of guessing the newest id
-        // out of the list it was redirected to (audit P0-6, which made every
-        // POS sale throw and left the posted cart on screen).
-        return redirect()->route('tenant.sales.index')
-            ->with('status', 'Sale posted.')
-            ->with('created', [
-                'type' => 'sale',
-                'id' => $sale->id,
-                'print_url' => route('tenant.sales.print', $sale),
-                'receipt' => $this->receiptPayload($sale),
-            ]);
+        // The fiscal-year guard now lives inside JournalVoucher::write()
+        // (C4), and it raises an AuthorizationException - not an
+        // InvalidArgumentException - when someone who is not an admin
+        // posts into a year that was reopened for correction. Shown on the
+        // date field, since the date is what put the bill in that year.
+        // The voucher's own branch check (I6) also raises one; that is the
+        // branch picker's problem.
+        return back()->withErrors([BranchFormOptions::errorField($e, 'date') => $e->getMessage()])->withInput();
+    }
+
+    /**
+     * The stored bill in the shape the entry form submits (storeRules()),
+     * so the edit form can start from exactly what was posted. Every money,
+     * quantity and rate value is the exact decimal string its Decimal cast
+     * returns, never a float. `discount` is the raw percentage for a
+     * percentage discount (as stored), the rupee amount otherwise.
+     *
+     * @return array<string, mixed>
+     */
+    private function editingSalePayload(Sale $sale): array
+    {
+        $lines = $sale->lines()->orderBy('id')->get();
+        $idOrNull = static fn (mixed $id): ?int => $id === null ? null : (int) $id;
+
+        return [
+            'id' => $sale->id,
+            'invoice_number' => $sale->invoice_number,
+            'invoice_type' => $sale->invoice_type,
+            // Sent back with the save: Sale::amend() refuses it when someone
+            // else edited the bill after this form was opened.
+            'edit_count' => (int) $sale->edit_count,
+            'date' => $sale->date->format('Y-m-d'),
+            'customer_id' => (int) $sale->customer_id,
+            'payment_mode' => $sale->payment_mode,
+            'bank_account_id' => $idOrNull($sale->bank_account_id),
+            'cash_amount' => $sale->cash_amount,
+            'bank_amount' => $sale->bank_amount,
+            'discount' => $sale->discount,
+            'discount_type' => $sale->discount_type ?? 'flat',
+            'tds_account_id' => $idOrNull($sale->tds_account_id),
+            'tds_amount' => $sale->tds_amount,
+            'round_off' => $sale->round_off,
+            'agent_id' => $idOrNull($sale->agent_id),
+            'commission_amount' => $sale->commission_amount,
+            'narration' => $sale->narration,
+            'chalani_number' => $sale->chalani_number,
+            'store_id' => $idOrNull($sale->store_id),
+            'branch_id' => $idOrNull($sale->branch_id),
+            'project_id' => $idOrNull($sale->project_id),
+            'lines' => $lines->map(fn ($line): array => [
+                'item_id' => (int) $line->item_id,
+                'item_unit_id' => $idOrNull($line->item_unit_id),
+                'quantity' => $line->quantity,
+                'rate' => $line->rate,
+                'discount' => $line->discount,
+                'discount_type' => $line->discount_type ?? 'flat',
+                'bonus_quantity' => $line->bonus_quantity,
+            ])->all(),
+        ];
     }
 
     /**
@@ -544,14 +732,23 @@ class SaleController extends Controller
      * CompanySetting::default_vat_rate (see Sale::post()), never from the
      * browser.
      *
+     * $editing is the bill update() saves. Its own items, store and project
+     * stay valid even if retired since it was posted (the repost only
+     * replays what the bill already carried); any OTHER retired one is still
+     * refused. It must also send back the `edit_count` it was opened at, for
+     * Sale::amend()'s stale-form check.
+     *
      * @return array<string, mixed>
      */
-    private function storeRules(): array
+    private function storeRules(?Sale $editing = null): array
     {
         $settlementAccount = Rule::in($this->settlementAccountQuery()->pluck('id')->all());
         $bankAccount = Rule::in(Account::bankAccountQuery()->pluck('id')->all());
+        $billItemIds = $editing?->lines()->pluck('item_id')->unique()->values()->all() ?? [];
+        $billStoreId = $editing?->store_id;
 
         return [
+            ...($editing !== null ? ['edit_count' => ['required', 'integer', 'min:0']] : []),
             'customer_id' => ['required', 'exists:customers,id'],
             // Optional override; Sale::resolveInvoiceType() enforces the
             // customer's invoicing_mode and falls back to company settings.
@@ -561,7 +758,9 @@ class SaleController extends Controller
             'payment_mode' => ['required', 'in:cash,bank,partial,credit'],
             'bank_account_id' => ['nullable', 'integer', $bankAccount],
             // Retired stores and items cannot take new documents (flags G-13).
-            'store_id' => ['nullable', 'integer', Rule::exists('stores', 'id')->where('is_active', true)],
+            'store_id' => ['nullable', 'integer', Rule::exists('stores', 'id')->where(
+                fn ($query) => $query->where('is_active', true)->when($billStoreId !== null, fn ($own) => $own->orWhere('id', $billStoreId)),
+            )],
             // Sent by the branch picker of a multi-branch company (BR12),
             // absent otherwise: Sale::post() falls back to the store's
             // branch, then the user's posting branch, and refuses a store of
@@ -569,7 +768,7 @@ class SaleController extends Controller
             'branch_id' => ['nullable', 'integer', 'exists:branches,id'],
             // Optional project (cost centre); Sale::post() stamps it on the
             // sale and on every line of its voucher.
-            'project_id' => ['nullable', 'integer', new OpenProject],
+            'project_id' => ['nullable', 'integer', new OpenProject($editing?->project_id)],
             'discount' => ['nullable', 'decimal:0,2', 'min:0'],
             'discount_type' => ['nullable', 'in:percentage,flat'],
             'cash_amount' => ['nullable', 'decimal:0,2', 'min:0'],
@@ -585,7 +784,9 @@ class SaleController extends Controller
             'narration' => ['nullable', 'string', 'max:255'],
             'expected_total' => ['nullable', 'decimal:0,2'],
             'lines' => ['required', 'array', 'min:1'],
-            'lines.*.item_id' => ['required', Rule::exists('items', 'id')->where('is_active', true)],
+            'lines.*.item_id' => ['required', Rule::exists('items', 'id')->where(
+                fn ($query) => $query->where('is_active', true)->when($billItemIds !== [], fn ($own) => $own->orWhereIn('id', $billItemIds)),
+            )],
             // Null/omitted means the item's own base unit - Sale::post()
             // resolves this against the item's own ItemUnit rows (and
             // rejects a unit that belongs to a different item), so no
@@ -701,6 +902,12 @@ class SaleController extends Controller
         ]);
 
         if ($request->wantsJson()) {
+            // One bill, so the full blocker check is affordable here: the
+            // view modal can show why Edit is unavailable.
+            $editBlockers = $sale->editBlockers();
+            $sale->edit_blockers = $editBlockers;
+            $sale->can_edit = (bool) $request->user()?->can('sales.edit') && $sale->status === 'posted' && $editBlockers === [];
+
             return response()->json($sale);
         }
 
@@ -733,12 +940,19 @@ class SaleController extends Controller
      */
     public function estimate(Request $request): HttpResponse
     {
-        $data = $request->validate(Arr::only($this->storeRules(), [
-            'customer_id', 'invoice_type', 'chalani_number', 'date', 'discount', 'discount_type',
-            'cash_amount', 'bank_amount', 'tds_amount', 'round_off', 'narration',
-            'lines', 'lines.*.item_id', 'lines.*.item_unit_id', 'lines.*.quantity', 'lines.*.rate',
-            'lines.*.discount', 'lines.*.discount_type', 'lines.*.bonus_quantity',
-        ]) + ['payment_mode' => ['nullable', 'in:cash,bank,partial,credit']], ['date.before_or_equal' => 'The bill date cannot be in the future.']);
+        $data = $request->validate([
+            ...Arr::only($this->storeRules(), [
+                'customer_id', 'invoice_type', 'chalani_number', 'date', 'discount', 'discount_type',
+                'cash_amount', 'bank_amount', 'tds_amount', 'round_off', 'narration',
+                'lines', 'lines.*.item_id', 'lines.*.item_unit_id', 'lines.*.quantity', 'lines.*.rate',
+                'lines.*.discount', 'lines.*.discount_type', 'lines.*.bonus_quantity',
+            ]),
+            // A preview posts nothing, so any existing item will do: the entry
+            // form of an edited bill may still carry an item retired since it
+            // was posted, which store()/update() judge for themselves.
+            'lines.*.item_id' => ['required', 'exists:items,id'],
+            'payment_mode' => ['nullable', 'in:cash,bank,partial,credit'],
+        ], ['date.before_or_equal' => 'The bill date cannot be in the future.']);
 
         try {
             $sale = Sale::estimate(Arr::except($data, ['lines']), $data['lines']);

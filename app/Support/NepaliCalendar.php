@@ -300,6 +300,27 @@ final class NepaliCalendar
         return $bs['month'] >= self::FISCAL_YEAR_START_MONTH ? $bs['year'] : $bs['year'] - 1;
     }
 
+    /**
+     * Whether $adDate falls in the current BS month, today being Kathmandu's.
+     *
+     * Editing a posted bill reverses its voucher dated today and reposts it
+     * dated the bill's own date (JournalVoucher::reverse()), so the three
+     * vouchers only land in the same VAT month when the bill is dated in the
+     * current one. A date outside the supported calendar range is never
+     * "current" - the caller then refuses, which is the safe answer.
+     */
+    public static function isCurrentBsMonth(Carbon|string $adDate): bool
+    {
+        try {
+            $bs = self::adToBs($adDate);
+            $today = self::adToBs(now()->setTimezone('Asia/Kathmandu')->toDateString());
+        } catch (\Throwable) {
+            return false;
+        }
+
+        return $bs['year'] === $today['year'] && $bs['month'] === $today['month'];
+    }
+
     private static function epoch(): Carbon
     {
         return Carbon::create(self::EPOCH_AD_YEAR, self::EPOCH_AD_MONTH, self::EPOCH_AD_DAY)->startOfDay();

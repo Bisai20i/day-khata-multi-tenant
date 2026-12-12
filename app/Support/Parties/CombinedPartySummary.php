@@ -16,9 +16,9 @@ use Throwable;
  * always match the ledger it sits above. Every period entry lands in exactly
  * one bucket by its voucher type:
  *
- *   total_receivable  debits on sale vouchers (Sale, SaleAbbreviated, SalePan, CapitalSale)
+ *   total_receivable  debits on sale vouchers (Sale, SaleAbbreviated, SalePan, SaleAmendment, CapitalSale)
  *   sales_returns     credits on SaleReturn vouchers
- *   total_payable     credits on purchase vouchers (Purchase, CapitalPurchase, FixedAssetPurchase)
+ *   total_payable     credits on purchase vouchers (Purchase, PurchaseAmendment, CapitalPurchase, FixedAssetPurchase)
  *   purchase_returns  debits on PurchaseReturn vouchers
  *   settlements_dr/cr every other debit / credit (receipts, payments, journals,
  *                     unresolved reversals, ...), plus the "wrong-side" amount
@@ -49,6 +49,8 @@ final class CombinedPartySummary
         VoucherType::Sale->value,
         VoucherType::SaleAbbreviated->value,
         VoucherType::SalePan->value,
+        // An edited bill's replacement voucher (Sale::amend()): still a sale.
+        VoucherType::SaleAmendment->value,
         VoucherType::CapitalSale->value,
     ];
 
@@ -60,6 +62,8 @@ final class CombinedPartySummary
     /** @var list<string> */
     private const PURCHASE_TYPES = [
         VoucherType::Purchase->value,
+        // An edited bill's replacement voucher (Purchase::amend()): still a purchase.
+        VoucherType::PurchaseAmendment->value,
         VoucherType::CapitalPurchase->value,
         VoucherType::FixedAssetPurchase->value,
     ];

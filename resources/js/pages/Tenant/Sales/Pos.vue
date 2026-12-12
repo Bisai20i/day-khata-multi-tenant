@@ -143,6 +143,7 @@ const {
     restoreCartsFromStorage,
     holdCarts,
     cartLoadToken,
+    resolveCartInvoiceType,
 } = usePosCarts({ props, searchQuery, confirm, toast, closeMergeModal });
 
 // Which of Full Tax / ABIT / PAN the active cart is sold as, and whether the
@@ -443,6 +444,9 @@ const { receiptOpen, receipt, completeSale, applyPendingReceipt, closeReceipt } 
     syncActiveCartFromForm,
     persistCartsNow,
     withBranch,
+    // After a sale the next bill starts on the cashier's remembered type, not
+    // the one the page loaded with (form.reset() restores page-load defaults).
+    freshInvoiceType: () => resolveCartInvoiceType(null, form.customer_id),
 });
 
 // --- Estimate: the bill this cart would become, previewed without posting ---

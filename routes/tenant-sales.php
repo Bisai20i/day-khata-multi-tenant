@@ -40,6 +40,10 @@ Route::name('tenant.')->group(function () {
         // page's user need not hold pos.view. Declared ahead of the
         // /{sale}/... routes so it can never be read as a sale id.
         Route::post('/estimate', [SaleController::class, 'estimate'])->middleware('can:sales.create')->name('estimate');
+        // Editing a posted bill reverses its voucher and reposts it under the
+        // same invoice number, so it has its own key, sales.edit.
+        Route::get('/{sale}/edit', [SaleController::class, 'edit'])->middleware('can:sales.edit')->name('edit');
+        Route::put('/{sale}', [SaleController::class, 'update'])->middleware('can:sales.edit')->name('update');
         Route::post('/{sale}/cancel', [SaleController::class, 'cancel'])->middleware('can:sales.cancel')->name('cancel');
         Route::get('/{sale}/print', [SaleController::class, 'print'])->middleware('can:sales.print')->name('print');
         Route::get('/{sale}', [SaleController::class, 'show'])->middleware('can:sales.view')->name('show');

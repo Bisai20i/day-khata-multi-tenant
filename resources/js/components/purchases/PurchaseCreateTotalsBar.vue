@@ -22,6 +22,8 @@ const props = defineProps({
     processing: { type: Boolean, default: false },
     // "Add another": v-model; the page keeps a blank form open after a save.
     addAnother: { type: Boolean, default: false },
+    // Editing a posted bill: no "Add another", and the button says "Update".
+    editing: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(['update:showMoreOptions', 'update:roundOff', 'update:addAnother', 'cancel', 'print']);
@@ -135,6 +137,7 @@ const discountBreakdown = computed(() =>
 
             <div class="flex items-center gap-2">
                 <label
+                    v-if="!editing"
                     class="mr-1 flex items-center gap-2 text-[13px] text-text-base"
                     title="After saving, stay on this page with a blank form instead of going back to the list"
                 >
@@ -151,7 +154,7 @@ const discountBreakdown = computed(() =>
                     Save &amp; Print
                 </Button>
                 <Button variant="primary" tone="purple" type="submit" :loading="processing" :disabled="!canSubmit">
-                    {{ processing ? 'Posting...' : 'Save & post purchase' }}
+                    {{ processing ? (editing ? 'Updating...' : 'Posting...') : (editing ? 'Update purchase' : 'Save & post purchase') }}
                 </Button>
                 <p v-if="!canSubmit && !processing" class="sr-only" role="status">
                     Choose a supplier and date and add at least one item to save.

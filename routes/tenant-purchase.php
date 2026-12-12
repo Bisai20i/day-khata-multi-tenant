@@ -28,6 +28,10 @@ Route::name('tenant.')->group(function () {
         // Read-only list of cancelled purchases (hidden from the main list).
         // Declared ahead of /{purchase} so "cancelled" is never read as an id.
         Route::get('/cancelled', [PurchaseController::class, 'cancelled'])->middleware('can:purchases.view')->name('cancelled');
+        // Editing a posted bill reverses its voucher and reposts it under the
+        // same bill number, so it has its own key, purchases.edit.
+        Route::get('/{purchase}/edit', [PurchaseController::class, 'edit'])->middleware('can:purchases.edit')->name('edit');
+        Route::put('/{purchase}', [PurchaseController::class, 'update'])->middleware('can:purchases.edit')->name('update');
         // Cancelling reverses a posted voucher and takes stock back out, so
         // it has its own key, purchases.cancel (CONTRACTS C5).
         Route::post('/{purchase}/cancel', [PurchaseController::class, 'cancel'])

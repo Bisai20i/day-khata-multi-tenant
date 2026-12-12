@@ -32,6 +32,7 @@ use App\Support\Inventory\ItemPurchasePriceUpdater;
 use App\Support\Money\Money;
 use App\Support\NepaliCalendar;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -84,8 +85,6 @@ class PurchaseController extends Controller
             ->paginate(25)
             ->withQueryString();
 
-        $company = CompanySetting::current();
-
         return Inertia::render('Tenant/Purchases/Index', [
             'purchases' => $purchases,
             'filters' => $filters,
@@ -96,6 +95,26 @@ class PurchaseController extends Controller
             // (CONTRACTS C5); the page hides it for everyone else rather
             // than offering a 403.
             'canCancel' => (bool) $request->user()?->can('purchases.cancel'),
+            // Same pattern for Edit (purchases.edit). Deliberately no
+            // per-row blocker check here: that would cost several queries a
+            // row. edit() refuses a blocked bill with the reason, and
+            // Purchase::amend() re-checks under its locks.
+            'canEdit' => (bool) $request->user()?->can('purchases.edit'),
+            ...$this->formOptions($request),
+        ]);
+    }
+
+    /**
+     * Everything the purchase form (Create.vue) needs to offer its pickers,
+     * shared by the list page (which embeds the create form) and edit().
+     *
+     * @return array<string, mixed>
+     */
+    private function formOptions(Request $request): array
+    {
+        $company = CompanySetting::current();
+
+        return [
             'suppliers' => Supplier::query()->withCombinedFlag(['id', 'name', 'mobile_no', 'is_vat_registered', 'area_id'])->orderBy('name')->get(),
             'areas' => Area::options(),
             // Inactive items are deliberately withheld: an item that has been
@@ -131,7 +150,7 @@ class PurchaseController extends Controller
             // Branch picker of the create form (plan 12, BR12); hidden, and
             // nothing extra submitted, unless the company is multi-branch.
             ...BranchFormOptions::props($request),
-        ]);
+        ];
     }
 
     /**
@@ -161,7 +180,183 @@ class PurchaseController extends Controller
 
     public function store(Request $request, ItemPurchasePriceUpdater $priceUpdater): RedirectResponse
     {
-        $data = $request->validate([
+        $data = $request->validate($this->purchaseRules($request), $this->purchaseMessages());
+
+        // One transaction around both, so the saved prices change only
+        // when this bill really posts: a rejected, failed or duplicate
+        // bill rolls the price updates back with it. Purchase::post()
+        // locks the supplier, then the bill's stock items, then the
+        // fiscal year, so the updater's item locks are re-locks.
+        $purchase = $this->attemptPosting($data, fn (): Purchase => DB::transaction(function () use ($data, $request, $priceUpdater): Purchase {
+            $purchase = Purchase::post($data, $data['lines'], $request->user());
+            $priceUpdater->apply($purchase, $data['price_updates'] ?? []);
+
+            return $purchase;
+        }));
+
+        if ($purchase instanceof RedirectResponse) {
+            return $purchase;
+        }
+
+        // CONTRACTS C11: the page opens this print URL itself instead of
+        // guessing the newest id off the list, which printed the wrong bill for
+        // a back-dated entry or a second terminal (audit P0-6).
+        return redirect()->route('tenant.purchases.index')
+            ->with('status', 'Purchase posted.')
+            ->with('created', [
+                'type' => 'purchase',
+                'id' => $purchase->id,
+                'print_url' => route('tenant.purchases.print', $purchase),
+            ]);
+    }
+
+    /**
+     * The purchase form, opened on a posted bill (reverse and repost, see
+     * Purchase::amend()). Renders the list page (which embeds the form) with
+     * the same pickers plus `editingPurchase`: every field store() accepts, money and
+     * quantities as the exact decimal strings the Decimal cast stores, never
+     * floats. A bill that cannot be edited never opens: the list shows why.
+     */
+    public function edit(Request $request, Purchase $purchase): Response|RedirectResponse
+    {
+        $blockers = $purchase->editBlockers();
+
+        if ($blockers !== []) {
+            return redirect()->route('tenant.purchases.index')->withErrors(['purchase' => implode(' ', $blockers)]);
+        }
+
+        $purchase->load(['lines' => fn ($query) => $query->orderBy('id')]);
+
+        // The form is a child of the list page (Index.vue embeds Create.vue),
+        // so the list's own props go out with it and Index opens the form on
+        // `editingPurchase`.
+        // The form offers only active items and units, but this bill may use
+        // one retired since it was posted. Without it the form could not show
+        // the line, and its preview would price the line as non-VATable at a
+        // 1:1 unit, so the total it submits would never match the server's.
+        $billItemIds = $purchase->lines->pluck('item_id')->unique()->all();
+        $billUnitIds = $purchase->lines->pluck('item_unit_id')->filter()->unique()->all();
+
+        // Likewise the bill's own store and project, if retired or closed
+        // since: purchaseRules() accepts them for this bill only.
+        $stores = $this->storeOptions($request);
+        $billStore = $purchase->store_id === null || $stores->contains('id', $purchase->store_id)
+            ? null
+            : Store::query()->whereKey($purchase->store_id)->first(BranchStoreOptions::columns($request, ['id', 'name']));
+
+        if ($billStore !== null) {
+            $stores = $stores->push($billStore)->sortBy('name')->values();
+        }
+
+        return $this->index($request)->with([
+            'stores' => $stores,
+            'projects' => Project::query()
+                ->where(fn ($query) => $query->active()->orWhereIn('id', array_filter([$purchase->project_id])))
+                ->orderBy('name')
+                ->get(['id', 'code', 'name']),
+            'items' => Item::query()
+                ->where(fn ($query) => $query->where('is_active', true)->orWhereIn('id', $billItemIds))
+                ->orderBy('name')
+                ->with(['units' => fn ($q) => $q->where(fn ($unit) => $unit->where('is_active', true)->orWhereIn('id', $billUnitIds))->orderBy('name')])
+                ->get(['id', 'name', 'unit', 'purchase_rate', 'is_vatable', 'is_stockable', 'barcode']),
+            'editingPurchase' => [
+                'id' => $purchase->id,
+                'purchase_number' => $purchase->purchase_number,
+                'status' => $purchase->status,
+                'edit_count' => (int) $purchase->edit_count,
+                // Informational: an edit always stays in the bill's own year.
+                'fiscal_year_id' => $purchase->fiscal_year_id,
+                'supplier_id' => $purchase->supplier_id,
+                'bill_number' => $purchase->bill_number,
+                'pan_number' => $purchase->pan_number,
+                'chalani_number' => $purchase->chalani_number,
+                'date' => $purchase->date->toDateString(),
+                'payment_mode' => $purchase->payment_mode,
+                'bank_account_id' => $purchase->bank_account_id,
+                'store_id' => $purchase->store_id,
+                'branch_id' => $purchase->branch_id,
+                'project_id' => $purchase->project_id,
+                'discount' => $purchase->discount,
+                'discount_type' => $purchase->discount_type,
+                'vat_rate' => $purchase->vat_rate,
+                'force_non_taxable' => (bool) $purchase->force_non_taxable,
+                'cash_amount' => $purchase->cash_amount,
+                'bank_amount' => $purchase->bank_amount,
+                'tds_account_id' => $purchase->tds_account_id,
+                'tds_rate' => $purchase->tds_rate,
+                'tds_amount' => $purchase->tds_amount,
+                'round_off' => $purchase->round_off,
+                'total' => $purchase->total,
+                'narration' => $purchase->narration,
+                'lines' => $purchase->lines->map(fn ($line): array => [
+                    'item_id' => $line->item_id,
+                    'item_unit_id' => $line->item_unit_id,
+                    'quantity' => $line->quantity,
+                    'bonus_quantity' => $line->bonus_quantity,
+                    'rate' => $line->rate,
+                    'discount' => $line->discount,
+                    'discount_type' => $line->discount_type,
+                    'note' => $line->note,
+                ])->values()->all(),
+            ],
+        ]);
+    }
+
+    /**
+     * Saves an edited bill: same validation as store() (the bill-number
+     * check ignores this bill itself and stays inside its own fiscal year),
+     * then Purchase::amend() reverses the old voucher and posts the new one
+     * under the same purchase number. Price-update answers apply exactly as
+     * on a new bill, in the same transaction.
+     */
+    public function update(Request $request, Purchase $purchase, ItemPurchasePriceUpdater $priceUpdater): RedirectResponse
+    {
+        $data = $request->validate($this->purchaseRules($request, $purchase), $this->purchaseMessages());
+
+        $amended = $this->attemptPosting($data, fn (): Purchase => DB::transaction(function () use ($data, $request, $priceUpdater, $purchase): Purchase {
+            $amended = $purchase->amend($data, $data['lines'], $request->user());
+            $priceUpdater->apply($amended, $data['price_updates'] ?? []);
+
+            return $amended;
+        }));
+
+        if ($amended instanceof RedirectResponse) {
+            return $amended;
+        }
+
+        $number = $amended->purchase_number ?? "#{$amended->id}";
+
+        return redirect()->route('tenant.purchases.index')->with('status', "Purchase {$number} updated.");
+    }
+
+    /**
+     * Validation shared by store() and update(). $editing is the bill being
+     * edited: its own bill number is not a duplicate of itself, and the
+     * duplicate check runs in its own fiscal year, which is where
+     * Purchase::amend() keeps it.
+     *
+     * @return array<string, mixed>
+     */
+    private function purchaseRules(Request $request, ?Purchase $editing = null): array
+    {
+        $billNumberUnique = Rule::unique('purchases', 'bill_number_key')
+            ->where('supplier_id', $request->input('supplier_id'))
+            ->where('fiscal_year_id', $editing?->fiscal_year_id ?? $this->targetFiscalYearId($request));
+
+        if ($editing !== null) {
+            $billNumberUnique->ignore($editing->id);
+        }
+
+        // An edit may keep the items, store and project this bill already
+        // uses even if they have been retired since (edit() offers them);
+        // any other retired one is still refused, exactly as on a new bill.
+        $billItemIds = $editing?->lines()->pluck('item_id')->unique()->values()->all() ?? [];
+        $billStoreIds = $editing?->store_id !== null ? [(int) $editing->store_id] : [];
+
+        return [
+            // The edit_count the form was opened at (stale-form guard,
+            // checked again by Purchase::amend() on the locked row).
+            ...($editing !== null ? ['edit_count' => ['required', 'integer', 'min:0']] : []),
             'supplier_id' => ['required', 'exists:suppliers,id'],
             // One LIVE purchase per (supplier, bill number). `bill_number_key`
             // carries the number only while the purchase is live, so cancelling
@@ -172,26 +367,21 @@ class PurchaseController extends Controller
             // Company-wide for a branch-restricted clerk too (plan 12): the
             // rule queries the table directly, not through the model, so the
             // branch access scope never hides a bill filed in another branch.
-            'bill_number' => [
-                'nullable', 'string', 'max:255',
-                Rule::unique('purchases', 'bill_number_key')
-                    ->where('supplier_id', $request->input('supplier_id'))
-                    ->where('fiscal_year_id', $this->targetFiscalYearId($request)),
-            ],
+            'bill_number' => ['nullable', 'string', 'max:255', $billNumberUnique],
             'pan_number' => ['nullable', 'string', 'max:50'],
             'chalani_number' => ['nullable', 'string', 'max:100'],
             'date' => ['required', 'date', 'before_or_equal:'.now('Asia/Kathmandu')->toDateString()],
             'payment_mode' => ['required', 'in:cash,bank,partial,credit'],
             'bank_account_id' => ['nullable', 'integer', Rule::in(Account::bankAccountQuery()->pluck('id')->all())],
             // Retired stores and items cannot take new documents (flags G-13).
-            'store_id' => ['nullable', 'integer', Rule::exists('stores', 'id')->where('is_active', true)],
+            'store_id' => ['nullable', 'integer', Rule::exists('stores', 'id')->where(fn ($query) => $query->where('is_active', true)->orWhereIn('id', $billStoreIds))],
             // Optional (plan 12): Purchase::post() falls back to the store's
             // branch, then the user's posting branch, and refuses a store of
             // another branch.
             'branch_id' => ['nullable', 'integer', 'exists:branches,id'],
             // Optional project (cost centre); Purchase::post() tags every
             // ledger line of the bill with it.
-            'project_id' => ['nullable', 'integer', new OpenProject],
+            'project_id' => ['nullable', 'integer', new OpenProject($editing?->project_id)],
             // decimal:0,N mirrors the column: a value with more decimals than
             // the column can hold used to be charged for and then silently
             // rounded on insert (audit P0-5).
@@ -223,7 +413,7 @@ class PurchaseController extends Controller
             'fiscal_year_id' => ['nullable', 'integer', 'exists:fiscal_years,id'],
             'reason' => ['nullable', 'string', 'max:255'],
             'lines' => ['required', 'array', 'min:1'],
-            'lines.*.item_id' => ['required', Rule::exists('items', 'id')->where('is_active', true)],
+            'lines.*.item_id' => ['required', Rule::exists('items', 'id')->where(fn ($query) => $query->where('is_active', true)->orWhereIn('id', $billItemIds))],
             // Null/omitted means the item's own base unit - see
             // SaleController::store()'s identical rule for the full
             // rationale (Purchase::post() owns the cross-item ownership
@@ -245,24 +435,33 @@ class PurchaseController extends Controller
             // bill is skipped by ItemPurchasePriceUpdater, never a reason to
             // reject the bill.
             'price_updates' => ['nullable', 'array', 'max:500'],
-        ], [
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function purchaseMessages(): array
+    {
+        return [
             'bill_number.unique' => 'This bill number has already been entered for this supplier. '
                 .'Cancel that purchase first if this one replaces it.',
             'date.before_or_equal' => 'The bill date cannot be in the future.',
-        ]);
+        ];
+    }
 
+    /**
+     * Runs a posting (store()) or an edit (update()) and turns every refusal
+     * into the same field errors, so a new bill and an edited one fail
+     * identically.
+     *
+     * @param  array<string, mixed>  $data  the validated request, for the Round Off sign
+     * @param  Closure(): Purchase  $operation
+     */
+    private function attemptPosting(array $data, Closure $operation): Purchase|RedirectResponse
+    {
         try {
-            // One transaction around both, so the saved prices change only
-            // when this bill really posts: a rejected, failed or duplicate
-            // bill rolls the price updates back with it. Purchase::post()
-            // locks the supplier, then the bill's stock items, then the
-            // fiscal year, so the updater's item locks are re-locks.
-            $purchase = DB::transaction(function () use ($data, $request, $priceUpdater): Purchase {
-                $purchase = Purchase::post($data, $data['lines'], $request->user());
-                $priceUpdater->apply($purchase, $data['price_updates'] ?? []);
-
-                return $purchase;
-            });
+            return $operation();
         } catch (BillingException $e) {
             // The browser sent the total it showed the user; anything else here
             // means the bill on screen was not the bill about to be saved
@@ -286,17 +485,6 @@ class PurchaseController extends Controller
             // refusal raised this way goes to the branch picker.
             return back()->withErrors([BranchFormOptions::errorField($e, 'reason') => $e->getMessage()])->withInput();
         }
-
-        // CONTRACTS C11: the page opens this print URL itself instead of
-        // guessing the newest id off the list, which printed the wrong bill for
-        // a back-dated entry or a second terminal (audit P0-6).
-        return redirect()->route('tenant.purchases.index')
-            ->with('status', 'Purchase posted.')
-            ->with('created', [
-                'type' => 'purchase',
-                'id' => $purchase->id,
-                'print_url' => route('tenant.purchases.print', $purchase),
-            ]);
     }
 
     /**

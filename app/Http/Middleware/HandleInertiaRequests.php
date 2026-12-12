@@ -5,6 +5,7 @@ namespace App\Http\Middleware;
 use App\Models\FiscalYear;
 use App\Models\User;
 use App\Support\Branches\ActiveBranchSelection;
+use App\Support\LiveDataVersion;
 use App\Support\ReversalNotice;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
@@ -41,6 +42,13 @@ class HandleInertiaRequests extends Middleware
     {
         return [
             ...parent::share($request),
+            // Token that changes whenever tenant data is written; the browser
+            // polls /live-version and reloads the page only when it differs.
+            // Null outside a tenant (central / platform pages). The value read
+            // before the controller ran (BumpLiveDataVersion), so a save landing
+            // mid-request can only make this page look older, never newer than
+            // its data.
+            'dataVersion' => fn (): ?string => $request->attributes->get(BumpLiveDataVersion::SNAPSHOT_ATTRIBUTE) ?? LiveDataVersion::current(),
             'auth' => [
                 'platformAdmin' => $request->user('platform'),
                 // With its role: pages decide what to offer from

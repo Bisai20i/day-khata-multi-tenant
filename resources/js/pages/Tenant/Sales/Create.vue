@@ -20,6 +20,7 @@ import { compareMoney, percentOf } from '@/lib/money';
 import { toSaleCreatePayload } from '@/lib/saleCreate';
 import { normalizeRoundOff } from '@/lib/roundOff';
 import { todayInKathmandu } from '@/lib/format';
+import { getRememberedInvoiceType, rememberInvoiceType } from '@/lib/invoiceTypePreference';
 import { usePermissions } from '@/composables/usePermissions';
 import PosEstimateModal from '@/components/pos/PosEstimateModal.vue';
 import { useSaleEstimate } from '@/composables/useSaleEstimate';
@@ -29,6 +30,7 @@ import Combobox from '@/components/ui/Combobox.vue';
 import Label from '@/components/ui/Label.vue';
 import { useDocumentBranchStore } from '@/composables/useDocumentBranchStore';
 import { useAddAnotherPreference } from '@/composables/useAddAnotherPreference';
+import { saleEditFormData, customersForEditedSale, missingEditedItemIds } from '@/composables/useSaleEditPrefill';
 
 /**
  * Every rupee shown on this form comes from calculateDocument(), the exact
@@ -75,6 +77,9 @@ const props = defineProps({
     // runs several branches.
     branchOptions: { type: Array, default: () => [] },
     defaultBranchId: { type: Number, default: null },
+    // Edit mode: the stored bill to amend (SaleController::editingSalePayload()).
+    // Fixed for the life of this component - the parent keys it by bill id.
+    editing: { type: Object, default: null },
 });
 
 const emit = defineEmits(['cancel', 'posted']);
@@ -82,15 +87,23 @@ const { confirm } = useConfirm();
 const page = usePage();
 const { can } = usePermissions();
 
+// An issued bill keeps its invoice type and branch; both stay read-only here.
+const isEditing = props.editing !== null;
+const customerChoices = computed(() => customersForEditedSale(props.customers, props.editing));
+const missingItemCount = computed(() => missingEditedItemIds(props.items, props.editing).length);
+
 /** Cancel straight away when nothing was entered, otherwise ask before discarding. */
 async function requestCancel() {
-    const hasEntries = form.isDirty || form.lines.length > 0;
+    // An edited bill always has lines; only a changed field is something to lose.
+    const hasEntries = form.isDirty || (!isEditing && form.lines.length > 0);
     if (hasEntries) {
         const discard = await confirm({
-            title: 'Discard this sale?',
-            message: 'The items and details you entered have not been saved and will be lost.',
+            title: isEditing ? 'Discard your changes?' : 'Discard this sale?',
+            message: isEditing
+                ? 'The changes you made to this sale have not been saved and will be lost.'
+                : 'The items and details you entered have not been saved and will be lost.',
             tone: 'danger',
-            confirmLabel: 'Discard sale',
+            confirmLabel: isEditing ? 'Discard changes' : 'Discard sale',
             cancelLabel: 'Keep editing',
         });
         if (!discard) return;
@@ -105,13 +118,26 @@ function defaultInvoiceType() {
     return type === 'both' ? 'full' : type;
 }
 
+// Where a customer the cashier may toggle for starts: the type they last
+// picked by hand, else the company default - so the next bill doesn't snap
+// back to Full Tax after they chose ABIT.
+function preferredInvoiceType() {
+    return getRememberedInvoiceType() ?? defaultInvoiceType();
+}
+
 function defaultFormData() {
+    if (isEditing) {
+        return saleEditFormData(props.editing);
+    }
+
+    const walkInCustomer = props.customers.find((c) => c.id === props.walkInCustomerId) ?? null;
+
     return {
         // Defaults to the walk-in customer (audit section 3 "Sales") - still
         // freely changeable, this just saves the cashier a click on the
         // common case of a counter sale nobody bothers to name.
         customer_id: props.walkInCustomerId ?? null,
-        invoice_type: defaultInvoiceType(),
+        invoice_type: invoiceTypeTogglable(walkInCustomer) ? preferredInvoiceType() : defaultInvoiceType(),
         store_id: props.invoiceSettings.default_store_id ?? null,
         chalani_number: '',
         // Asia/Kathmandu, not UTC: between midnight and 05:45 local time a
@@ -149,13 +175,16 @@ function invoiceTypeTogglable(customer) {
     return mode === 'both' || (companyType === 'both' && mode !== 'full' && mode !== 'abbreviated');
 }
 
-const canToggleInvoiceType = computed(() => invoiceTypeTogglable(selectedCustomer.value));
+const canToggleInvoiceType = computed(() => !isEditing && invoiceTypeTogglable(selectedCustomer.value));
 
 // True while form.invoice_type was forced by a customer's fixed mode rather
 // than picked by the cashier, so it is not carried over as a "choice".
 let invoiceTypeForcedByCustomer = false;
 
 function syncInvoiceType(customer) {
+    // An issued bill's type is locked: neither the customer nor the stored
+    // "last picked" preference may change it.
+    if (isEditing) return;
     if (props.invoiceSettings?.active_invoice_type === 'pan') {
         form.invoice_type = 'pan';
         return;
@@ -167,7 +196,7 @@ function syncInvoiceType(customer) {
     } else if (invoiceTypeTogglable(customer)) {
         const isChoice = form.invoice_type === 'full' || form.invoice_type === 'abbreviated';
         if (!isChoice || invoiceTypeForcedByCustomer) {
-            form.invoice_type = defaultInvoiceType();
+            form.invoice_type = preferredInvoiceType();
         }
         invoiceTypeForcedByCustomer = false;
     } else {
@@ -177,6 +206,13 @@ function syncInvoiceType(customer) {
 }
 
 watch(selectedCustomer, syncInvoiceType, { immediate: true });
+
+// The cashier's own Full Tax / ABIT click: applied and remembered for the next bill.
+function chooseInvoiceType(type) {
+    if (isEditing) return;
+    form.invoice_type = type;
+    rememberInvoiceType(type);
+}
 
 const invoiceType = computed(() => form.invoice_type || defaultInvoiceType());
 
@@ -224,6 +260,15 @@ const { branchId, showPicker, withBranch, storeChoices } = useDocumentBranchStor
     },
     preferredStoreId: () => props.invoiceSettings.default_store_id,
 });
+
+// An edited bill stays in its own branch. The hook above may already have
+// moved the store to the default branch's, so the bill's own store (which may
+// still change, within this branch) is put back before the defaults are taken.
+if (isEditing) {
+    branchId.value = props.editing.branch_id ?? branchId.value;
+    form.store_id = props.editing.store_id ?? null;
+}
+const editedBranchName = isEditing ? (props.branchOptions.find((option) => option.id === props.editing.branch_id)?.name ?? null) : null;
 
 // A store the branch picked for a fresh form is not something the user
 // typed, so it must not make Cancel ask about unsaved changes.
@@ -315,7 +360,8 @@ function submit(print = false, copies = 1) {
 
     const expectedTotal = totals.value.total;
 
-    form.transform((data) => withBranch({ ...buildPayload(data), expected_total: expectedTotal })).post('/sales', {
+    const request = form.transform((data) => withBranch({ ...buildPayload(data), expected_total: expectedTotal }));
+    const options = {
         preserveScroll: true,
         onSuccess: () => {
             // C11: the server flashes exactly which document it just created,
@@ -325,13 +371,20 @@ function submit(print = false, copies = 1) {
             if (print && created?.print_url && can('sales.print')) {
                 window.open(`${created.print_url}?copies=${copies}`, '_blank');
             }
-            if (addAnother.value) {
+            // An edit has no "next bill": it always closes back to the list.
+            if (addAnother.value && !isEditing) {
                 resetForNextSale();
                 return;
             }
             emit('posted');
         },
-    });
+    };
+
+    if (isEditing) {
+        request.put(`/sales/${props.editing.id}`, options);
+    } else {
+        request.post('/sales', options);
+    }
 }
 </script>
 
@@ -339,8 +392,13 @@ function submit(print = false, copies = 1) {
     <div class="flex flex-1 flex-col">
     <div class="mb-4 flex items-center justify-between">
         <div>
-            <h3 class="text-base font-bold text-text-strong">New sale</h3>
-            <p class="text-xs text-text-muted">Fields marked * are required. Totals update as you add items.</p>
+            <h3 class="text-base font-bold text-text-strong">{{ isEditing ? `Edit sale ${editing.invoice_number}` : 'New sale' }}</h3>
+            <p class="text-xs text-text-muted">
+                <template v-if="isEditing">
+                    Saving reverses the posted entries and reposts them under the same invoice number. The invoice type and branch cannot be changed.
+                </template>
+                <template v-else>Fields marked * are required. Totals update as you add items.</template>
+            </p>
         </div>
         <div class="flex items-center gap-3">
             <div
@@ -357,7 +415,7 @@ function submit(print = false, copies = 1) {
                             ? 'bg-primary text-white'
                             : 'text-text-muted hover:text-text-strong',
                     ]"
-                    @click="form.invoice_type = 'full'"
+                    @click="chooseInvoiceType('full')"
                 >
                     Full Tax
                 </button>
@@ -369,20 +427,32 @@ function submit(print = false, copies = 1) {
                             ? 'bg-amber-500 text-white'
                             : 'text-text-muted hover:text-text-strong',
                     ]"
-                    @click="form.invoice_type = 'abbreviated'"
+                    @click="chooseInvoiceType('abbreviated')"
                 >
                     ABIT
                 </button>
             </div>
-            <Badge v-else pill :variant="invoiceTypeDetails.badgeVariant" :title="invoiceTypeDetails.description">
+            <Badge
+                v-else
+                pill
+                :variant="invoiceTypeDetails.badgeVariant"
+                :title="isEditing ? 'An issued bill keeps its invoice type.' : invoiceTypeDetails.description"
+            >
                 {{ invoiceTypeDetails.label }}
+            </Badge>
+            <Badge v-if="isEditing && editedBranchName" pill variant="neutral" title="An issued bill keeps its branch.">
+                Branch: {{ editedBranchName }}
             </Badge>
             <Button variant="secondary" tone="purple" type="button" @click="requestCancel">Cancel</Button>
         </div>
     </div>
 
-    <p v-if="form.errors.lines" class="mb-4 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger">
-        {{ form.errors.lines }}
+    <p v-if="missingItemCount > 0" class="mb-4 border-[1.5px] border-warning-text bg-warning-bg px-3 py-2 text-sm text-warning-text" role="alert">
+        {{ missingItemCount }} {{ missingItemCount === 1 ? 'line uses an item' : 'lines use items' }} that no longer exist.
+        Its figures cannot be previewed here; remove the line or the save may be refused.
+    </p>
+    <p v-if="form.errors.lines || form.errors.edit_count" class="mb-4 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger">
+        {{ form.errors.lines || form.errors.edit_count }}
     </p>
     <p v-if="form.errors.expected_total" class="mb-4 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger">
         {{ form.errors.expected_total }}
@@ -401,7 +471,7 @@ function submit(print = false, copies = 1) {
             <strong>ABIT Bill Exceeds Statutory Limit:</strong> Abbreviated tax invoices cannot exceed NPR 10,000.00 under IRD Rule 18. Current total is NPR {{ totals?.total }}. Please reduce quantities before posting.
         </div>
 
-        <SaleCreateCustomerCard :form="form" :customers="customers" @add-customer="openCustomerModal" />
+        <SaleCreateCustomerCard :form="form" :customers="customerChoices" @add-customer="openCustomerModal" />
 
         <!-- Items: staging row + the bill's committed lines, merged into
              one section instead of two separate cards. -->
@@ -486,7 +556,9 @@ function submit(print = false, copies = 1) {
             v-model:show-more-options="showMoreOptions"
             v-model:round-off="form.round_off"
             v-model:add-another="addAnother"
-            show-add-another
+            :show-add-another="!isEditing"
+            :submit-label="isEditing ? 'Update sale' : 'Save & post sale'"
+            :processing-label="isEditing ? 'Saving...' : 'Posting...'"
             :totals="totals"
             :round-off-enabled="roundOffEnabled"
             :round-off-precision="String(invoiceSettings.round_off_precision ?? '1')"

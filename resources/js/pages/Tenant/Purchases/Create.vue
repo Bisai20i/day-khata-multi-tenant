@@ -25,6 +25,7 @@ import { emptyPurchaseLine } from '@/lib/purchaseCreate';
 import { todayInKathmandu } from '@/lib/format';
 import { normalizeRoundOff } from '@/lib/roundOff';
 import { useAddAnotherPreference } from '@/composables/useAddAnotherPreference';
+import { purchaseEditFormData } from '@/composables/usePurchaseEditPrefill';
 
 /**
  * Laid out exactly like Sales/Create.vue: supplier card, one "Add item" row
@@ -34,8 +35,16 @@ import { useAddAnotherPreference } from '@/composables/useAddAnotherPreference';
  * server's DocumentCalculator, and the preview's total is submitted as
  * `expected_total` so the server refuses a save that would book anything
  * other than what is on screen (CONTRACTS C8).
+ *
+ * Edit mode: given `editing` (PurchaseController::edit()'s `editingPurchase`)
+ * the same form opens prefilled on a posted bill and saves with PUT instead of
+ * POST. The server reverses the old voucher and posts the new one under the
+ * same purchase number; the totals check above applies unchanged.
  */
 const props = defineProps({
+    // The posted bill being edited, or null for a new bill. Read once, when the
+    // form opens: it seeds the fields and is never watched afterwards.
+    editing: { type: Object, default: null },
     suppliers: { type: Array, default: () => [] },
     items: { type: Array, default: () => [] },
     // For the quick add-item modal (item 9): a category is required to
@@ -72,10 +81,16 @@ const emit = defineEmits(['cancel', 'posted']);
 // they did before (withBranch() drops branch_id) and sees every store.
 const page = usePage();
 const isMultiBranch = computed(() => page.props.branch?.isMulti === true);
+const isEditing = props.editing !== null;
+const heading = isEditing ? `Edit purchase ${props.editing.purchase_number ?? '#' + props.editing.id}` : 'New purchase';
 const { branchId, showPicker, withBranch, storesForBranch, keepStoreInBranch } = useBranchField(
     () => props.branchOptions,
     () => props.defaultBranchId,
 );
+// An edited bill keeps its own branch, not the switcher's.
+if (isEditing && props.editing.branch_id) {
+    branchId.value = props.editing.branch_id;
+}
 const branchStores = computed(() => storesForBranch(props.stores));
 
 /**
@@ -154,7 +169,11 @@ function defaultFormData() {
     };
 }
 
-const form = useForm(defaultFormData());
+// Edit mode lays the bill's own fields over the new-bill defaults, so the
+// form's "unchanged" baseline is the bill as saved (isDirty means edited).
+const form = useForm(
+    isEditing ? { ...defaultFormData(), ...purchaseEditFormData(props.editing, String(props.settings.default_vat_rate ?? '13')) } : defaultFormData(),
+);
 
 form.branch_id = branchId.value;
 watch(branchId, (id) => {
@@ -308,13 +327,16 @@ watch(
 
 /** Cancel straight away when nothing was entered, otherwise ask before discarding. */
 async function requestCancel() {
-    const hasEntries = form.isDirty || form.lines.length > 0;
+    // An edited bill always has lines; only a change to it is worth asking about.
+    const hasEntries = form.isDirty || (!isEditing && form.lines.length > 0);
     if (hasEntries) {
         const discard = await confirm({
-            title: 'Discard this purchase?',
-            message: 'The items and details you entered have not been saved and will be lost.',
+            title: isEditing ? 'Discard your changes?' : 'Discard this purchase?',
+            message: isEditing
+                ? 'The bill stays as it was posted; the changes you made have not been saved and will be lost.'
+                : 'The items and details you entered have not been saved and will be lost.',
             tone: 'danger',
-            confirmLabel: 'Discard purchase',
+            confirmLabel: isEditing ? 'Discard changes' : 'Discard purchase',
             cancelLabel: 'Keep editing',
         });
         if (!discard) return;
@@ -352,7 +374,7 @@ function submit(print = false) {
     }
 
     // withBranch(): branch_id only when the picker shows (plan 12, BR12).
-    form.transform((data) => withBranch({
+    const request = form.transform((data) => withBranch({
         ...data,
         discount: data.discount === '' ? '0' : data.discount,
         vat_rate: data.vat_rate === '' ? '0' : data.vat_rate,
@@ -384,14 +406,27 @@ function submit(print = false) {
         // One per item: a line's Yes, while the line still has the item,
         // unit and rate it was given for.
         price_updates: priceConfirm.payload(data.lines),
-    })).post('/purchases', {
+    }));
+
+    const saveOptions = {
         preserveScroll: true,
         onSuccess: (page) => {
+            if (isEditing) {
+                // update() redirects to the list; the edited bill keeps its id
+                // (and number), so "Save & Print" can open it directly - only
+                // for a user who may print (the print route 403s otherwise).
+                if (print && can('purchases.print')) {
+                    window.open(`/purchases/${props.editing.id}/print`, '_blank');
+                }
+                emit('posted');
+                return;
+            }
+
             // The server flashes the bill it just posted (CONTRACTS C11).
             // Guessing "highest id on page 1" printed the wrong bill for a
             // back-dated entry or a second till (audit P0-6).
             const printUrl = page.props.flash?.created?.print_url;
-            if (print && printUrl) {
+            if (print && printUrl && can('purchases.print')) {
                 window.open(printUrl, '_blank');
             }
             if (addAnother.value) {
@@ -400,7 +435,13 @@ function submit(print = false) {
             }
             emit('posted');
         },
-    });
+    };
+
+    if (isEditing) {
+        request.put(`/purchases/${props.editing.id}`, saveOptions);
+    } else {
+        request.post('/purchases', saveOptions);
+    }
 }
 </script>
 
@@ -408,8 +449,11 @@ function submit(print = false) {
     <div class="flex flex-1 flex-col">
     <div class="mb-4 flex items-center justify-between">
         <div>
-            <h3 class="text-base font-bold text-text-strong">New purchase</h3>
-            <p class="text-xs text-text-muted">Record a bill received from a supplier. Fields marked * are required. Totals update as you add items.</p>
+            <h3 class="text-base font-bold text-text-strong">{{ heading }}</h3>
+            <p v-if="isEditing" class="text-xs text-text-muted">
+                Saving reverses this bill's old entries and posts the corrected ones under the same purchase number. Fields marked * are required.
+            </p>
+            <p v-else class="text-xs text-text-muted">Record a bill received from a supplier. Fields marked * are required. Totals update as you add items.</p>
         </div>
         <Button variant="secondary" tone="purple" type="button" @click="requestCancel">Cancel</Button>
     </div>
@@ -419,6 +463,11 @@ function submit(print = false) {
     </p>
     <p v-if="form.errors.expected_total" class="mb-4 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger">
         {{ form.errors.expected_total }}
+    </p>
+    <!-- An edit has no fiscal-year picker, so a refusal on `reason` (a closed
+         or reopened year) would otherwise have nowhere to show. -->
+    <p v-if="isEditing && form.errors.reason" class="mb-4 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger" role="alert">
+        {{ form.errors.reason }}
     </p>
     <!-- A branch refusal when there is no picker to show it on (plan 12). -->
     <p v-if="form.errors.branch_id" class="mb-4 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger" role="alert">
@@ -434,7 +483,7 @@ function submit(print = false) {
     </p>
 
     <form class="flex flex-1 flex-col gap-4" @submit.prevent="submit(false)">
-        <Card v-if="canPostCorrection && correctionFiscalYear" variant="panel" title="Fiscal year" class="!p-4">
+        <Card v-if="!isEditing && canPostCorrection && correctionFiscalYear" variant="panel" title="Fiscal year" class="!p-4">
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div>
                     <Label for="purchase-fiscal-year" class="mb-1">Post into</Label>
@@ -558,6 +607,7 @@ function submit(print = false) {
             :totals="totals"
             v-model:round-off="form.round_off"
             v-model:add-another="addAnother"
+            :editing="isEditing"
             :round-off-enabled="roundOffEnabled"
             :round-off-precision="roundOffPrecision"
             :total-before-round-off="totalBeforeRoundOff"

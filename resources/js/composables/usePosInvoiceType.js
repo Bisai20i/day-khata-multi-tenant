@@ -1,4 +1,5 @@
 import { computed, watch } from 'vue';
+import { getRememberedInvoiceType, rememberInvoiceType } from '@/lib/invoiceTypePreference';
 
 /**
  * POS invoice type: which of Full Tax / ABIT / PAN the active cart is sold as,
@@ -26,8 +27,21 @@ export function usePosInvoiceType({ props, form, cartLoadToken }) {
 
     const activeInvoiceType = computed(() => (form.invoice_type && form.invoice_type !== 'both' ? form.invoice_type : companyDefaultInvoiceType.value));
 
-    function setInvoiceType(type) {
+    // What a cart the cashier may toggle starts on: their last manual pick,
+    // else the company default.
+    function preferredInvoiceType() {
+        return getRememberedInvoiceType() ?? companyDefaultInvoiceType.value;
+    }
+
+    function applyInvoiceType(type) {
         form.invoice_type = type === 'both' ? companyDefaultInvoiceType.value : type;
+    }
+
+    // The cashier's own Full Tax / ABIT click: applied and remembered, so the
+    // next bill starts on it. Forced and default types go through applyInvoiceType.
+    function setInvoiceType(type) {
+        applyInvoiceType(type);
+        rememberInvoiceType(type);
     }
 
     const selectedCustomer = computed(() => props.customers.find((c) => c.id === form.customer_id) ?? null);
@@ -55,23 +69,23 @@ export function usePosInvoiceType({ props, form, cartLoadToken }) {
             lastCartLoadToken = token;
 
             if (props.invoiceSettings?.active_invoice_type === 'pan') {
-                setInvoiceType('pan');
+                applyInvoiceType('pan');
                 forcedByCustomer = false;
                 return;
             }
 
             const mode = customer?.invoicing_mode;
             if (mode === 'full' || mode === 'abbreviated') {
-                setInvoiceType(mode);
+                applyInvoiceType(mode);
                 forcedByCustomer = true;
             } else if (isTogglable(customer)) {
                 const isChoice = activeInvoiceType.value === 'full' || activeInvoiceType.value === 'abbreviated';
                 if (!isChoice || (forcedByCustomer && !isCartLoad)) {
-                    setInvoiceType(companyDefaultInvoiceType.value);
+                    applyInvoiceType(preferredInvoiceType());
                 }
                 forcedByCustomer = false;
             } else {
-                setInvoiceType(companyDefaultInvoiceType.value);
+                applyInvoiceType(companyDefaultInvoiceType.value);
                 forcedByCustomer = false;
             }
         },

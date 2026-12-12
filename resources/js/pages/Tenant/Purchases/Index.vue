@@ -1,7 +1,7 @@
 <script setup>
 import { computed, h, onMounted, reactive, ref, watch } from 'vue';
 import { Link, router, useForm, usePage } from '@inertiajs/vue3';
-import { Ban, ChevronDown, ChevronUp, ChevronsUpDown, Download, Eye, Plus, Printer, Search, SlidersHorizontal, X } from '@lucide/vue';
+import { Ban, ChevronDown, ChevronUp, ChevronsUpDown, Download, Eye, Pencil, Plus, Printer, Search, SlidersHorizontal, X } from '@lucide/vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useLayoutChrome } from '@/composables/useLayoutChrome';
 import Card from '@/components/ui/Card.vue';
@@ -57,6 +57,12 @@ const props = defineProps({
     correctionFiscalYear: { type: Object, default: null },
     // Cancel is admin-only at the route; hide the button for everyone else.
     canCancel: { type: Boolean, default: false },
+    // purchases.edit, from the server like canCancel; the row action also needs a
+    // posted bill. The edit page itself still refuses a bill that cannot be edited.
+    canEdit: { type: Boolean, default: false },
+    // Set only on /purchases/{id}/edit (PurchaseController::edit()): the posted
+    // bill the form opens on, in edit mode. Absent on the plain list.
+    editingPurchase: { type: Object, default: null },
     // Branch picker of the create form (BranchFormOptions::props()).
     branchOptions: { type: Array, default: () => [] },
     defaultBranchId: { type: Number, default: null },
@@ -308,6 +314,26 @@ function closeCreateForm() {
     showCreateForm.value = false;
 }
 
+// The form is open for a new bill (the button) or for an edit (the page URL
+// carries the bill, so a reload or a shared link lands on the same form).
+const formOpen = computed(() => showCreateForm.value || props.editingPurchase !== null);
+
+// Cancelling an edit leaves /purchases/{id}/edit for the list, so the URL does
+// not keep pointing at a form that is no longer on screen.
+function cancelForm() {
+    closeCreateForm();
+    if (props.editingPurchase !== null) {
+        router.visit('/purchases');
+    }
+}
+
+// A blocked edit bounces here with the reasons (PurchaseController::edit()).
+const editBlockedReasons = computed(() => {
+    const reasons = page.props.errors?.purchase;
+
+    return reasons ? [].concat(reasons) : [];
+});
+
 const paymentModeLabels = {
     cash: 'Cash',
     bank: 'Bank',
@@ -355,7 +381,13 @@ const columns = [
         id: 'purchase_number',
         header: 'Purchase #',
         numeric: false,
-        cell: ({ row }) => row.original.purchase_number ?? '-',
+        cell: ({ row }) =>
+            row.original.edit_count > 0
+                ? h('div', [
+                      h('span', row.original.purchase_number ?? '-'),
+                      h('span', { class: 'block text-xs text-text-muted', title: `Edited ${row.original.edit_count} time(s) after posting` }, 'Edited'),
+                  ])
+                : row.original.purchase_number ?? '-',
     },
     {
         id: 'bill_number',
@@ -437,6 +469,19 @@ const columns = [
                           ),
                       )
                     : null,
+                props.canEdit && row.original.status === 'posted'
+                    ? h(Tooltip, { label: 'Edit purchase' }, () =>
+                          h(
+                              Link,
+                              {
+                                  href: `/purchases/${row.original.id}/edit`,
+                                  class: 'flex h-[26px] w-[26px] items-center justify-center bg-bg-subtle text-text-faint transition-colors duration-150 hover:bg-primary-tint hover:text-primary',
+                                  'aria-label': `Edit purchase from ${row.original.supplier?.name ?? 'supplier'}`,
+                              },
+                              () => [h(Pencil, { class: 'h-[13px] w-[13px]', 'aria-hidden': 'true' })],
+                          ),
+                      )
+                    : null,
                 props.canCancel && row.original.status === 'posted'
                     ? h(Tooltip, { label: 'Cancel purchase (posts reversing entry)' }, () =>
                           h(
@@ -458,8 +503,10 @@ const columns = [
 
 <template>
     <div class="flex min-h-full flex-col">
-        <template v-if="showCreateForm">
+        <template v-if="formOpen">
             <Create
+                :key="editingPurchase?.id ?? 'new'"
+                :editing="editingPurchase"
                 :suppliers="suppliers"
                 :items="items"
                 :item-categories="itemCategories"
@@ -472,7 +519,7 @@ const columns = [
                 :default-branch-id="defaultBranchId"
                 :areas="areas"
                 :projects="projects"
-                @cancel="closeCreateForm"
+                @cancel="cancelForm"
                 @posted="closeCreateForm"
             />
         </template>
@@ -484,6 +531,11 @@ const columns = [
                     New purchase
                 </Button>
             </PageHeader>
+
+            <div v-if="editBlockedReasons.length" class="mb-4 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger" role="alert">
+                <p class="font-semibold">This purchase cannot be edited.</p>
+                <p v-for="reason in editBlockedReasons" :key="reason">{{ reason }}</p>
+            </div>
 
             <Card variant="panel" class="mb-4 bg-white">
                 <div class="flex items-center justify-between gap-2 md:hidden">

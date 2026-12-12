@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 use App\Http\Controllers\Tenant\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Tenant\DashboardController;
+use App\Http\Controllers\Tenant\LiveDataVersionController;
 use App\Http\Controllers\Tenant\Reports\ReportIndexController;
 use App\Http\Middleware\AbortIfTenantSuspended;
+use App\Http\Middleware\BumpLiveDataVersion;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Stancl\Tenancy\Middleware\InitializeTenancyByDomain;
@@ -28,6 +30,7 @@ Route::middleware([
     PreventAccessFromCentralDomains::class,
     AbortIfTenantSuspended::class,
     InitializeTenancyByDomain::class,
+    BumpLiveDataVersion::class,
 ])->group(function () {
     Route::get('/', function (Request $request) {
         // Explicitly the 'web' guard, not the ambiguous default - the
@@ -56,6 +59,9 @@ Route::middleware([
             ->name('tenant.logout');
 
         Route::get('/dashboard', [DashboardController::class, 'index'])->name('tenant.dashboard');
+
+        // Tiny polled token: tabs reload their data only when it changes.
+        Route::get('/live-version', LiveDataVersionController::class)->name('tenant.live.version');
 
         Route::get('/reports', ReportIndexController::class)->name('tenant.reports.index');
 

@@ -1,7 +1,7 @@
 <script setup>
 import { computed, h, onMounted, reactive, ref, watch } from 'vue';
 import { Link, router, useForm, usePage } from '@inertiajs/vue3';
-import { Ban, ChevronDown, ChevronUp, ChevronsUpDown, Download, Eye, Plus, Printer, Search, SlidersHorizontal, X } from '@lucide/vue';
+import { Ban, ChevronDown, ChevronUp, ChevronsUpDown, Download, Eye, Pencil, Plus, Printer, Search, SlidersHorizontal, X } from '@lucide/vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useLayoutChrome } from '@/composables/useLayoutChrome';
 import Card from '@/components/ui/Card.vue';
@@ -11,6 +11,7 @@ import Modal from '@/components/ui/Modal.vue';
 import DataTable from '@/components/ui/DataTable.vue';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import Badge from '@/components/ui/Badge.vue';
+import DismissibleAlert from '@/components/ui/DismissibleAlert.vue';
 import Tooltip from '@/components/ui/Tooltip.vue';
 import NepaliDateInput from '@/components/ui/NepaliDateInput.vue';
 import Combobox from '@/components/ui/Combobox.vue';
@@ -72,6 +73,8 @@ const props = defineProps({
     branchOptions: { type: Array, default: () => [] },
     defaultBranchId: { type: Number, default: null },
     abbreviatedOnly: { type: Boolean, default: false },
+    // Only on GET /sales/{sale}/edit: the posted bill the form opens on.
+    editingSale: { type: Object, default: null },
 });
 
 const { branchColumns } = useBranchListColumn();
@@ -256,7 +259,22 @@ const { hasOpenFiscalYear } = useOpenFiscalYear();
 // print, export and cancel are offered only to a user holding the key.
 const { can } = usePermissions();
 const canCreateSale = computed(() => hasOpenFiscalYear.value && can('sales.create'));
-const showCreateForm = ref(false);
+// /sales/{id}/edit renders this page with the form already open on the bill;
+// it closes when a save or cancel moves off that URL (no `editingSale`).
+const showCreateForm = ref(props.editingSale !== null);
+watch(
+    () => props.editingSale,
+    (editing) => {
+        showCreateForm.value = editing !== null;
+    },
+);
+
+// Why an edit was refused: the `sale` error key, a string or a list.
+const saleErrorMessage = computed(() => {
+    const reasons = page.props.errors?.sale;
+
+    return Array.isArray(reasons) ? reasons.join(' ') : (reasons ?? null);
+});
 
 const viewingSale = ref(null);
 
@@ -320,6 +338,13 @@ function closeCreateForm() {
     showCreateForm.value = false;
 }
 
+// Cancelling an edit must also leave /sales/{id}/edit (a save's redirect already does).
+function cancelCreateForm() {
+    showCreateForm.value = false;
+    if (props.editingSale) router.visit(props.abbreviatedOnly ? '/sales/abbreviated' : '/sales');
+}
+
+const editUrl = (sale) => `/sales/${sale.id}/edit`;
 const invoiceTypeLabels = {
     full: 'Full',
     abbreviated: 'Abbreviated',
@@ -472,6 +497,20 @@ const columns = computed(() => [
                           ),
                       )
                     : null,
+                // `can_edit` is a cheap hint; edit() still refuses returned/receipted bills.
+                row.original.status === 'posted' && row.original.can_edit && can('sales.edit')
+                    ? h(Tooltip, { label: 'Edit sale' }, () =>
+                          h(
+                              Link,
+                              {
+                                  href: editUrl(row.original),
+                                  class: 'flex h-[26px] w-[26px] items-center justify-center bg-bg-subtle text-text-faint transition-colors duration-150 hover:bg-primary-tint hover:text-primary',
+                                  'aria-label': 'Edit sale',
+                              },
+                              () => [h(Pencil, { class: 'h-[13px] w-[13px]' })],
+                          ),
+                      )
+                    : null,
                 // Cancelling posts a reversing entry, so it needs sales.cancel (C5).
                 row.original.status === 'cancelled' || !can('sales.cancel')
                     ? null
@@ -496,6 +535,8 @@ const columns = computed(() => [
     <div class="flex min-h-full flex-col">
         <template v-if="showCreateForm">
             <Create
+                :key="editingSale?.id ?? 'new'"
+                :editing="editingSale"
                 :customers="customers"
                 :areas="areas"
                 :items="items"
@@ -510,7 +551,7 @@ const columns = computed(() => [
                 :invoice-settings="invoiceSettings"
                 :branch-options="branchOptions"
                 :default-branch-id="defaultBranchId"
-                @cancel="closeCreateForm"
+                @cancel="cancelCreateForm"
                 @posted="closeCreateForm"
             />
         </template>
@@ -529,6 +570,9 @@ const columns = computed(() => [
                     New sale
                 </Button>
             </PageHeader>
+
+            <!-- Why an edit was refused (bill cancelled, returned, receipt-linked, year closed...). -->
+            <DismissibleAlert :message="saleErrorMessage" class="mb-4" />
 
             <Card variant="panel" class="mb-4 bg-white">
                 <div class="flex items-center justify-between gap-2 md:hidden">

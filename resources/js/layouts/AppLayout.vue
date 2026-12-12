@@ -19,8 +19,10 @@ import { QUICK_CREATE_ACTIONS, POS_PERMISSIONS, allowedActions, holdsAll } from 
 import { useLayoutChrome } from '@/composables/useLayoutChrome';
 import { useOpenFiscalYear } from '@/composables/useOpenFiscalYear';
 import { useToast } from '@/composables/useToast';
+import { useLiveDataRefresh } from '@/composables/useLiveDataRefresh';
 
 const page = usePage();
+useLiveDataRefresh();
 
 // No open fiscal year means nothing can be posted: a banner explains why the
 // create buttons are gone, and a posting request that slips through (e.g.

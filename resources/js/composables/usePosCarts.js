@@ -2,6 +2,7 @@ import { nextTick, ref, watch } from 'vue';
 import { useForm } from '@inertiajs/vue3';
 import { todayInKathmandu } from '@/lib/format';
 import { addQuantity } from '@/lib/quantity';
+import { getRememberedInvoiceType } from '@/lib/invoiceTypePreference';
 
 const CARTS_STORAGE_KEY = 'day-khata:pos-carts';
 
@@ -64,7 +65,11 @@ export function usePosCarts({ props, searchQuery, confirm, toast, closeMergeModa
         const fallback = companyType && companyType !== 'both' ? companyType : 'full';
         const mayChoose = mode === 'both' || companyType === 'both';
 
-        return mayChoose && (value === 'full' || value === 'abbreviated') ? value : fallback;
+        // A cart with no type of its own (a brand-new one) starts on the type
+        // the cashier last picked, not always on Full Tax.
+        const own = value === 'full' || value === 'abbreviated' ? value : getRememberedInvoiceType();
+
+        return mayChoose && own ? own : fallback;
     }
 
     function freshCartData() {
@@ -324,5 +329,6 @@ export function usePosCarts({ props, searchQuery, confirm, toast, closeMergeModa
         restoreCartsFromStorage,
         holdCarts,
         cartLoadToken,
+        resolveCartInvoiceType,
     };
 }

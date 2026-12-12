@@ -80,7 +80,7 @@ Decisions and justifications:
 
 341 rows, in file order. A row is one route definition; the `tenant.reports.manufacturing.print / .export` row in the batch-3 table below repeats two rows already listed under `routes/tenant-manufacturing.php`, so it is not counted again.
 
-### routes/tenant.php (6)
+### routes/tenant.php (7)
 
 | route name | method + URI | controller@method | gated today | proposed key |
 |---|---|---|---|---|
@@ -89,6 +89,7 @@ Decisions and justifications:
 | tenant.login.store | POST /login | AuthenticatedSessionController@store | guest (+throttle:5,1) | allowlist |
 | tenant.logout | POST /logout | AuthenticatedSessionController@destroy | any auth | allowlist |
 | tenant.dashboard | GET /dashboard | DashboardController@index | any auth | allowlist |
+| tenant.live.version | GET /live-version | LiveDataVersionController | any auth | allowlist (returns only an opaque change token) |
 | tenant.reports.index | GET /reports | ReportIndexController | any auth | allowlist (sends no data; links filtered per report key) |
 
 ### routes/tenant-impersonation.php (1)
@@ -231,6 +232,8 @@ Decisions and justifications:
 | tenant.sales.export | GET /sales/export | SaleController@export | any auth | sales.export |
 | tenant.sales.store | POST /sales | SaleController@store | any auth | sales.create |
 | tenant.sales.estimate | POST /sales/estimate | SaleController@estimate | new | sales.create |
+| tenant.sales.edit | GET /sales/{sale}/edit | SaleController@edit | new | sales.edit |
+| tenant.sales.update | PUT /sales/{sale} | SaleController@update | new | sales.edit |
 | tenant.sales.cancel | POST /sales/{sale}/cancel | SaleController@cancel | admin | sales.cancel |
 | tenant.sales.print | GET /sales/{sale}/print | SaleController@print | any auth | sales.print |
 | tenant.sales.show | GET /sales/{sale} | SaleController@show | any auth | sales.view |
@@ -248,6 +251,8 @@ Decisions and justifications:
 | tenant.purchases.index | GET /purchases | PurchaseController@index | any auth | purchases.view |
 | tenant.purchases.store | POST /purchases | PurchaseController@store | any auth | purchases.create |
 | tenant.purchases.export | GET /purchases/export | PurchaseController@export | any auth | purchases.export |
+| tenant.purchases.edit | GET /purchases/{purchase}/edit | PurchaseController@edit | new | purchases.edit |
+| tenant.purchases.update | PUT /purchases/{purchase} | PurchaseController@update | new | purchases.edit |
 | tenant.purchases.cancel | POST /purchases/{purchase}/cancel | PurchaseController@cancel | admin | purchases.cancel |
 | tenant.purchases.print | GET /purchases/{purchase}/print | PurchaseController@print | any auth | purchases.print |
 | tenant.purchases.show | GET /purchases/{purchase} | PurchaseController@show | any auth | purchases.view |
@@ -658,6 +663,7 @@ rows), `tenant-reports-accounting.php` (23, 20), `tenant-stock-adjustments.php` 
 | tenant.login, tenant.login.store | Guest routes, the user is not authenticated yet. |
 | tenant.impersonate | Outside `auth:web` by design; protected by the signed URL that only the central `TenantController::impersonate()` issues. Nothing to authorize against yet. |
 | tenant.logout | Every user must be able to end their own session. |
+| tenant.live.version | Returns only an opaque token that changes when tenant data is written, so open tabs know when to reload; no business data, nothing to authorize. |
 | tenant.dashboard | Landing page after login for every user. Active notices are read here (see `DashboardController`); there is no separate notice-read route. P09 should trim dashboard widgets by permission rather than gate the page. |
 | tenant.profile.edit, tenant.profile.update, tenant.profile.password | A user managing their own account and password; never another user's. |
 
