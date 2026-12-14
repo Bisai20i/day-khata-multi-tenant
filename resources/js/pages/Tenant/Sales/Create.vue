@@ -12,6 +12,7 @@ import SaleCreateLinesTable from '@/components/sales/SaleCreateLinesTable.vue';
 import SaleCreatePaymentNotes from '@/components/sales/SaleCreatePaymentNotes.vue';
 import SaleCreateMoreOptions from '@/components/sales/SaleCreateMoreOptions.vue';
 import SaleCreateTotalsBar from '@/components/sales/SaleCreateTotalsBar.vue';
+import SaleCorrectionReason from '@/components/sales/SaleCorrectionReason.vue';
 import { useConfirm } from '@/composables/useConfirm';
 import { useSaleCreateItems } from '@/composables/useSaleCreateItems';
 import { useSaleCreatePreview } from '@/composables/useSaleCreatePreview';
@@ -89,6 +90,11 @@ const { can } = usePermissions();
 
 // An issued bill keeps its invoice type and branch; both stay read-only here.
 const isEditing = props.editing !== null;
+// A printed (IRD-issued) invoice cannot be edited: saving cancels it with a
+// credit note and issues a replacement under a new number, dated today
+// (POST /sales/{id}/correct). Everything else about the form is an edit's.
+const isCorrecting = isEditing && props.editing.correcting === true;
+const CORRECTION_REASON_MIN = 10;
 const customerChoices = computed(() => customersForEditedSale(props.customers, props.editing));
 const missingItemCount = computed(() => missingEditedItemIds(props.items, props.editing).length);
 
@@ -127,7 +133,10 @@ function preferredInvoiceType() {
 
 function defaultFormData() {
     if (isEditing) {
-        return saleEditFormData(props.editing);
+        const editData = saleEditFormData(props.editing);
+
+        // The replacement is always dated today (the server forces it too).
+        return isCorrecting ? { ...editData, date: todayInKathmandu(), reason: '' } : editData;
     }
 
     const walkInCustomer = props.customers.find((c) => c.id === props.walkInCustomerId) ?? null;
@@ -163,6 +172,19 @@ function defaultFormData() {
 }
 
 const form = useForm(defaultFormData());
+
+// The replacement invoice's date is not the cashier's to choose: if the date
+// picker moves it, it snaps straight back to today.
+if (isCorrecting) {
+    watch(
+        () => form.date,
+        (date) => {
+            if (date !== todayInKathmandu()) form.date = todayInKathmandu();
+        },
+    );
+}
+
+const correctionReasonMissing = computed(() => isCorrecting && (form.reason ?? '').trim().length < CORRECTION_REASON_MIN);
 
 const selectedCustomer = computed(() => props.customers.find((c) => c.id === form.customer_id) ?? null);
 // The cashier may pick Full Tax / ABIT per sale when the customer accepts
@@ -357,10 +379,18 @@ function resetForNextSale() {
 
 function submit(print = false, copies = 1) {
     if (!totals.value) return;
+    // Server enforces 10-500 characters; this just spares the round trip.
+    if (correctionReasonMissing.value) return;
 
     const expectedTotal = totals.value.total;
 
-    const request = form.transform((data) => withBranch({ ...buildPayload(data), expected_total: expectedTotal }));
+    const request = form.transform((data) =>
+        withBranch({
+            ...buildPayload(data),
+            expected_total: expectedTotal,
+            ...(isCorrecting ? { date: todayInKathmandu(), reason: data.reason.trim() } : {}),
+        }),
+    );
     const options = {
         preserveScroll: true,
         onSuccess: () => {
@@ -380,7 +410,11 @@ function submit(print = false, copies = 1) {
         },
     };
 
-    if (isEditing) {
+    if (isCorrecting) {
+        // The flashed `created` is the REPLACEMENT invoice, so Save & Print
+        // above prints that one, not the cancelled original.
+        request.post(`/sales/${props.editing.id}/correct`, options);
+    } else if (isEditing) {
         request.put(`/sales/${props.editing.id}`, options);
     } else {
         request.post('/sales', options);
@@ -392,8 +426,14 @@ function submit(print = false, copies = 1) {
     <div class="flex flex-1 flex-col">
     <div class="mb-4 flex items-center justify-between">
         <div>
-            <h3 class="text-base font-bold text-text-strong">{{ isEditing ? `Edit sale ${editing.invoice_number}` : 'New sale' }}</h3>
-            <p class="text-xs text-text-muted">
+            <h3 class="text-base font-bold text-text-strong">
+                {{ isCorrecting ? `Correct invoice ${editing.invoice_number}` : isEditing ? `Edit sale ${editing.invoice_number}` : 'New sale' }}
+            </h3>
+            <p v-if="isCorrecting" class="text-xs text-text-muted">
+                This invoice has been printed and issued. It cannot be edited. Saving will cancel it with a credit note and issue a new
+                replacement invoice under a new number, dated today.
+            </p>
+            <p v-else class="text-xs text-text-muted">
                 <template v-if="isEditing">
                     Saving reverses the posted entries and reposts them under the same invoice number. The invoice type and branch cannot be changed.
                 </template>
@@ -471,7 +511,7 @@ function submit(print = false, copies = 1) {
             <strong>ABIT Bill Exceeds Statutory Limit:</strong> Abbreviated tax invoices cannot exceed NPR 10,000.00 under IRD Rule 18. Current total is NPR {{ totals?.total }}. Please reduce quantities before posting.
         </div>
 
-        <SaleCreateCustomerCard :form="form" :customers="customerChoices" @add-customer="openCustomerModal" />
+        <SaleCreateCustomerCard :form="form" :customers="customerChoices" :date-locked="isCorrecting" @add-customer="openCustomerModal" />
 
         <!-- Items: staging row + the bill's committed lines, merged into
              one section instead of two separate cards. -->
@@ -522,6 +562,8 @@ function submit(print = false, copies = 1) {
             :show-partial-fields="showPartialFields"
         />
 
+        <SaleCorrectionReason v-if="isCorrecting" v-model="form.reason" :error="form.errors.reason" :min-length="CORRECTION_REASON_MIN" />
+
         <div v-if="projects.length > 0" class="grid grid-cols-1 gap-4 md:grid-cols-3">
             <div>
                 <Label for="sale-project" class="mb-1">Project</Label>
@@ -557,8 +599,13 @@ function submit(print = false, copies = 1) {
             v-model:round-off="form.round_off"
             v-model:add-another="addAnother"
             :show-add-another="!isEditing"
-            :submit-label="isEditing ? 'Update sale' : 'Save & post sale'"
-            :processing-label="isEditing ? 'Saving...' : 'Posting...'"
+            :submit-label="isCorrecting ? 'Issue credit note & replacement' : isEditing ? 'Update sale' : 'Save & post sale'"
+            :processing-label="isCorrecting ? 'Issuing...' : isEditing ? 'Saving...' : 'Posting...'"
+            :cannot-submit-hint="
+                isCorrecting
+                    ? 'Enter a reason of at least 10 characters, choose a customer and add at least one item to save.'
+                    : 'Choose a customer and date and add at least one item to save.'
+            "
             :totals="totals"
             :round-off-enabled="roundOffEnabled"
             :round-off-precision="String(invoiceSettings.round_off_precision ?? '1')"
@@ -566,7 +613,7 @@ function submit(print = false, copies = 1) {
             :round-off-error="form.errors.round_off"
             :show-partial-fields="showPartialFields"
             :partial-balanced="partialBalanced"
-            :can-submit="canSubmit && !isAbitOverCeiling"
+            :can-submit="canSubmit && !isAbitOverCeiling && !correctionReasonMissing"
             :is-pan="form.invoice_type === 'pan'"
             :processing="form.processing"
             :can-estimate="form.lines.length > 0 && !isAbitOverCeiling"

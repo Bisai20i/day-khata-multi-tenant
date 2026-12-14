@@ -8,6 +8,7 @@ import Input from '@/components/ui/Input.vue';
 import RowActions from '@/components/ui/RowActions.vue';
 import Label from '@/components/ui/Label.vue';
 import { useConfirm } from '@/composables/useConfirm';
+import { useToast } from '@/composables/useToast';
 import { formatQuantity, formatRate, rateExcludingVat, rateIncludingVat } from '@/lib/money.js';
 
 const props = defineProps({
@@ -18,6 +19,7 @@ const props = defineProps({
 });
 
 const { confirm } = useConfirm();
+const { toast } = useToast();
 
 // --- Alternate units ("Box" = 12 "pcs", etc.) --------------------------
 // Managed inline per item rather than a separate page, since an item's
@@ -99,6 +101,7 @@ async function destroyUnit(unit) {
         onSuccess: () => {
             if (editingUnit.value?.id === unit.id) resetUnitForm();
         },
+        onError: (errors) => toast({ message: errors.item_unit ?? Object.values(errors)[0] ?? 'Could not delete the unit.', variant: 'danger' }),
     });
 }
 

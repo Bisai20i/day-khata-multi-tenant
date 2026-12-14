@@ -18,4 +18,6 @@ use Illuminate\Support\Facades\Route;
 
 Route::name('tenant.')->middleware('can:activity_log.view')->group(function () {
     Route::get('/activity-log', [ActivityLogController::class, 'index'])->name('activity-log.index');
+    Route::get('/activity-log/print', [ActivityLogController::class, 'pdf'])->middleware('can:activity_log.print')->name('activity-log.print');
+    Route::get('/activity-log/export', [ActivityLogController::class, 'export'])->middleware('can:activity_log.export')->name('activity-log.export');
 });

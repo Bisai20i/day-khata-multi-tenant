@@ -266,7 +266,14 @@ function submit() {
 
 async function destroySupplier(supplier) {
     if (!(await confirm({ message: `Delete supplier "${supplier.name}"? This cannot be undone, and it will be refused if the supplier already has purchases or ledger entries.`, tone: 'danger', confirmLabel: 'Delete supplier' }))) return;
-    router.delete(`/suppliers/${supplier.id}`);
+    // A `supplier` refusal is already toasted by the errors-bag watcher above;
+    // this handler covers any other error key so nothing fails silently.
+    router.delete(`/suppliers/${supplier.id}`, {
+        onError: (errors) => {
+            if (errors.supplier) return;
+            toast({ message: Object.values(errors)[0] ?? 'Could not delete the supplier.', variant: 'danger' });
+        },
+    });
 }
 
 // Merge with a customer: both permissions are needed because the merge edits

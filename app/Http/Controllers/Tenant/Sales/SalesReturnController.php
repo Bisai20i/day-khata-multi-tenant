@@ -35,6 +35,8 @@ class SalesReturnController extends Controller
 {
     use OffersDocumentBranch;
 
+    private const IRD_UNLINKED_REFUSED = 'Sales returns without an original invoice are not allowed for IRD e-billing registered companies. Issue the credit note against the original invoice.';
+
     /**
      * Listing is server-side filtered (date range + customer, the latter
      * via the parent sale since a return has no customer_id of its own) and
@@ -227,6 +229,15 @@ class SalesReturnController extends Controller
      */
     public function storeUnlinked(Request $request): RedirectResponse
     {
+        // IRD e-billing mode (decision D4): a credit note must name the
+        // original invoice, so a return without a bill is refused before any
+        // validation. Shown on `lines`, the key the unlinked form already
+        // renders (see failed()). SalesReturn::postUnlinked() throws the same
+        // refusal as the model-level backstop, caught below.
+        if (CompanySetting::irdModeEnabled()) {
+            return back()->withErrors(['lines' => self::IRD_UNLINKED_REFUSED])->withInput();
+        }
+
         $data = $request->validate([
             'customer_id' => ['required', 'integer', 'exists:customers,id'],
             'date' => ['required', 'date'],

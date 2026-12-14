@@ -80,16 +80,6 @@ watch(
     { immediate: true },
 );
 
-// destroy() refuses a combined (customer + supplier) party with a `customer`
-// error that no form field owns. Watching the errors bag (a fresh object on
-// every visit) rather than the string means a repeated refusal still toasts.
-watch(
-    () => page.props.errors,
-    (bag) => {
-        if (bag?.customer) toast({ message: bag.customer, variant: 'danger' });
-    },
-);
-
 const modalOpen = ref(false);
 const editing = ref(null);
 // "Add another" (create modal only): keep the modal open on a blank form after
@@ -267,7 +257,11 @@ function submit() {
 
 async function destroyCustomer(customer) {
     if (!(await confirm({ message: `Delete customer "${customer.name}"? This cannot be undone, and it will be refused if the customer already has sales or ledger entries.`, tone: 'danger', confirmLabel: 'Delete customer' }))) return;
-    router.delete(`/customers/${customer.id}`);
+    // destroy() refuses with a `customer` error that no form field owns (combined
+    // party, walk-in, or documents/ledger entries reference it), so toast it here.
+    router.delete(`/customers/${customer.id}`, {
+        onError: (errors) => toast({ message: errors.customer ?? Object.values(errors)[0] ?? 'Could not delete the customer.', variant: 'danger' }),
+    });
 }
 
 // Merge with a supplier: both permissions are needed because the merge edits

@@ -17,6 +17,7 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use LogicException;
 use Maatwebsite\Excel\Facades\Excel;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -148,7 +149,26 @@ class SupplierController extends Controller
             return back()->withErrors(['supplier' => self::COMBINED_DELETE_MESSAGE]);
         }
 
-        $supplier->delete();
+        try {
+            $blocker = DB::transaction(function () use ($supplier): ?string {
+                $locked = Supplier::query()->whereKey($supplier->getKey())->lockForUpdate()->firstOrFail();
+
+                if ($blocker = $locked->deletionBlocker()) {
+                    return $blocker;
+                }
+
+                $locked->delete();
+
+                return null;
+            });
+        } catch (LogicException $e) {
+            // Fallback: the model-level delete guard refused (e.g. a document appeared mid-request).
+            return back()->withErrors(['supplier' => $e->getMessage()]);
+        }
+
+        if ($blocker !== null) {
+            return back()->withErrors(['supplier' => $blocker]);
+        }
 
         return redirect()->route('tenant.suppliers.index')->with('status', 'Supplier deleted.');
     }

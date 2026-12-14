@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\CompanySetting;
 use App\Models\FiscalYear;
 use App\Models\User;
 use App\Support\Branches\ActiveBranchSelection;
@@ -84,6 +85,10 @@ class HandleInertiaRequests extends Middleware
                     // (JournalVoucher::post()); pages use this to hide their
                     // create buttons and AppLayout to show a setup banner.
                     'has_open_fiscal_year' => FiscalYear::hasOpen(),
+                    // IRD e-billing mode (CompanySetting::irdModeEnabled()):
+                    // pages swap Edit/Cancel for the credit-note path and hide
+                    // unlinked returns. The server still enforces every rule.
+                    'ird_mode' => CompanySetting::irdModeEnabled(),
                 ]
                 : null,
             // Top-bar branch switcher (plan 12, section 5.10). Lazy: nothing

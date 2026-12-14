@@ -253,7 +253,10 @@ final class ItemPurchasePriceUpdater
             }
 
             $row['model']->purchase_rate = $newRate->toString();
-            $row['model']->save();
+            // Quietly: this class writes its own 'price_updated' audit row
+            // (hidden from branch-restricted viewers, plan 12 invariant I6),
+            // so the generic observer must not add a second, visible row.
+            $row['model']->saveQuietly();
 
             $changes[] = [
                 'unit' => $row['name'],

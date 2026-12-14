@@ -6,6 +6,8 @@
 @include('pdf.ird._styles')
 </head>
 <body>
+{{-- A direct child of <body>, so dompdf repeats the stamp on every page. --}}
+@include('pdf.partials.cancelled-watermark')
 @php
     use App\Support\Money\Money;
 

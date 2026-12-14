@@ -13,6 +13,7 @@ import FormActions from '@/components/ui/FormActions.vue';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import InfoTip from '@/components/ui/InfoTip.vue';
 import Label from '@/components/ui/Label.vue';
+import IrdModeCard from './IrdModeCard.vue';
 import { useToast } from '@/composables/useToast';
 
 defineOptions({ layout: AppLayout });
@@ -104,6 +105,7 @@ const form = useForm({
     print_paper_size: props.settings.print_paper_size ?? 'a4',
     default_vat_rate: props.settings.default_vat_rate ?? '13.00',
     allow_negative_stock: props.settings.allow_negative_stock ?? false,
+    ird_mode_enabled: props.settings.ird_mode_enabled ?? false,
     default_store_id: props.settings.default_store_id ?? null,
     sale_full_prefix: props.settings.sale_full_prefix ?? 'S',
     sale_abbreviated_prefix: props.settings.sale_abbreviated_prefix ?? 'SLA',
@@ -262,6 +264,7 @@ function submitLogo() {
 
             <template #invoice>
                 <div class="flex flex-col gap-4">
+                    <IrdModeCard v-model="form.ird_mode_enabled" :error="form.errors.ird_mode_enabled" />
                     <Card variant="panel" title="Invoicing" class="bg-bg-surface p-4 sm:p-5">
                         <div class="flex flex-col gap-4">
                             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">

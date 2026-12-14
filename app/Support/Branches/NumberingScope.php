@@ -6,6 +6,7 @@ use App\Enums\FiscalYearStatus;
 use App\Enums\VoucherType;
 use App\Models\ActivityLog;
 use App\Models\Branch;
+use App\Models\CompanySetting;
 use App\Models\FiscalYear;
 use App\Models\JournalVoucher;
 use App\Models\User;
@@ -62,6 +63,12 @@ final class NumberingScope
 
         if (! ActiveBranchSelection::moduleEnabled()) {
             throw new InvalidArgumentException('Numbering per branch needs the branches module.');
+        }
+
+        // IRD rule 6(ङ) wants one sequential series per fiscal year, so a
+        // tenant registered for IRD e-billing stays on the shared scope.
+        if ($scope === FiscalYear::NUMBERING_PER_BRANCH && CompanySetting::irdModeEnabled()) {
+            throw new InvalidArgumentException('IRD mode needs one shared invoice sequence, so per-branch numbering is not available.');
         }
 
         $label = strtolower(ActiveBranchSelection::label());

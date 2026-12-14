@@ -84,6 +84,18 @@ function applyFilter() {
     );
 }
 
+// The print link carries the filters the table on screen was generated with
+// (the server props), not unapplied edits in the form above.
+function printUrl() {
+    const params = new URLSearchParams();
+    if (props.from) params.set('from', props.from);
+    if (props.to) params.set('to', props.to);
+    if (props.customerId !== null) params.set('customer_id', String(props.customerId));
+    if (props.supplierId !== null) params.set('supplier_id', String(props.supplierId));
+    const query = params.toString();
+    return `/reports/cancelled-documents/print${query ? `?${query}` : ''}`;
+}
+
 // The cancelled-at timestamp is a full datetime string ("Y-m-d H:i:s") for a
 // module document, but a plain date string for a standalone journal/cash-bank
 // voucher's reversal date - both slice cleanly to the calendar day.
@@ -119,6 +131,7 @@ const columns = [
             title="Cancelled Documents"
             description="Invoices, bills and vouchers that were cancelled, with who cancelled them and why."
         >
+            <a v-if="can('cancelled_documents.export')" :href="printUrl()" target="_blank" rel="noopener"><Button variant="secondary" tone="purple">Print</Button></a>
             <a v-if="can('cancelled_documents.export')" href="/reports/cancelled-documents/export"><Button variant="secondary" tone="purple">Export</Button></a>
         </PageHeader>
 

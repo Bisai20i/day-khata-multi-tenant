@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\GuardsAgainstDeletion;
 use App\Models\Concerns\HasLedgerAccount;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -21,7 +22,48 @@ use Illuminate\Database\Eloquent\Model;
 #[Fillable(['account_id', 'name', 'mobile_no', 'address', 'commission_rate', 'is_active'])]
 class Agent extends Model
 {
-    use HasFactory, HasLedgerAccount;
+    use GuardsAgainstDeletion, HasFactory, HasLedgerAccount;
+
+    /**
+     * The reason this agent cannot be deleted, or null when it is unused.
+     *
+     * `sales.agent_id` is nullOnDelete, so deleting an agent would silently
+     * strip them from posted invoices (IRD 6(kha)/6(ta)). Sales are read
+     * without global scopes so other branches' invoices count too. The agent's
+     * ledger account is checked for postings directly (commission credits and
+     * settlements) rather than through Account::deletionBlocker(), which
+     * would always refuse because this very agent references the account.
+     */
+    public function deletionBlocker(): ?string
+    {
+        if (! $this->exists) {
+            return null;
+        }
+
+        if (Sale::query()->withoutGlobalScopes()->where('agent_id', $this->getKey())->exists()) {
+            return 'This agent is used on one or more sales and cannot be deleted. Mark the agent inactive instead.';
+        }
+
+        if ($this->account_id !== null) {
+            $account = Account::query()->withoutGlobalScopes()->find($this->account_id);
+
+            if ($account !== null && $account->hasAnyLedgerLine()) {
+                return 'This agent\'s ledger account has entries (commission or settlements) and the agent cannot be deleted. Mark the agent inactive instead.';
+            }
+        }
+
+        return null;
+    }
+
+    public function isDeletionForbidden(): bool
+    {
+        return $this->deletionBlocker() !== null;
+    }
+
+    public function deletionForbiddenMessage(): string
+    {
+        return $this->deletionBlocker() ?? 'This agent cannot be deleted.';
+    }
 
     /**
      * @return array<string, string>

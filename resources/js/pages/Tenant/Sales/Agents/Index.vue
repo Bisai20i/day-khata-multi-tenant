@@ -107,7 +107,9 @@ async function destroyAgent(agent) {
     ) {
         return;
     }
-    router.delete(`/agents/${agent.id}`);
+    router.delete(`/agents/${agent.id}`, {
+        onError: (errors) => toast({ message: errors.agent ?? Object.values(errors)[0] ?? 'Could not delete the agent.', variant: 'danger' }),
+    });
 }
 
 const columns = [

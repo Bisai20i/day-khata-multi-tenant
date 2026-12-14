@@ -35,6 +35,15 @@ class SecurityHeaders
             "form-action 'self'",
         ]));
 
+        // IRD e-billing (and plain good practice) wants browsers to stay on
+        // HTTPS. Only sent over a secure request: browsers ignore HSTS on
+        // plain HTTP, and sending it from a misconfigured proxy setup that
+        // reports every request as insecure would be useless noise. No
+        // includeSubDomains - tenant subdomains each answer for themselves.
+        if ($request->secure() && app()->isProduction()) {
+            $response->headers->set('Strict-Transport-Security', 'max-age=31536000');
+        }
+
         $response->headers->set('X-Content-Type-Options', 'nosniff');
         $response->headers->set('Referrer-Policy', 'strict-origin-when-cross-origin');
 

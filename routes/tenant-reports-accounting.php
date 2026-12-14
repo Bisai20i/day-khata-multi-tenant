@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Http\Controllers\Tenant\Reports\AccountingReportController;
+use App\Http\Controllers\Tenant\Reports\CorrectedInvoicesReportController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -57,4 +58,12 @@ Route::name('tenant.reports.')->prefix('reports')->group(function () {
     // voucher in one audit list.
     Route::get('/cancelled-documents', [AccountingReportController::class, 'cancelledDocuments'])->middleware('can:cancelled_documents.view')->name('cancelled-documents');
     Route::get('/cancelled-documents/export', [AccountingReportController::class, 'cancelledDocumentsExport'])->middleware(['can:cancelled_documents.view', 'can:cancelled_documents.export'])->name('cancelled-documents.export');
+    // IRD 6(ज)/6(ट): the printable (PDF) form of the same list, and the list of
+    // invoices that were corrected or cancelled by credit note (they stay
+    // 'posted', so they are not in the cancelled list above). Both reuse the
+    // cancelled_documents.* keys - no new permission to hand out.
+    Route::get('/cancelled-documents/print', [AccountingReportController::class, 'cancelledDocumentsPdf'])->middleware(['can:cancelled_documents.view', 'can:cancelled_documents.export'])->name('cancelled-documents.print');
+    Route::get('/corrected-invoices', [CorrectedInvoicesReportController::class, 'index'])->middleware('can:cancelled_documents.view')->name('corrected-invoices');
+    Route::get('/corrected-invoices/export', [CorrectedInvoicesReportController::class, 'export'])->middleware(['can:cancelled_documents.view', 'can:cancelled_documents.export'])->name('corrected-invoices.export');
+    Route::get('/corrected-invoices/print', [CorrectedInvoicesReportController::class, 'pdf'])->middleware(['can:cancelled_documents.view', 'can:cancelled_documents.export'])->name('corrected-invoices.print');
 });

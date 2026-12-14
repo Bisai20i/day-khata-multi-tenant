@@ -3,6 +3,8 @@
 namespace App\Models;
 
 use App\Casts\Decimal;
+use App\Models\Concerns\GuardsAgainstDeletion;
+use App\Models\Scopes\BranchAccessScope;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -10,6 +12,38 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 #[Fillable(['sale_id', 'item_id', 'item_unit_id', 'quantity', 'bonus_quantity', 'unit_conversion_factor', 'rate', 'discount', 'discount_type', 'discount_amount', 'vatable', 'line_total'])]
 class SaleLine extends Model
 {
+    use GuardsAgainstDeletion;
+
+    /**
+     * A line of an issued sale invoice is part of that invoice and is never
+     * hard-deleted either (IRD e-billing rule 6(kha)/6(ta)); it is forbidden
+     * exactly when the parent Sale's own delete is (Sale::isDeletionForbidden()).
+     *
+     * The parent is read fresh and without BranchAccessScope, so neither a
+     * stale loaded relation nor a branch-restricted user's scope can make an
+     * issued parent look absent. A line whose parent row does not exist
+     * (impossible while sale_lines.sale_id is a cascading foreign key) has no
+     * invoice to protect and stays deletable.
+     *
+     * Note: Sale::retireForAmendment() removes the old lines of an edited sale
+     * with a query-builder mass delete, which never fires this guard; that
+     * amend behaviour is tracked separately (T-A5).
+     */
+    public function isDeletionForbidden(): bool
+    {
+        $sale = Sale::query()
+            ->withoutGlobalScope(BranchAccessScope::class)
+            ->whereKey($this->getRawOriginal('sale_id'))
+            ->first();
+
+        return $sale !== null && $sale->isDeletionForbidden();
+    }
+
+    public function deletionForbiddenMessage(): string
+    {
+        return 'This line belongs to an issued sale invoice and can never be deleted. Cancel the sale or record a sales return instead.';
+    }
+
     /**
      * @return array<string, string>
      */

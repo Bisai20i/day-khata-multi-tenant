@@ -2133,6 +2133,55 @@ class AccountingReportController extends Controller
     }
 
     /**
+     * Printable copy of the Cancelled Documents page (IRD 6(ज)/6(ट) want
+     * cancelled documents on paper). Same date-range, party and branch
+     * narrowing as the page. cancelledDocumentRows() already returns the rows
+     * newest-cancelled first, so the cap keeps the newest; the Excel export
+     * stays the unbounded one.
+     */
+    public function cancelledDocumentsPdf(Request $request)
+    {
+        [$from, $to] = $this->resolveCancelledDocumentsDateRange($request);
+        $customerId = $request->integer('customer_id') ?: null;
+        $supplierId = $request->integer('supplier_id') ?: null;
+
+        // Same cap as the Activity Log PDF (ActivityLogController::PDF_ROW_CAP).
+        $rowCap = 1000;
+
+        $allRows = $this->cancelledDocumentRows($request, $from, $to, $customerId, $supplierId);
+        $total = count($allRows);
+        $rows = array_slice($allRows, 0, $rowCap);
+
+        $partyLabel = null;
+
+        if ($customerId !== null) {
+            $partyLabel = 'Customer: '.(Customer::query()->whereKey($customerId)->value('name') ?? "#{$customerId}");
+        } elseif ($supplierId !== null) {
+            $partyLabel = 'Supplier: '.(Supplier::query()->whereKey($supplierId)->value('name') ?? "#{$supplierId}");
+        }
+
+        $today = now()->toDateString();
+
+        $pdf = Pdf::loadView('pdf.cancelled-documents', [
+            'company' => CompanySetting::current(),
+            'documentNumber' => 'Cancelled Documents',
+            'documentDate' => $today,
+            'dateAd' => $today,
+            'dateBs' => NepaliCalendar::formatBs($today),
+            'from' => $from,
+            'to' => $to,
+            'fromBs' => $from !== null ? NepaliCalendar::formatBs($from) : '',
+            'toBs' => $to !== null ? NepaliCalendar::formatBs($to) : '',
+            'partyLabel' => $partyLabel,
+            'showBranch' => BranchListFilter::columnVisible($request),
+            'rows' => $rows,
+            'total' => $total,
+        ]);
+
+        return $pdf->stream('cancelled-documents.pdf');
+    }
+
+    /**
      * Unlike resolveWindow(), there is no fiscal year to clamp this report
      * into - it has always spanned every fiscal year ever posted. So a
      * missing from/to here means "no date filter" (null), not "this

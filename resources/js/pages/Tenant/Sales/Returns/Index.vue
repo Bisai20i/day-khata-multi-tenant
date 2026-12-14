@@ -139,6 +139,13 @@ watch(
 const createMode = ref(null);
 const showCreateForm = computed(() => createMode.value !== null);
 
+// IRD e-billing mode (decision D4): a credit note must name its original
+// invoice, so "Return without a bill" is not offered. Existing unlinked notes
+// stay listed and printable; the server refuses a new one regardless.
+const irdMode = computed(() => page.props.tenant?.ird_mode === true);
+// Whatever asks for the unlinked form in IRD mode gets the linked one instead.
+const formMode = computed(() => (irdMode.value && createMode.value === 'unlinked' ? 'post' : createMode.value));
+
 const cancelling = ref(null);
 const cancelForm = useForm({ reason: '' });
 
@@ -429,8 +436,8 @@ const columns = [
                 :customers="customers"
                 :walk-in-customer-id="walkInCustomerId"
                 :invoice-settings="invoiceSettings"
-                :mode="createMode"
-                :key="createMode"
+                :mode="formMode"
+                :key="formMode"
                 :branch-options="branchOptions"
                 :default-branch-id="defaultBranchId"
                 @cancel="createMode = null"
@@ -451,7 +458,7 @@ const columns = [
                     <!-- Goods back with no bill this system ever issued
                          (audit section 3 "Sales") - posts immediately, so it
                          has no request/approve counterpart. -->
-                    <Button v-if="hasOpenFiscalYear && can('unlinked_sales_returns.create')" variant="secondary" tone="neutral" @click="createMode = 'unlinked'">
+                    <Button v-if="!irdMode && hasOpenFiscalYear && can('unlinked_sales_returns.create')" variant="secondary" tone="neutral" @click="createMode = 'unlinked'">
                         <Plus class="size-4" />
                         Return without a bill
                     </Button>

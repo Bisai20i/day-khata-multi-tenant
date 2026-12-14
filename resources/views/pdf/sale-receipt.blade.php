@@ -111,6 +111,7 @@
 </style>
 </head>
 <body>
+@include('pdf.partials.cancelled-watermark', ['compact' => true])
 @php
     use App\Support\Money\Money;
     use App\Support\Money\Quantity;

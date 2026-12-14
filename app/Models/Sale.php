@@ -7,6 +7,7 @@ use App\Enums\FiscalYearStatus;
 use App\Enums\StockMovementType;
 use App\Enums\VoucherType;
 use App\Models\Concerns\BelongsToBranch;
+use App\Models\Concerns\GuardsAgainstDeletion;
 use App\Support\Billing\BillingException;
 use App\Support\Billing\DocumentCalculator;
 use App\Support\Billing\DocumentTotals;
@@ -26,6 +27,8 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -63,14 +66,42 @@ use InvalidArgumentException;
     'vat_rate', 'vat_amount', 'total', 'round_off', 'cash_amount', 'bank_amount',
     'tds_account_id', 'tds_amount', 'narration', 'status', 'created_by',
     'cancelled_at', 'cancelled_by', 'cancel_reason', 'reversal_journal_voucher_id', 'branch_id',
-    'project_id', 'edited_at', 'edited_by', 'edit_count',
+    'project_id', 'edited_at', 'edited_by', 'edit_count', 'replaces_sale_id',
 ])]
 class Sale extends Model
 {
     use BelongsToBranch;
+    use GuardsAgainstDeletion;
 
     /** An abbreviated tax invoice may not be issued above this value (IRD rule). */
     private const ABBREVIATED_INVOICE_CEILING = '10000.00';
+
+    /**
+     * An issued sale invoice is never hard-deleted (IRD e-billing rule
+     * 6(kha)/6(ta)); a mistake is undone by cancel() or a sales return, both
+     * of which keep the row.
+     *
+     * Every sale this app writes is issued at birth: post() creates it with
+     * status 'posted' and an invoice number in one step, the column defaults
+     * to 'posted', and cancel() only moves it to 'cancelled' (still a legal
+     * record). There is no draft sale today. So the check fails closed: the
+     * only deletable row would be one explicitly stored as status 'draft'
+     * that never received an invoice number - a state reserved for a future
+     * draft feature, which must keep that pair of conditions true.
+     *
+     * Reads the persisted values (getRawOriginal), so editing status or
+     * invoice_number in memory cannot unlock a delete.
+     */
+    public function isDeletionForbidden(): bool
+    {
+        return ! ($this->getRawOriginal('status') === 'draft'
+            && $this->getRawOriginal('invoice_number') === null);
+    }
+
+    public function deletionForbiddenMessage(): string
+    {
+        return 'Sale '.($this->getRawOriginal('invoice_number') ?? '#'.$this->getKey()).' has been issued and can never be deleted. Cancel it or record a sales return instead.';
+    }
 
     /**
      * @return array<string, string>
@@ -96,6 +127,7 @@ class Sale extends Model
             'commission_amount' => Decimal::class.':2',
             'branch_id' => 'integer',
             'project_id' => 'integer',
+            'replaces_sale_id' => 'integer',
         ];
     }
 
@@ -225,6 +257,83 @@ class Sale extends Model
     public function receiptAllocations(): HasMany
     {
         return $this->hasMany(ReceiptAllocation::class);
+    }
+
+    /**
+     * Every recorded print of this bill (original and copies).
+     *
+     * @return MorphMany<PrintLog, $this>
+     */
+    public function printLogs(): MorphMany
+    {
+        return $this->morphMany(PrintLog::class, 'printable');
+    }
+
+    /**
+     * The printed bill this one replaces (IRD correction flow: a
+     * 'correction' credit note against the original, then this new bill).
+     *
+     * @return BelongsTo<Sale, $this>
+     */
+    public function replaces(): BelongsTo
+    {
+        return $this->belongsTo(Sale::class, 'replaces_sale_id');
+    }
+
+    /**
+     * The bill issued to replace this one, if any (at most one: the column
+     * is unique).
+     *
+     * @return HasOne<Sale, $this>
+     */
+    public function replacement(): HasOne
+    {
+        return $this->hasOne(Sale::class, 'replaces_sale_id');
+    }
+
+    /**
+     * Whether this bill has been issued to the customer: it has been printed
+     * at least once (a PrintLog row exists), or sent to the IRD.
+     *
+     * A list that needs this for many rows should preload it with
+     * `withExists('printLogs as is_printed')`; the preloaded attribute is
+     * used when present, so the check costs no query per row. Otherwise one
+     * exists() query on print_logs. Locked re-reads (cancel(), amend()) never
+     * carry the attribute, so they always read the table.
+     */
+    public function isFinalized(): bool
+    {
+        if (array_key_exists('is_printed', $this->getAttributes())) {
+            $printed = (bool) $this->getAttributes()['is_printed'];
+        } else {
+            $printed = PrintLog::query()
+                ->where('printable_type', $this->getMorphClass())
+                ->where('printable_id', $this->getKey())
+                ->exists();
+        }
+
+        return $printed || $this->isSentToIrd();
+    }
+
+    /**
+     * Whether this bill has been reported to the IRD's CBMS. Always false
+     * for now: Phase 5 (real-time CBMS sync) fills this in, at which point a
+     * bill sent to the IRD is finalized even if it was never printed.
+     */
+    protected function isSentToIrd(): bool
+    {
+        return false;
+    }
+
+    /**
+     * The IRD "print locks the bill" rule (plan ird.md, section 4): with IRD
+     * e-billing mode on, an issued bill can no longer be edited or cancelled
+     * directly - only corrected or cancelled through a credit note. Always
+     * false with IRD mode off, so nothing changes for other tenants.
+     */
+    public function isIrdLocked(): bool
+    {
+        return CompanySetting::irdModeEnabled() && $this->isFinalized();
     }
 
     /**
@@ -396,7 +505,11 @@ class Sale extends Model
      * what closes P0-10: PAN bills used to charge a hidden 13% that the PDF
      * then hid from the customer while it still posted to LIA20.
      *
-     * @param  array{customer_id: int, chalani_number?: string|null, date: string, payment_mode: string, bank_account_id?: int|null, discount?: string|float, discount_type?: string, cash_amount?: string|float|null, bank_amount?: string|float|null, tds_account_id?: int|null, tds_amount?: string|float, round_off?: string|float|null, agent_id?: int|null, commission_amount?: string|float, narration?: string|null, store_id?: int|null, branch_id?: int|null, project_id?: int|null, expected_total?: string|null}  $data
+     * `replaces_sale_id` (optional) links a replacement bill to the printed
+     * bill it corrects in the IRD correction flow; see
+     * validatedReplacedSaleId() for what is checked.
+     *
+     * @param  array{customer_id: int, chalani_number?: string|null, date: string, payment_mode: string, bank_account_id?: int|null, discount?: string|float, discount_type?: string, cash_amount?: string|float|null, bank_amount?: string|float|null, tds_account_id?: int|null, tds_amount?: string|float, round_off?: string|float|null, agent_id?: int|null, commission_amount?: string|float, narration?: string|null, store_id?: int|null, branch_id?: int|null, project_id?: int|null, expected_total?: string|null, replaces_sale_id?: int|null}  $data
      * @param  array<int, array{item_id: int, item_unit_id?: int|null, quantity: string|float, rate: string|float, discount?: string|float, discount_type?: string}>  $lines
      */
     public static function post(array $data, array $lines, User $actor): self
@@ -419,7 +532,11 @@ class Sale extends Model
      * - a live receipt allocation settles this exact total;
      * - a bill of a fiscal year that is no longer Open cannot be reversed
      *   (JournalVoucher::reverse() refuses it, and a sale only ever posts
-     *   into the open year), so it is corrected with a return instead.
+     *   into the open year), so it is corrected with a return instead;
+     * - with IRD e-billing mode on, a bill that has been printed (issued to
+     *   the customer) is locked (isIrdLocked()): it is corrected with a
+     *   credit note and a replacement bill, or cancelled with a credit note.
+     *   amend() re-runs this under the row lock, so the lock holds there too.
      *
      * Read outside the branch access scope, exactly as cancel() does (plan
      * 12, section 5.7): a return or receipt filed in a branch the editor
@@ -437,6 +554,10 @@ class Sale extends Model
 
         if ($this->status !== 'posted') {
             $blockers[] = 'Only a posted sale can be edited.';
+        }
+
+        if ($this->isIrdLocked()) {
+            $blockers[] = 'This invoice has been printed and issued under IRD e-billing rules, so it cannot be edited. Correct it with a credit note and a replacement bill, or cancel it with a credit note.';
         }
 
         return BranchContext::unrestricted(function () use ($blockers): array {
@@ -638,6 +759,10 @@ class Sale extends Model
     private static function issue(array $data, array $lines, User $actor, ?self $amending = null): self
     {
         $settings = CompanySetting::current();
+        // A new bill may name the bill it replaces (IRD correction flow); an
+        // edit never changes the link, so the key is ignored on an amend and
+        // the row keeps its own value.
+        $replacesSaleId = $amending === null ? static::validatedReplacedSaleId($data['replaces_sale_id'] ?? null) : null;
         $customer = Customer::findOrFail($data['customer_id']);
         $invoiceType = $amending !== null
             ? static::lockedInvoiceType($amending, $customer, $data['invoice_type'] ?? null)
@@ -780,12 +905,49 @@ class Sale extends Model
                 'invoice_type' => $invoiceType,
                 'status' => 'posted',
                 'created_by' => $actor->id,
+                'replaces_sale_id' => $replacesSaleId,
             ]);
         }
 
         static::persistLines($sale, $preparedLines, $totals, $storeId, $data['date'], $perpetualCosts);
 
         return $sale;
+    }
+
+    /**
+     * The bill a new bill replaces, validated: it must exist, still be
+     * posted, and not already be replaced. Its row is locked (the correction
+     * flow has normally locked it already; re-locking inside the same
+     * transaction is a no-op), so two replacements cannot both pass; the
+     * unique index on `sales.replaces_sale_id` is the backstop. Read outside
+     * the branch access scope: this is an integrity check, the caller
+     * authorises access to the original bill.
+     */
+    private static function validatedReplacedSaleId(mixed $replacesSaleId): ?int
+    {
+        if ($replacesSaleId === null || $replacesSaleId === '') {
+            return null;
+        }
+
+        $replacesSaleId = (int) $replacesSaleId;
+
+        return BranchContext::unrestricted(function () use ($replacesSaleId): int {
+            $replaced = static::query()->whereKey($replacesSaleId)->lockForUpdate()->first();
+
+            if ($replaced === null) {
+                throw new InvalidArgumentException('The bill being replaced does not exist.');
+            }
+
+            if ($replaced->status !== 'posted') {
+                throw new InvalidArgumentException('Only a posted bill can be replaced.');
+            }
+
+            if (static::query()->where('replaces_sale_id', $replacesSaleId)->exists()) {
+                throw new InvalidArgumentException('This bill has already been replaced by another bill.');
+            }
+
+            return $replacesSaleId;
+        });
     }
 
     /**
@@ -1645,6 +1807,13 @@ class Sale extends Model
      * sale's own voucher, so the reversal mirrors it (Dr AS12/AS14, Cr EXE10)
      * and the cancelled movement drops its `cost_value` out of the
      * subledger, keeping P1 intact.
+     *
+     * With IRD e-billing mode on (CompanySetting::irdModeEnabled()), checked
+     * on the locked row after the already-cancelled check: a bill that has
+     * been printed (isFinalized()) cannot be cancelled directly - it is
+     * cancelled by issuing a credit note - and the trimmed reason must be at
+     * least 10 characters. The blank and 500-character checks run first, as
+     * before. With IRD mode off nothing changes.
      */
     public function cancel(User $actor, string $reason): void
     {
@@ -1664,6 +1833,16 @@ class Sale extends Model
 
             if ($sale->status === 'cancelled') {
                 throw new InvalidArgumentException('This sale has already been cancelled.');
+            }
+
+            if (CompanySetting::irdModeEnabled()) {
+                if ($sale->isFinalized()) {
+                    throw new InvalidArgumentException('This invoice has been printed and issued under IRD e-billing rules, so it cannot be cancelled directly. Cancel it by issuing a credit note.');
+                }
+
+                if (mb_strlen($reason) < 10) {
+                    throw new InvalidArgumentException('The cancellation reason must be at least 10 characters.');
+                }
             }
 
             // A 'rejected' return request never posted anything real, so it

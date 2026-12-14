@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
+use Illuminate\Support\Facades\Auth;
 
 /**
  * One quantity movement against an item - purely a stock-quantity tracker,
@@ -29,9 +30,22 @@ use Illuminate\Database\Eloquent\Relations\MorphTo;
  * Unlike `value` it is never a selling price, so its signed sum per class
  * equals the class's inventory account balance.
  */
-#[Fillable(['item_id', 'store_id', 'movement_type', 'quantity', 'unit_cost_rate', 'value', 'cost_value', 'reference_type', 'reference_id', 'date', 'cancelled', 'narration'])]
+#[Fillable(['item_id', 'store_id', 'movement_type', 'quantity', 'unit_cost_rate', 'value', 'cost_value', 'reference_type', 'reference_id', 'date', 'cancelled', 'narration', 'created_by'])]
 class ItemStockMovement extends Model
 {
+    /**
+     * Stamp the acting web user on every new movement (IRD 6(gha), T-N5(a)).
+     * An explicitly supplied `created_by` wins; console/queue writes stay null.
+     */
+    protected static function booted(): void
+    {
+        static::creating(function (ItemStockMovement $movement): void {
+            if ($movement->created_by === null && Auth::guard('web')->check()) {
+                $movement->created_by = Auth::guard('web')->id();
+            }
+        });
+    }
+
     /**
      * @return array<string, string>
      */
@@ -62,6 +76,14 @@ class ItemStockMovement extends Model
     public function store(): BelongsTo
     {
         return $this->belongsTo(Store::class);
+    }
+
+    /**
+     * @return BelongsTo<User, $this>
+     */
+    public function creator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by');
     }
 
     /**

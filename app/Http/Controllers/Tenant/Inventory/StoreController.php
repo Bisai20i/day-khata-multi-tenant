@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use LogicException;
 
 /**
  * Stores are stock locations and each belongs to exactly one branch (plan
@@ -128,7 +129,22 @@ class StoreController extends Controller
     {
         $this->assertReachesCurrentBranch($request, $store);
 
-        $store->delete();
+        // A store referenced by any stock movement or document is a legal
+        // record holder (IRD 6(kha)/6(ta)) and is never deleted. Checked
+        // under a row lock; Store's deleting guard is the model-level backstop.
+        DB::transaction(function () use ($store): void {
+            $locked = Store::query()->whereKey($store->getKey())->lockForUpdate()->firstOrFail();
+
+            if ($blocker = $locked->deletionBlocker()) {
+                throw ValidationException::withMessages(['store' => $blocker]);
+            }
+
+            try {
+                $locked->delete();
+            } catch (LogicException $exception) {
+                throw ValidationException::withMessages(['store' => $exception->getMessage()]);
+            }
+        });
 
         return redirect()->route('tenant.stores.index')->with('status', 'Store deleted.');
     }

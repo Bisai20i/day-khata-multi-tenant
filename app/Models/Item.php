@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Casts\Decimal;
 use App\Enums\InventoryClass;
 use App\Enums\StockMovementType;
+use App\Models\Concerns\GuardsAgainstDeletion;
 use App\Support\Inventory\PerpetualCosting;
 use App\Support\Manufacturing\ManufacturingAccounts;
 use App\Support\Money\Money;
@@ -18,6 +19,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
 #[Fillable([
@@ -43,7 +45,80 @@ use InvalidArgumentException;
 ])]
 class Item extends Model
 {
+    use GuardsAgainstDeletion;
     use HasFactory;
+
+    /**
+     * Every table whose rows point at an item: table => [column, label].
+     * Some of these FKs are restrictOnDelete (a raw SQL error today), but
+     * the unlinked return lines are nullOnDelete and would silently lose
+     * their item, so all of them are checked up front (IRD rule
+     * 6(kha)/6(ta): a master referenced by a document must never go away).
+     *
+     * @var array<string, array{0: string, 1: string}>
+     */
+    public const REFERENCES = [
+        'item_stock_movements' => ['item_id', 'stock movements'],
+        'sale_lines' => ['item_id', 'sales'],
+        'purchase_lines' => ['item_id', 'purchases'],
+        'sale_return_lines' => ['item_id', 'sales returns'],
+        'purchase_return_lines' => ['item_id', 'purchase returns'],
+        'quotation_lines' => ['item_id', 'quotations'],
+        'stock_adjustment_lines' => ['item_id', 'stock adjustments'],
+        'stock_transfer_lines' => ['item_id', 'stock transfers'],
+        'stock_conversion_lines' => ['item_id', 'stock conversions'],
+        'material_issue_items' => ['item_id', 'material issues'],
+        'production_entries' => ['finished_item_id', 'production entries'],
+        'production_wip_entries' => ['item_id', 'work-in-progress entries'],
+        'fiscal_year_inventory_snapshots' => ['item_id', 'year-end inventory snapshots'],
+        'item_varieties' => ['item_id', 'item varieties'],
+    ];
+
+    /**
+     * The reason this item cannot be deleted right now, or null when nothing
+     * references it. Runs on the raw query builder, so no branch (or any
+     * other) global scope can hide another branch's rows; any row counts -
+     * draft, posted or cancelled. Deleting an item cascades to its
+     * item_units at the database level (no model events), so the units'
+     * own usage is checked here too.
+     */
+    public function deletionBlocker(): ?string
+    {
+        if (! $this->exists) {
+            return null;
+        }
+
+        $schema = DB::getSchemaBuilder();
+
+        foreach (self::REFERENCES as $table => [$column, $label]) {
+            if (! $schema->hasTable($table) || ! $schema->hasColumn($table, $column)) {
+                continue;
+            }
+
+            if (DB::table($table)->where($column, $this->getKey())->exists()) {
+                return 'This item is used on '.$label.' and cannot be deleted. Mark it inactive instead.';
+            }
+        }
+
+        $unitIds = DB::table('item_units')->where('item_id', $this->getKey())->pluck('id')->all();
+        $unitTable = ItemUnit::firstReferencingTable($unitIds);
+
+        if ($unitTable !== null) {
+            return 'One of this item\'s units is used on '.ItemUnit::REFERENCES[$unitTable].' documents, so the item cannot be deleted. Mark it inactive instead.';
+        }
+
+        return null;
+    }
+
+    public function isDeletionForbidden(): bool
+    {
+        return $this->deletionBlocker() !== null;
+    }
+
+    public function deletionForbiddenMessage(): string
+    {
+        return $this->deletionBlocker() ?? 'This item is used on documents and cannot be deleted. Mark it inactive instead.';
+    }
 
     /**
      * @return array<string, string>

@@ -16,6 +16,8 @@ const maxDate = todayInKathmandu();
 const props = defineProps({
     form: { type: Object, required: true },
     customers: { type: Array, default: () => [] },
+    // Correct mode (IRD): the replacement invoice is always dated today.
+    dateLocked: { type: Boolean, default: false },
 });
 
 defineEmits(['add-customer']);
@@ -71,7 +73,7 @@ const customerOptions = computed(() =>
                     <Label for="sale-date">Sale date (BS) <span class="text-danger" aria-hidden="true">*</span></Label>
                     <InfoTip text="Bikram Sambat (Nepali) date of the bill." />
                 </div>
-                <NepaliDateInput v-model="form.date" :max="maxDate" required aria-describedby="sale-date-help sale-date-error" />
+                <NepaliDateInput v-model="form.date" :max="maxDate" :disabled="dateLocked" required aria-describedby="sale-date-help sale-date-error" />
                 <p id="sale-date-help" class="sr-only">Bikram Sambat (Nepali) date of the bill.</p>
                 <p v-if="form.errors.date" id="sale-date-error" class="mt-1 text-sm text-danger" role="alert">{{ form.errors.date }}</p>
             </div>

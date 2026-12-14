@@ -235,6 +235,7 @@ Decisions and justifications:
 | tenant.sales.edit | GET /sales/{sale}/edit | SaleController@edit | new | sales.edit |
 | tenant.sales.update | PUT /sales/{sale} | SaleController@update | new | sales.edit |
 | tenant.sales.cancel | POST /sales/{sale}/cancel | SaleController@cancel | admin | sales.cancel |
+| tenant.sales.correct | POST /sales/{sale}/correct | SaleController@correct | admin | sales.correct |
 | tenant.sales.print | GET /sales/{sale}/print | SaleController@print | any auth | sales.print |
 | tenant.sales.show | GET /sales/{sale} | SaleController@show | any auth | sales.view |
 | tenant.sales.note-templates.store | POST /sales/note-templates | SaleController@storeNoteTemplate | any auth | sales.create |
@@ -407,6 +408,10 @@ Decisions and justifications:
 | tenant.reports.bank-book.export | GET /reports/bank-book/export | AccountingReportController@bankBookExport | admin | cash_bank_book.export |
 | tenant.reports.cancelled-documents | GET /reports/cancelled-documents | AccountingReportController@cancelledDocuments | admin | cancelled_documents.view |
 | tenant.reports.cancelled-documents.export | GET /reports/cancelled-documents/export | AccountingReportController@cancelledDocumentsExport | admin | cancelled_documents.export |
+| tenant.reports.cancelled-documents.print | GET /reports/cancelled-documents/print | AccountingReportController@cancelledDocumentsPdf | admin | cancelled_documents.view + cancelled_documents.export |
+| tenant.reports.corrected-invoices | GET /reports/corrected-invoices | CorrectedInvoicesReportController@index | admin | cancelled_documents.view |
+| tenant.reports.corrected-invoices.export | GET /reports/corrected-invoices/export | CorrectedInvoicesReportController@export | admin | cancelled_documents.view + cancelled_documents.export |
+| tenant.reports.corrected-invoices.print | GET /reports/corrected-invoices/print | CorrectedInvoicesReportController@pdf | admin | cancelled_documents.view + cancelled_documents.export |
 
 ### routes/tenant-reports-sales-purchase.php (22)
 
@@ -721,6 +726,7 @@ Legacy column omitted: `config/privileges.php` is absent from this repo.
 | sales.print | sales | Sales | Print sales invoices | no | 1 |
 | sales.export | sales | Sales | Export sales | no | 1 |
 | sales.cancel | sales | Sales | Cancel sales | no | 1 |
+| sales.correct | sales | Sales | Correct issued sales bills (credit note and replacement bill) | no | 1 |
 | capital_sales.view | sales | Sales | View capital sales | no | 1 |
 | capital_sales.create | sales | Sales | Create capital sales | no | 1 |
 | capital_sales.print | sales | Sales | Print capital sales | no | 1 |

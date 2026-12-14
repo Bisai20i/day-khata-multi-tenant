@@ -17,6 +17,7 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use LogicException;
 use Maatwebsite\Excel\Facades\Excel;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -165,7 +166,22 @@ class CustomerController extends Controller
             return back()->withErrors(['customer' => 'The walk-in customer cannot be deleted.']);
         }
 
-        $customer->delete();
+        // IRD 6(kha)/6(ta): a customer named on any issued or posted document
+        // (or with any ledger entry) is never deleted. Re-checked under a row
+        // lock so a sale or receipt posted a moment ago cannot slip past.
+        try {
+            DB::transaction(function () use ($customer): void {
+                $locked = Customer::query()->whereKey($customer->getKey())->lockForUpdate()->firstOrFail();
+
+                if ($blocker = $locked->deletionBlocker()) {
+                    throw ValidationException::withMessages(['customer' => $blocker]);
+                }
+
+                $locked->delete();
+            });
+        } catch (LogicException $e) {
+            return back()->withErrors(['customer' => $e->getMessage()]);
+        }
 
         return redirect()->route('tenant.customers.index')->with('status', 'Customer deleted.');
     }

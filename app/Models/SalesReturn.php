@@ -6,6 +6,7 @@ use App\Casts\Decimal;
 use App\Enums\StockMovementType;
 use App\Enums\VoucherType;
 use App\Models\Concerns\BelongsToBranch;
+use App\Models\Concerns\GuardsAgainstDeletion;
 use App\Support\Billing\DocumentCalculator;
 use App\Support\Billing\LineTotals;
 use App\Support\Billing\RoundOffPosting;
@@ -92,11 +93,29 @@ use InvalidArgumentException;
     'date', 'store_id', 'reason', 'taxable_amount', 'nontaxable_amount', 'vat_amount', 'vat_rate', 'tds_amount',
     'round_off', 'total', 'status', 'refund_account_id', 'refund_cash_amount', 'refund_bank_amount', 'refund_journal_voucher_id',
     'rejection_reason', 'created_by', 'cancelled_at', 'cancelled_by', 'cancel_reason', 'reversal_journal_voucher_id',
-    'branch_id', 'project_id',
+    'branch_id', 'project_id', 'credit_note_kind',
 ])]
 class SalesReturn extends Model
 {
     use BelongsToBranch;
+    use GuardsAgainstDeletion;
+
+    /**
+     * A credit note that has been posted, cancelled or numbered is never
+     * hard-deleted (IRD e-billing rule 6(kha)/6(ta)). Only a request that was
+     * never numbered and is still pending or rejected can go; no code deletes
+     * one today, so this is a backstop.
+     */
+    public function isDeletionForbidden(): bool
+    {
+        return ! (in_array($this->getRawOriginal('status'), ['pending', 'rejected'], true)
+            && $this->getRawOriginal('credit_note_number') === null);
+    }
+
+    public function deletionForbiddenMessage(): string
+    {
+        return 'Credit note '.($this->getRawOriginal('credit_note_number') ?? '#'.$this->getKey()).' has been issued and can never be deleted. Cancel it instead.';
+    }
 
     /**
      * The fallback credit-note series prefix, used only when the tenant has
@@ -320,7 +339,13 @@ class SalesReturn extends Model
      * in step. The two credits always sum to the return's own `total`, so
      * the voucher balances whatever the share turns out to be.
      *
-     * @param  array{sale_id: int, date: string, reason?: string|null, refund_account_id?: int|null, store_id?: int|null, branch_id?: int|null, project_id?: int|null, expected_total?: string|null}  $data
+     * IRD correction flow keys (both optional): `credit_note_kind` stores
+     * 'correction' or 'cancellation' on the note (null for an ordinary
+     * return); `refund_full_credit` = true refunds the whole net customer
+     * credit through the sale's own cash/bank split instead of the explicit
+     * refund_* keys (see fullCreditRefund(); no effect on a credit sale).
+     *
+     * @param  array{sale_id: int, date: string, reason?: string|null, refund_account_id?: int|null, refund_cash_amount?: string|null, refund_bank_amount?: string|null, store_id?: int|null, branch_id?: int|null, project_id?: int|null, expected_total?: string|null, credit_note_kind?: string|null, refund_full_credit?: bool}  $data
      * @param  array<int, array{sale_line_id: int, quantity: string|float}>  $lines
      */
     public static function post(array $data, array $lines, User $actor): self
@@ -348,7 +373,7 @@ class SalesReturn extends Model
      * for a pending request's reserved quantity, so a later return can never
      * credit a paisa this one has claimed.
      *
-     * @param  array{sale_id: int, date: string, reason?: string|null, refund_account_id?: int|null, refund_cash_amount?: string|null, refund_bank_amount?: string|null, store_id?: int|null, branch_id?: int|null, project_id?: int|null, expected_total?: string|null}  $data
+     * @param  array{sale_id: int, date: string, reason?: string|null, refund_account_id?: int|null, refund_cash_amount?: string|null, refund_bank_amount?: string|null, store_id?: int|null, branch_id?: int|null, project_id?: int|null, expected_total?: string|null, credit_note_kind?: string|null, refund_full_credit?: bool}  $data
      * @param  array<int, array{sale_line_id: int, quantity: string|float, bonus_quantity?: string|float}>  $lines
      */
     public static function request(array $data, array $lines, User $actor): self
@@ -360,7 +385,7 @@ class SalesReturn extends Model
      * Shared body of post() and request(): everything except whether the
      * money side is written now or deferred to approve().
      *
-     * @param  array{sale_id: int, date: string, reason?: string|null, refund_account_id?: int|null, refund_cash_amount?: string|null, refund_bank_amount?: string|null, store_id?: int|null, branch_id?: int|null, project_id?: int|null, expected_total?: string|null}  $data
+     * @param  array{sale_id: int, date: string, reason?: string|null, refund_account_id?: int|null, refund_cash_amount?: string|null, refund_bank_amount?: string|null, store_id?: int|null, branch_id?: int|null, project_id?: int|null, expected_total?: string|null, credit_note_kind?: string|null, refund_full_credit?: bool}  $data
      * @param  array<int, array{sale_line_id: int, quantity: string|float, bonus_quantity?: string|float}>  $lines
      */
     private static function record(array $data, array $lines, User $actor, bool $post): self
@@ -385,6 +410,7 @@ class SalesReturn extends Model
             $refundAccountId = static::validatedRefundAccountId($data['refund_account_id'] ?? null);
             $refundCashAmount = static::validatedRefundSplitAmount($data['refund_cash_amount'] ?? null);
             $refundBankAmount = static::validatedRefundSplitAmount($data['refund_bank_amount'] ?? null);
+            $creditNoteKind = static::validatedCreditNoteKind($data['credit_note_kind'] ?? null);
             // A linked return inherits its sale's project unless the request
             // names one (an explicit null clears it).
             $projectId = array_key_exists('project_id', $data)
@@ -398,6 +424,15 @@ class SalesReturn extends Model
             if (isset($data['expected_total']) && $data['expected_total'] !== ''
                 && ! $prepared['total']->isEqualTo(Money::of($data['expected_total']))) {
                 throw new InvalidArgumentException('The credit note total changed. Please review it before saving.');
+            }
+
+            // Refund the whole credit back through the sale's own payment
+            // split (IRD correction/cancellation flow), replacing any
+            // explicit refund_* keys. Posting only: a pending request keeps
+            // the explicit keys, if any.
+            if ($post && ! empty($data['refund_full_credit'])
+                && ($fullRefund = static::fullCreditRefund($sale, $prepared['total']->minus($prepared['tds']))) !== null) {
+                [$refundAccountId, $refundCashAmount, $refundBankAmount] = $fullRefund;
             }
 
             // A pending request takes no fiscal year and moves no stock, so
@@ -440,6 +475,7 @@ class SalesReturn extends Model
                 'refund_account_id' => $refundAccountId,
                 'refund_cash_amount' => $refundCashAmount,
                 'refund_bank_amount' => $refundBankAmount,
+                'credit_note_kind' => $creditNoteKind,
                 'created_by' => $actor->id,
             ]);
 
@@ -499,11 +535,19 @@ class SalesReturn extends Model
      * amount lands in `nontaxable_amount`, `vat_rate` is stored as 0 and
      * every return line is stored with `vatable` false.
      *
+     * Refused outright with IRD e-billing mode on: a registered company must
+     * issue every credit note against the invoice it corrects. Unlinked
+     * returns recorded before the mode was switched on are untouched.
+     *
      * @param  array{customer_id: int, date: string, reason?: string|null, store_id?: int|null, branch_id?: int|null, project_id?: int|null, refund_account_id?: int|null, refund_cash_amount?: string|null, refund_bank_amount?: string|null, expected_total?: string|null}  $data
      * @param  array<int, array{item_id: int, item_unit_id?: int|null, quantity: string|float, rate: string|float, bonus_quantity?: string|float}>  $lines
      */
     public static function postUnlinked(array $data, array $lines, User $actor, bool $nonTaxable = false): self
     {
+        if (CompanySetting::irdModeEnabled()) {
+            throw new InvalidArgumentException('Sales returns without an original invoice are not allowed for IRD e-billing registered companies. Issue the credit note against the original invoice.');
+        }
+
         return DB::transaction(function () use ($data, $lines, $actor, $nonTaxable) {
             $customer = Customer::findOrFail($data['customer_id']);
             $date = static::validatedUnlinkedDate($data['date'], $actor);
@@ -568,7 +612,7 @@ class SalesReturn extends Model
                 [
                     'voucher_type' => VoucherType::SaleReturn->value,
                     'date' => $date,
-                    'narration' => $data['reason'] ?? "Unlinked return from {$customer->name}",
+                    'narration' => static::voucherNarration($data['reason'] ?? "Unlinked return from {$customer->name}"),
                     'branch_id' => $placement->branchId,
                     'project_id' => $projectId,
                 ],
@@ -931,13 +975,15 @@ class SalesReturn extends Model
                 });
             }
 
+            static::assertCancellableUnderIrd($salesReturn);
+
             static::assertPerpetualStockRemovable($salesReturn);
 
             // Voucher lookups are unrestricted (plan 12, section 5.7): the
             // return's own voucher must be found whoever cancels; reverse()
             // itself still runs under the actor's access.
             $original = BranchContext::unrestricted(fn (): JournalVoucher => $salesReturn->journalVoucher()->firstOrFail());
-            $reversal = JournalVoucher::reverse($original, $actor, "Cancellation of {$salesReturn->documentNumber()}: {$reason}");
+            $reversal = JournalVoucher::reverse($original, $actor, static::voucherNarration("Cancellation of {$salesReturn->documentNumber()}: {$reason}"));
 
             if ($salesReturn->refund_journal_voucher_id) {
                 $refundVoucher = BranchContext::unrestricted(
@@ -947,7 +993,7 @@ class SalesReturn extends Model
                 JournalVoucher::reverse(
                     $refundVoucher,
                     $actor,
-                    "Cancellation of the refund for {$salesReturn->documentNumber()}: {$reason}",
+                    static::voucherNarration("Cancellation of the refund for {$salesReturn->documentNumber()}: {$reason}"),
                 );
             }
 
@@ -966,6 +1012,41 @@ class SalesReturn extends Model
 
             $this->setRawAttributes($salesReturn->getAttributes(), true);
         });
+    }
+
+    /**
+     * IRD e-billing guard for cancel() (ird.md section 5): with the mode on,
+     * a credit note the correction flow issued (`credit_note_kind` set) is
+     * never cancelled - cancelling it would revive the original invoice and,
+     * for a correction, count its revenue twice alongside the replacement -
+     * and neither is any credit note against an invoice that has already
+     * been issued (Sale::isFinalized()). With the mode off both are
+     * cancellable as before.
+     *
+     * The linked sale is read outside the branch access scope, as the rest
+     * of this file does: the guard must apply whoever cancels.
+     *
+     * @throws InvalidArgumentException
+     */
+    private static function assertCancellableUnderIrd(self $salesReturn): void
+    {
+        if (! CompanySetting::irdModeEnabled()) {
+            return;
+        }
+
+        if ($salesReturn->credit_note_kind !== null) {
+            throw new InvalidArgumentException('This credit note was issued to correct or cancel an invoice under IRD e-billing rules and cannot be cancelled.');
+        }
+
+        if ($salesReturn->sale_id === null) {
+            return;
+        }
+
+        $sale = BranchContext::unrestricted(fn (): ?Sale => Sale::query()->find($salesReturn->sale_id));
+
+        if ($sale !== null && $sale->isFinalized()) {
+            throw new InvalidArgumentException('A credit note against a printed invoice cannot be cancelled under IRD e-billing rules.');
+        }
     }
 
     /**
@@ -1029,6 +1110,64 @@ class SalesReturn extends Model
                 'credited_tds' => $credited[$saleLine->id]['tds']->toString(),
                 'credited_round_off' => $credited[$saleLine->id]['round_off']->toString(),
             ];
+        }
+
+        return $lines;
+    }
+
+    /**
+     * The lines that credit EVERYTHING still returnable on $sale, ready to
+     * pass to post() (IRD correction/cancellation credit note): one row per
+     * sale line whose paid quantity is not yet fully claimed, for exactly
+     * the remaining quantity, plus the remaining bonus units (never
+     * negative). "Claimed" is what alreadyCredited() counts - posted AND
+     * pending returns - the same figure prepareLines() caps against, so a
+     * credit note built from these lines takes each line's last remainder
+     * and credits the component minus everything already credited (C6).
+     *
+     * A negative line (SAL-03) is never returnable and is skipped, as in
+     * returnableLines(); its value is already spread over the other lines.
+     * A line whose paid quantity is fully returned is skipped even if bonus
+     * units remain (a bonus-only return is out of scope, see prepareLines()).
+     *
+     * Call it inside the caller's transaction after locking the sale row;
+     * record()/prepareLines() re-validate every quantity under the sale-line
+     * locks anyway, so a stale answer can only be refused, never over-credit.
+     *
+     * @return list<array{sale_line_id: int, quantity: string, bonus_quantity: string}>
+     *
+     * @throws InvalidArgumentException When nothing is left to credit.
+     */
+    public static function fullCreditLines(Sale $sale): array
+    {
+        $saleLines = $sale->lines()->orderBy('id')->get()->keyBy('id');
+        $components = $saleLines->isEmpty() ? [] : static::saleComponents($sale, $saleLines);
+        $credited = static::alreadyCredited($saleLines->keys()->all());
+
+        $lines = [];
+
+        foreach ($saleLines as $saleLine) {
+            if (! isset($components[$saleLine->id])) {
+                continue;
+            }
+
+            $remaining = Quantity::of($saleLine->quantity)->minus($credited[$saleLine->id]['quantity']);
+
+            if (! $remaining->isPositive()) {
+                continue;
+            }
+
+            $bonusRemaining = Quantity::of($saleLine->bonus_quantity ?? '0')->minus($credited[$saleLine->id]['bonus_quantity']);
+
+            $lines[] = [
+                'sale_line_id' => (int) $saleLine->id,
+                'quantity' => $remaining->toString(),
+                'bonus_quantity' => ($bonusRemaining->isPositive() ? $bonusRemaining : Quantity::zero())->toString(),
+            ];
+        }
+
+        if ($lines === []) {
+            throw new InvalidArgumentException('Nothing on this invoice is left to credit.');
         }
 
         return $lines;
@@ -1802,7 +1941,7 @@ class SalesReturn extends Model
             [
                 'voucher_type' => VoucherType::SaleReturn->value,
                 'date' => $date,
-                'narration' => "Return against sale #{$sale->id}".($reason ? ": {$reason}" : ''),
+                'narration' => static::voucherNarration("Return against sale #{$sale->id}".($reason ? ": {$reason}" : '')),
                 'branch_id' => $branchId,
                 'project_id' => $projectId,
                 'allow_inactive_project' => $allowInactiveProject || JournalVoucher::isSameProject($projectId, $sale->project_id),
@@ -2127,6 +2266,133 @@ class SalesReturn extends Model
     }
 
     /**
+     * Which IRD credit note this is: 'correction' (followed by a replacement
+     * bill) or 'cancellation', or null for an ordinary return. Stored for
+     * reporting only; approve() and posting never depend on it.
+     */
+    private static function validatedCreditNoteKind(mixed $kind): ?string
+    {
+        if ($kind === null || $kind === '') {
+            return null;
+        }
+
+        if (! in_array($kind, ['correction', 'cancellation'], true)) {
+            throw new InvalidArgumentException('The credit note kind must be correction or cancellation.');
+        }
+
+        return $kind;
+    }
+
+    /**
+     * The refund settlement for `refund_full_credit`: the customer's whole
+     * net credit ($customerCredit = credit note total minus its TDS share) is
+     * paid back through the sale's own payment split, so a cash bill refunds
+     * cash, a bank bill refunds its bank account and a partial bill refunds
+     * out of whatever cash and bank it collected that earlier returns have
+     * not already paid back (see partialRefundSplit()). Returns null (keep
+     * the explicit refund_* keys) for a credit sale or when there is no
+     * credit to refund.
+     *
+     * Both parts are non-negative and add up to the credit to the paisa,
+     * which postRefund()'s assertExactSplit() re-checks. The refund account
+     * still goes through validatedRefundAccountId().
+     *
+     * @return array{0: int|null, 1: string|null, 2: string|null}|null [refund_account_id, refund_cash_amount, refund_bank_amount]
+     */
+    private static function fullCreditRefund(Sale $sale, Money $customerCredit): ?array
+    {
+        if ($sale->payment_mode === 'credit' || ! $customerCredit->isPositive()) {
+            return null;
+        }
+
+        [$cash, $bank] = match ($sale->payment_mode) {
+            'cash' => [$customerCredit, null],
+            'bank' => [null, $customerCredit],
+            'partial' => static::partialRefundSplit($sale, $customerCredit),
+            default => throw new InvalidArgumentException("Cannot refund a sale with an unknown payment mode [{$sale->payment_mode}]."),
+        };
+
+        if ($bank !== null && $bank->isPositive() && ! $sale->bank_account_id) {
+            throw new InvalidArgumentException('The original sale has no bank account to refund the bank portion to.');
+        }
+
+        return [
+            $sale->payment_mode === 'cash' ? null : static::validatedRefundAccountId($sale->bank_account_id),
+            $cash?->toString(),
+            $bank?->toString(),
+        ];
+    }
+
+    /**
+     * [cash, bank] parts of $customerCredit for a partial sale (see
+     * fullCreditRefund()), sized from what the sale collected and has not
+     * yet paid back:
+     *
+     * - unrefunded cash = sale cash_amount minus the cash refunded by the
+     *   sale's posted returns that carry a refund voucher, floored at zero;
+     * - unrefunded bank likewise, where a return refunded through the single
+     *   `refund_account_id` path (no split columns) counts its whole net
+     *   credit (total minus TDS) as bank, exactly as postRefund() paid it.
+     *
+     * When those cover the credit, cash = min(credit, unrefunded cash) and
+     * bank = credit - cash, which is <= unrefunded bank. Otherwise (legacy
+     * or hand-adjusted figures) it falls back to the sale's original
+     * proportion: bank = credit x sale bank / (sale cash + sale bank) with
+     * one HalfUp rounding, cash = credit - bank. Either way both parts are
+     * non-negative and sum to the credit exactly.
+     *
+     * Callers hold the sale row lock (record()), which every return posting
+     * and approval of this sale also takes, so no new refund can land
+     * underneath; and refund_full_credit only comes from the IRD flow on an
+     * issued invoice, whose returns cancel() refuses in IRD mode. Returns are
+     * read outside the branch access scope: a
+     * refund paid out in a branch the user cannot see still counts.
+     *
+     * @return array{0: Money, 1: Money}
+     */
+    private static function partialRefundSplit(Sale $sale, Money $customerCredit): array
+    {
+        $saleCash = Money::of($sale->cash_amount ?? '0');
+        $saleBank = Money::of($sale->bank_amount ?? '0');
+        $saleSettled = $saleCash->plus($saleBank);
+
+        if (! $saleSettled->isPositive()) {
+            throw new InvalidArgumentException('The original sale has no cash or bank settlement to refund through.');
+        }
+
+        $refundedReturns = BranchContext::unrestricted(fn () => static::query()
+            ->where('sale_id', $sale->getKey())
+            ->where('status', 'posted')
+            ->whereNotNull('refund_journal_voucher_id')
+            ->get(['refund_cash_amount', 'refund_bank_amount', 'total', 'tds_amount']));
+
+        $refundedCash = Money::zero();
+        $refundedBank = Money::zero();
+
+        foreach ($refundedReturns as $refunded) {
+            if ($refunded->refund_cash_amount !== null || $refunded->refund_bank_amount !== null) {
+                $refundedCash = $refundedCash->plus(Money::of($refunded->refund_cash_amount ?? '0'));
+                $refundedBank = $refundedBank->plus(Money::of($refunded->refund_bank_amount ?? '0'));
+            } else {
+                $refundedBank = $refundedBank->plus(Money::of($refunded->total ?? '0')->minus(Money::of($refunded->tds_amount ?? '0')));
+            }
+        }
+
+        $unrefundedCash = Money::max($saleCash->minus($refundedCash), Money::zero());
+        $unrefundedBank = Money::max($saleBank->minus($refundedBank), Money::zero());
+
+        if ($unrefundedCash->plus($unrefundedBank)->isGreaterThanOrEqualTo($customerCredit)) {
+            $cash = Money::min($customerCredit, $unrefundedCash);
+
+            return [$cash, $customerCredit->minus($cash)];
+        }
+
+        $bank = $customerCredit->multipliedByFraction($saleBank, $saleSettled);
+
+        return [$customerCredit->minus($bank), $bank];
+    }
+
+    /**
      * A project id from a request field or a stored column, or null for "no
      * project" (null or blank).
      */
@@ -2161,6 +2427,16 @@ class SalesReturn extends Model
             // Inter-Branch Clearing sits under Current Assets but is not
             // money: only the system posts it (BranchAccounts, invariant I3).
             ->where(fn (Builder $query) => $query->whereNull('code')->orWhereNotIn('code', BranchAccounts::CONTROL_CODES));
+    }
+
+    /**
+     * A journal voucher narration cut to the 255 characters
+     * journal_vouchers.narration holds (MySQL refuses longer with SQLSTATE
+     * 22001), like Sale's and Purchase's edited-document narrations.
+     */
+    private static function voucherNarration(string $narration): string
+    {
+        return mb_substr($narration, 0, 255);
     }
 
     /**

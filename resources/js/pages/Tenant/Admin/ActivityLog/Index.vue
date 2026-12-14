@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue';
 import { Link, router } from '@inertiajs/vue3';
-import { Search, SlidersHorizontal, X } from '@lucide/vue';
+import { Eye, Search, SlidersHorizontal, X } from '@lucide/vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useLayoutChrome } from '@/composables/useLayoutChrome';
 import PageHeader from '@/components/ui/PageHeader.vue';
@@ -11,9 +11,14 @@ import Select from '@/components/ui/Select.vue';
 import NepaliDateInput from '@/components/ui/NepaliDateInput.vue';
 import Badge from '@/components/ui/Badge.vue';
 import Label from '@/components/ui/Label.vue';
+import Modal from '@/components/ui/Modal.vue';
+import ActivityLogDiff from '@/components/admin/ActivityLogDiff.vue';
+import { usePermissions } from '@/composables/usePermissions';
 import { formatBsDate, formatKathmanduDateTime } from '@/lib/format';
 
 defineOptions({ layout: AppLayout });
+
+const { can } = usePermissions();
 
 const props = defineProps({
     logs: {
@@ -97,12 +102,54 @@ function humanizeAction(action) {
     return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+function actorName(log) {
+    return log.user_name ?? log.user?.name ?? 'System';
+}
+
+const USER_AGENT_PREVIEW_LENGTH = 80;
+
+function truncateUserAgent(userAgent) {
+    if (!userAgent) return '-';
+    const text = String(userAgent);
+
+    return text.length > USER_AGENT_PREVIEW_LENGTH ? `${text.slice(0, USER_AGENT_PREVIEW_LENGTH)}…` : text;
+}
+
+const selectedLog = ref(null);
+const detailOpen = computed({
+    get: () => selectedLog.value !== null,
+    set: (value) => {
+        if (!value) selectedLog.value = null;
+    },
+});
+
 const hasActiveFilters = computed(() => !!(props.filters.subject_type || props.filters.from || props.filters.to));
+
+function appliedQuery() {
+    const params = new URLSearchParams();
+    if (props.filters.subject_type) params.set('subject_type', props.filters.subject_type);
+    if (props.filters.from) params.set('from', props.filters.from);
+    if (props.filters.to) params.set('to', props.filters.to);
+    const query = params.toString();
+
+    return query === '' ? '' : `?${query}`;
+}
+
+function printUrl() {
+    return `/activity-log/print${appliedQuery()}`;
+}
+
+function exportUrl() {
+    return `/activity-log/export${appliedQuery()}`;
+}
 </script>
 
 <template>
     <div>
-        <PageHeader title="Activity Log" description="A record of who created, changed or deleted data in your company, and when." />
+        <PageHeader title="Activity Log" description="A record of who created, changed or deleted data in your company, and when.">
+            <a v-if="can('activity_log.print')" :href="printUrl()" target="_blank" rel="noopener"><Button variant="secondary" tone="purple">Print (PDF)</Button></a>
+            <a v-if="can('activity_log.export')" :href="exportUrl()"><Button variant="secondary" tone="purple">Excel</Button></a>
+        </PageHeader>
 
         <Card variant="panel" class="mb-4 bg-white">
             <div class="flex items-center justify-between gap-2 md:hidden">
@@ -176,15 +223,17 @@ const hasActiveFilters = computed(() => !!(props.filters.subject_type || props.f
                             <th class="border-b-[1.5px] border-border px-[9px] py-2 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">Action</th>
                             <th class="border-b-[1.5px] border-border px-[9px] py-2 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">Subject</th>
                             <th class="border-b-[1.5px] border-border px-[9px] py-2 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">Description</th>
+                            <th class="hidden border-b-[1.5px] border-border px-[9px] py-2 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase md:table-cell">IP</th>
+                            <th class="border-b-[1.5px] border-border px-[9px] py-2 text-right text-[10px] font-bold tracking-[.8px] text-text-muted uppercase"><span class="sr-only">Details</span></th>
                         </tr>
                     </thead>
                     <tbody>
-                        <tr v-for="log in logs.data" :key="log.id" class="group">
+                        <tr v-for="log in logs.data" :key="log.id" class="group cursor-pointer" @click="selectedLog = log">
                             <td class="border-y-[1.5px] border-border bg-white px-[9px] py-2 align-middle first:border-l-[1.5px] last:border-r-[1.5px]" title="Nepal time (NPT, UTC+05:45)">
                                 {{ formatKathmanduDateTime(log.created_at) }}
                             </td>
                             <td class="border-y-[1.5px] border-border bg-white px-[9px] py-2 align-middle">
-                                {{ log.user?.name ?? 'System' }}
+                                {{ actorName(log) }}
                             </td>
                             <td class="border-y-[1.5px] border-border bg-white px-[9px] py-2 align-middle">
                                 <Badge :variant="actionVariants[log.action] ?? 'neutral'" pill>{{ humanizeAction(log.action) }}</Badge>
@@ -192,8 +241,17 @@ const hasActiveFilters = computed(() => !!(props.filters.subject_type || props.f
                             <td class="border-y-[1.5px] border-border bg-white px-[9px] py-2 align-middle">
                                 {{ subjectLabel(log.subject_type) }} #{{ log.subject_id }}
                             </td>
-                            <td class="border-y-[1.5px] border-border bg-white px-[9px] py-2 align-middle last:border-r-[1.5px]">
+                            <td class="border-y-[1.5px] border-border bg-white px-[9px] py-2 align-middle">
                                 {{ log.description ?? '-' }}
+                            </td>
+                            <td class="hidden border-y-[1.5px] border-border bg-white px-[9px] py-2 align-middle md:table-cell">
+                                {{ log.ip_address ?? '-' }}
+                            </td>
+                            <td class="border-y-[1.5px] border-border bg-white px-[9px] py-2 text-right align-middle last:border-r-[1.5px]">
+                                <Button variant="secondary" tone="neutral" type="button" :aria-label="`View details of log #${log.id}`" @click.stop="selectedLog = log">
+                                    <Eye class="size-4" />
+                                    View
+                                </Button>
                             </td>
                         </tr>
                     </tbody>
@@ -226,5 +284,49 @@ const hasActiveFilters = computed(() => !!(props.filters.subject_type || props.f
                 <span v-else aria-disabled="true" class="inline-flex cursor-not-allowed items-center border-[1.5px] border-border bg-white px-3 py-1.5 text-xs font-semibold text-text-faint opacity-40">Next</span>
             </nav>
         </Card>
+
+        <Modal
+            v-model:open="detailOpen"
+            size="xl"
+            title="Activity details"
+            :description="selectedLog ? `${humanizeAction(selectedLog.action)} - ${subjectLabel(selectedLog.subject_type)} #${selectedLog.subject_id}` : ''"
+        >
+            <template v-if="selectedLog">
+                <dl class="mb-4 grid grid-cols-1 gap-x-4 gap-y-2 text-xs sm:grid-cols-2">
+                    <div>
+                        <dt class="text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">When</dt>
+                        <dd class="text-text-base" title="Nepal time (NPT, UTC+05:45)">{{ formatKathmanduDateTime(selectedLog.created_at) }}</dd>
+                    </div>
+                    <div>
+                        <dt class="text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">User</dt>
+                        <dd class="text-text-base">{{ actorName(selectedLog) }}</dd>
+                    </div>
+                    <div>
+                        <dt class="text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">Action</dt>
+                        <dd>
+                            <Badge :variant="actionVariants[selectedLog.action] ?? 'neutral'" pill>{{ humanizeAction(selectedLog.action) }}</Badge>
+                        </dd>
+                    </div>
+                    <div>
+                        <dt class="text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">IP address</dt>
+                        <dd class="text-text-base">{{ selectedLog.ip_address ?? '-' }}</dd>
+                    </div>
+                    <div>
+                        <dt class="text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">Source</dt>
+                        <dd class="text-text-base break-all">{{ selectedLog.source ?? '-' }}</dd>
+                    </div>
+                    <div>
+                        <dt class="text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">Browser / device</dt>
+                        <dd class="text-text-base break-all" :title="selectedLog.user_agent ?? ''">{{ truncateUserAgent(selectedLog.user_agent) }}</dd>
+                    </div>
+                    <div v-if="selectedLog.description" class="sm:col-span-2">
+                        <dt class="text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">Description</dt>
+                        <dd class="text-text-base">{{ selectedLog.description }}</dd>
+                    </div>
+                </dl>
+
+                <ActivityLogDiff :log="selectedLog" />
+            </template>
+        </Modal>
     </div>
 </template>

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\GuardsAgainstDeletion;
 use App\Support\Branches\BranchRuleViolation;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -12,11 +13,18 @@ use Illuminate\Support\Facades\DB;
 #[Fillable(['name', 'branch_id', 'address', 'phone', 'is_active'])]
 class Store extends Model
 {
+    use GuardsAgainstDeletion;
     use HasFactory;
 
     /**
      * Every table column that points at a store. A store with a row in any of
-     * them is "in use" and its branch is frozen (plan 12, invariant I5).
+     * them is "in use": its branch is frozen (plan 12, invariant I5) and it
+     * can never be deleted (IRD e-billing rule 6(kha)/6(ta)). Every column is
+     * a restrictOnDelete foreign key, so the guard in deletionBlocker() only
+     * turns what would be a raw FK error into a readable message. The
+     * nullOnDelete references (users.store_id, branches.default_store_id,
+     * company_settings.default_store_id) are preferences, not history, and
+     * are deliberately not listed.
      *
      * @var array<string, list<string>>
      */
@@ -101,8 +109,34 @@ class Store extends Model
     }
 
     /**
+     * The reason this store cannot be deleted right now, or null when nothing
+     * references it. Reads the tables directly, so rows of every branch count
+     * regardless of the actor's branch scope. The controller re-runs it
+     * inside the delete transaction, under a row lock.
+     */
+    public function deletionBlocker(): ?string
+    {
+        if ($this->hasMovementsOrDocuments()) {
+            return 'This store has stock movements or documents (sales, purchases, returns, transfers, adjustments, conversions or production) and cannot be deleted. Mark it inactive instead.';
+        }
+
+        return null;
+    }
+
+    public function isDeletionForbidden(): bool
+    {
+        return $this->deletionBlocker() !== null;
+    }
+
+    public function deletionForbiddenMessage(): string
+    {
+        return $this->deletionBlocker() ?? 'This store is in use and cannot be deleted.';
+    }
+
+    /**
      * Whether any stock movement or store-bearing document references this
-     * store, in which case its branch can no longer change.
+     * store, in which case its branch can no longer change and it can no
+     * longer be deleted.
      */
     public function hasMovementsOrDocuments(): bool
     {

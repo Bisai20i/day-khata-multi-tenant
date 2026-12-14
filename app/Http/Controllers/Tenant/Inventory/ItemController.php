@@ -32,6 +32,7 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use LogicException;
 use Maatwebsite\Excel\Facades\Excel;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -230,17 +231,40 @@ class ItemController extends Controller
      * exception page (audit P3, "friendly FK error on delete"); here it
      * comes back as a field error explaining why, and the image is only
      * removed once the row has actually gone.
+     *
+     * IRD rule 6(kha)/6(ta): Item::deletionBlocker() is checked first, inside
+     * the delete transaction with the item and its units row-locked, so a
+     * document line cannot be written against them between the check and
+     * the delete. The model's GuardsAgainstDeletion LogicException and the
+     * FK QueryException remain as fallbacks.
      */
     public function destroy(Item $item): RedirectResponse
     {
         $imagePath = $item->image_path;
 
         try {
-            $item->delete();
+            $blocker = DB::transaction(function () use ($item): ?string {
+                $locked = Item::query()->whereKey($item->getKey())->lockForUpdate()->firstOrFail();
+                ItemUnit::query()->where('item_id', $locked->getKey())->lockForUpdate()->get(['id']);
+
+                if ($blocker = $locked->deletionBlocker()) {
+                    return $blocker;
+                }
+
+                $locked->delete();
+
+                return null;
+            });
+        } catch (LogicException $exception) {
+            return back()->withErrors(['item' => $exception->getMessage()]);
         } catch (QueryException) {
             return back()->withErrors([
                 'item' => "\"{$item->name}\" is used by a bill, a stock movement or another record, so it cannot be deleted. Mark it inactive instead.",
             ]);
+        }
+
+        if ($blocker !== null) {
+            return back()->withErrors(['item' => "\"{$item->name}\": {$blocker}"]);
         }
 
         $this->deleteImage($imagePath);
@@ -302,7 +326,29 @@ class ItemController extends Controller
     {
         abort_unless($itemUnit->item_id === $item->id, 404);
 
-        $itemUnit->delete();
+        try {
+            $blocker = DB::transaction(function () use ($itemUnit): ?string {
+                $locked = ItemUnit::query()->whereKey($itemUnit->getKey())->lockForUpdate()->firstOrFail();
+
+                if ($blocker = $locked->deletionBlocker()) {
+                    return $blocker;
+                }
+
+                $locked->delete();
+
+                return null;
+            });
+        } catch (LogicException $exception) {
+            return back()->withErrors(['item_unit' => $exception->getMessage()]);
+        } catch (QueryException) {
+            return back()->withErrors([
+                'item_unit' => "Unit \"{$itemUnit->name}\" is used by another record, so it cannot be deleted. Mark it inactive instead.",
+            ]);
+        }
+
+        if ($blocker !== null) {
+            return back()->withErrors(['item_unit' => "Unit \"{$itemUnit->name}\": {$blocker}"]);
+        }
 
         return redirect()->route('tenant.items.index')->with('status', 'Unit deleted.');
     }

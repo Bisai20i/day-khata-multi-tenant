@@ -144,9 +144,12 @@ class TenantCompanySettingController extends Controller
             'purchase_prefix' => ['required', 'string', 'max:20'],
             'sale_return_prefix' => ['required', 'string', 'max:20'],
             'purchase_return_prefix' => ['required', 'string', 'max:20'],
+            // Absent from the request leaves the stored value untouched.
+            'ird_mode_enabled' => ['boolean'],
         ]);
 
         $this->assertPrefixesAreDistinct($data);
+        $this->assertIrdModeHasSharedNumbering($data, $tenant);
 
         $tenant->run(fn () => CompanySetting::current()->update($data));
 
@@ -244,6 +247,30 @@ class TenantCompanySettingController extends Controller
 
         if ($duplicates !== []) {
             throw ValidationException::withMessages($duplicates);
+        }
+    }
+
+    /**
+     * IRD mode needs a single gapless invoice sequence, which a per_branch
+     * fiscal year (one series per branch) cannot give. Only checked when the
+     * request is turning the mode on.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function assertIrdModeHasSharedNumbering(array $data, Tenant $tenant): void
+    {
+        if (! ($data['ird_mode_enabled'] ?? false)) {
+            return;
+        }
+
+        $perBranch = $tenant->run(
+            fn () => FiscalYear::query()->where('numbering_scope', FiscalYear::NUMBERING_PER_BRANCH)->exists(),
+        );
+
+        if ($perBranch) {
+            throw ValidationException::withMessages([
+                'ird_mode_enabled' => 'IRD mode needs one shared invoice sequence; switch the fiscal year to shared numbering first.',
+            ]);
         }
     }
 

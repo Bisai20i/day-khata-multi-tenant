@@ -3,17 +3,25 @@
 namespace App\Providers;
 
 use App\Listeners\RecordProvisioningFailure;
+use App\Models\Agent;
 use App\Models\Area;
+use App\Models\Backup;
 use App\Models\Branch;
+use App\Models\Brand;
 use App\Models\CapitalPurchase;
 use App\Models\CapitalPurchaseSettlement;
 use App\Models\CapitalSale;
+use App\Models\CompanySetting;
 use App\Models\Customer;
 use App\Models\FiscalYear;
 use App\Models\FixedAsset;
 use App\Models\Item;
+use App\Models\ItemCategory;
+use App\Models\ItemSubcategory;
+use App\Models\ItemUnit;
 use App\Models\JournalVoucher;
 use App\Models\MaterialIssueNote;
+use App\Models\Notice;
 use App\Models\PayComponent;
 use App\Models\Payment;
 use App\Models\PayrollPayment;
@@ -22,6 +30,7 @@ use App\Models\PlatformAdmin;
 use App\Models\ProductionCompletion;
 use App\Models\ProductionDirectCost;
 use App\Models\ProductionEntry;
+use App\Models\Project;
 use App\Models\Purchase;
 use App\Models\PurchaseReturn;
 use App\Models\Quotation;
@@ -32,6 +41,8 @@ use App\Models\StaffAdvance;
 use App\Models\StaffMember;
 use App\Models\StaffPayItem;
 use App\Models\StockAdjustment;
+use App\Models\Store;
+use App\Models\Supplier;
 use App\Models\User;
 use App\Observers\ActivityLogObserver;
 use App\Support\Branches\BranchContext;
@@ -92,14 +103,27 @@ class AppServiceProvider extends ServiceProvider
         // update() under the hood, so the generic observer's 'updated'
         // write already logs them without any bespoke logging call.
         FiscalYear::observe(ActivityLogObserver::class);
-        // Master data: creation only, through the same observer's created().
-        // Not the full observe(): an Item 'updated' row would carry the
-        // purchase_rate that ItemPurchasePriceUpdater saves from a purchase
-        // bill, and Item is not branch-scoped, so BranchMorphVisibility would
-        // show another branch's purchase rate that its 'price_updated' row is
-        // deliberately hidden for (plan 12, invariant I6) - and duplicate it.
-        Item::created(fn (Item $item) => app(ActivityLogObserver::class)->created($item));
-        Customer::created(fn (Customer $customer) => app(ActivityLogObserver::class)->created($customer));
+        // Master data and settings (IRD 6(ञ) audit trail). Item is observed in
+        // full now: the observer redacts purchase_rate (and ItemUnit's), so an
+        // 'updated' row can no longer leak another branch's purchase rate
+        // (plan 12, invariant I6) to a branch-restricted viewer.
+        Item::observe(ActivityLogObserver::class);
+        Customer::observe(ActivityLogObserver::class);
+        Supplier::observe(ActivityLogObserver::class);
+        ItemUnit::observe(ActivityLogObserver::class);
+        ItemCategory::observe(ActivityLogObserver::class);
+        ItemSubcategory::observe(ActivityLogObserver::class);
+        Brand::observe(ActivityLogObserver::class);
+        Store::observe(ActivityLogObserver::class);
+        Branch::observe(ActivityLogObserver::class);
+        Agent::observe(ActivityLogObserver::class);
+        Project::observe(ActivityLogObserver::class);
+        Notice::observe(ActivityLogObserver::class);
+        CompanySetting::observe(ActivityLogObserver::class);
+        // Not VoucherSequence (its counter moves on every bill; the bills
+        // themselves are logged) and not PrintLog (already append-only).
+        // Backup rows change status as a job runs, so creation only.
+        Backup::created(fn (Backup $backup) => app(ActivityLogObserver::class)->created($backup));
 
         // BranchContext caches the Main id, the allowed-branch sets and the
         // active flags for the lifetime of a request. Drop that cache when a

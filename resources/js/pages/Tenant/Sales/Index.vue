@@ -1,13 +1,12 @@
 <script setup>
 import { computed, h, onMounted, reactive, ref, watch } from 'vue';
 import { Link, router, useForm, usePage } from '@inertiajs/vue3';
-import { Ban, ChevronDown, ChevronUp, ChevronsUpDown, Download, Eye, Pencil, Plus, Printer, Search, SlidersHorizontal, X } from '@lucide/vue';
+import { Ban, ChevronDown, ChevronUp, ChevronsUpDown, Download, Eye, Lock, Pencil, Plus, Printer, Search, SlidersHorizontal, X } from '@lucide/vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useLayoutChrome } from '@/composables/useLayoutChrome';
 import Card from '@/components/ui/Card.vue';
 import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
-import Modal from '@/components/ui/Modal.vue';
 import DataTable from '@/components/ui/DataTable.vue';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import Badge from '@/components/ui/Badge.vue';
@@ -26,6 +25,7 @@ import { formatMoney, isZeroMoney } from '@/lib/money';
 import { formatBsDate } from '@/lib/format';
 import Create from './Create.vue';
 import SaleViewModal from '@/components/sales/SaleViewModal.vue';
+import SaleCancelModal from '@/components/sales/SaleCancelModal.vue';
 
 defineOptions({ layout: AppLayout });
 
@@ -345,29 +345,42 @@ function cancelCreateForm() {
 }
 
 const editUrl = (sale) => `/sales/${sale.id}/edit`;
-const invoiceTypeLabels = {
-    full: 'Full',
-    abbreviated: 'Abbreviated',
-    pan: 'PAN',
-};
-
-const paymentModeLabels = {
-    cash: 'Cash',
-    bank: 'Bank',
-    partial: 'Partial',
-    credit: 'Credit',
-};
+const invoiceTypeLabels = { full: 'Full', abbreviated: 'Abbreviated', pan: 'PAN' };
+const paymentModeLabels = { cash: 'Cash', bank: 'Bank', partial: 'Partial', credit: 'Credit' };
 
 // The invoice number is whatever was stored on the row when the bill was
-// issued (CONTRACTS C7). This page used to rebuild it from a hardcoded
-// SL/SLA map, so a PAN bill showed SL-n on screen and SLP-n on paper, and
-// changing a prefix in Settings silently renumbered every past invoice.
+// issued (CONTRACTS C7) - never rebuilt from a prefix map.
 function invoiceLabel(sale) {
     return sale.invoice_number ?? '-';
 }
 
 const cancelling = ref(null);
 const cancelForm = useForm({ reason: '' });
+
+// IRD mode: a printed bill is corrected / cancelled by credit note, never edited in place.
+const irdMode = computed(() => !!page.props.tenant?.ird_mode);
+
+function canEditOrCorrect(sale) {
+    if (sale.status !== 'posted') return false;
+
+    return sale.ird_locked ? !!sale.can_correct : !!sale.can_edit && can('sales.edit');
+}
+
+// Status badge plus the credit-note / printed-lock markers (IRD mode).
+function statusCell(sale) {
+    const cancelled = sale.status === 'cancelled';
+    const badges = [h(Badge, { variant: cancelled ? 'danger' : 'success' }, () => (cancelled ? 'Cancelled' : 'Posted'))];
+
+    if (sale.credit_note_kind === 'correction') {
+        badges.push(h(Badge, { variant: 'warning', title: `Replaced by invoice ${sale.replaced_by_invoice ?? '-'}` }, () => 'Corrected'));
+    } else if (sale.credit_note_kind === 'cancellation') {
+        badges.push(h(Badge, { variant: 'danger' }, () => 'Cancelled by credit note'));
+    }
+
+    if (sale.ird_locked) badges.push(h(Badge, { variant: 'neutral', title: 'Printed - cannot be edited' }, () => [h(Lock, { class: 'h-2.5 w-2.5' }), 'Printed']));
+
+    return h('div', { class: 'flex flex-wrap items-center gap-1' }, badges);
+}
 
 function openCancel(sale) {
     cancelling.value = sale;
@@ -457,12 +470,7 @@ const columns = computed(() => [
         id: 'status',
         header: 'Status',
         numeric: false,
-        cell: ({ row }) =>
-            h(
-                Badge,
-                { variant: row.original.status === 'cancelled' ? 'danger' : 'success' },
-                () => (row.original.status === 'cancelled' ? 'Cancelled' : 'Posted'),
-            ),
+        cell: ({ row }) => statusCell(row.original),
     },
     {
         id: 'actions',
@@ -498,23 +506,24 @@ const columns = computed(() => [
                       )
                     : null,
                 // `can_edit` is a cheap hint; edit() still refuses returned/receipted bills.
-                row.original.status === 'posted' && row.original.can_edit && can('sales.edit')
-                    ? h(Tooltip, { label: 'Edit sale' }, () =>
+                // A printed (ird_locked) bill is only ever corrected (credit note + replacement).
+                canEditOrCorrect(row.original)
+                    ? h(Tooltip, { label: row.original.ird_locked ? 'Correct invoice (credit note + replacement)' : 'Edit sale' }, () =>
                           h(
                               Link,
                               {
                                   href: editUrl(row.original),
                                   class: 'flex h-[26px] w-[26px] items-center justify-center bg-bg-subtle text-text-faint transition-colors duration-150 hover:bg-primary-tint hover:text-primary',
-                                  'aria-label': 'Edit sale',
+                                  'aria-label': row.original.ird_locked ? 'Correct invoice' : 'Edit sale',
                               },
                               () => [h(Pencil, { class: 'h-[13px] w-[13px]' })],
                           ),
                       )
                     : null,
-                // Cancelling posts a reversing entry, so it needs sales.cancel (C5).
-                row.original.status === 'cancelled' || !can('sales.cancel')
+                // Cancelling posts a reversing entry (or, for a printed bill, a credit note), so it needs sales.cancel (C5).
+                row.original.status === 'cancelled' || row.original.credit_note_kind || !can('sales.cancel')
                     ? null
-                    : h(Tooltip, { label: 'Cancel sale (posts reversing entry)' }, () =>
+                    : h(Tooltip, { label: row.original.ird_locked ? 'Cancel by credit note' : 'Cancel sale (posts reversing entry)' }, () =>
                           h(
                               'button',
                               {
@@ -719,25 +728,13 @@ const columns = computed(() => [
             </Card>
         </template>
 
-        <Modal :open="!!cancelling" title="Cancel sale" size="compact" @update:open="onCancelOpenChange">
-            <form class="flex flex-col gap-4" @submit.prevent="submitCancel">
-                <p class="text-sm text-text-muted">
-                    This posts a reversing entry for this sale. This cannot be undone.
-                </p>
-                <div>
-                    <Label class="mb-1">Reason <span class="text-danger">*</span></Label>
-                    <Input v-model="cancelForm.reason" type="text" placeholder="Reason for cancellation" required />
-                    <p v-if="cancelForm.errors.reason" class="mt-1 text-sm text-danger">{{ cancelForm.errors.reason }}</p>
-                </div>
-            </form>
-
-            <template #footer>
-                <Button variant="secondary" tone="neutral" type="button" @click="cancelling = null">Back</Button>
-                <Button variant="primary" tone="purple" type="button" :disabled="cancelForm.processing" @click="submitCancel">
-                    Confirm cancellation
-                </Button>
-            </template>
-        </Modal>
+        <SaleCancelModal
+            :sale="cancelling"
+            :form="cancelForm"
+            :ird-mode="irdMode"
+            @update:open="onCancelOpenChange"
+            @submit="submitCancel"
+        />
 
         <SaleViewModal
             :open="!!viewingSale"

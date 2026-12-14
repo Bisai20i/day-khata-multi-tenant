@@ -128,6 +128,7 @@ final class RoleTemplates
         'sales.print',
         'sales.export',
         'sales.edit',
+        'sales.correct',
         'sales.cancel',
         'capital_sales.view',
         'capital_sales.create',

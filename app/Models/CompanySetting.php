@@ -22,6 +22,7 @@ use Illuminate\Support\Facades\Storage;
     'logo_path',
     'round_off_enabled', 'round_off_precision',
     'branch_label',
+    'ird_mode_enabled',
 ])]
 class CompanySetting extends Model
 {
@@ -58,6 +59,7 @@ class CompanySetting extends Model
             // here means a caller can trust the value without its own (bool).
             'allow_negative_stock' => 'boolean',
             'round_off_enabled' => 'boolean',
+            'ird_mode_enabled' => 'boolean',
         ];
     }
 
@@ -93,6 +95,17 @@ class CompanySetting extends Model
         ]);
 
         return $settings->wasRecentlyCreated ? $settings->refresh() : $settings;
+    }
+
+    /**
+     * Whether this tenant is IRD e-billing registered. When true, later phases
+     * lock printed invoices against edits, force corrections through the
+     * credit-note path, and so on. Off by default because existing tenants
+     * (and the legacy app they came from) expect free editing of invoices.
+     */
+    public static function irdModeEnabled(): bool
+    {
+        return (bool) static::current()->ird_mode_enabled;
     }
 
     /**

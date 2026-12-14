@@ -41,6 +41,8 @@ export function reportCategories({ branchLabel = 'Branch', isMultiBranch = true 
                 { label: 'Day Book', description: 'All vouchers posted on a day or date range.', href: '/reports/day-book', permission: 'day_book.view' },
                 { label: 'Cash Book', description: 'Cash receipts, payments and balance.', href: '/reports/cash-book', permission: 'cash_bank_book.view' },
                 { label: 'Bank Book', description: 'Bank receipts, payments and balance.', href: '/reports/bank-book', permission: 'cash_bank_book.view' },
+                { label: 'Cancelled Documents', description: 'Every cancelled sale, purchase and return, with the reason.', href: '/reports/cancelled-documents', permission: 'cancelled_documents.view' },
+                { label: 'Corrected / Credit-Noted Invoices', description: 'Invoices corrected or cancelled by credit note, with the replacement invoice.', href: '/reports/corrected-invoices', permission: 'cancelled_documents.view' },
                 { label: 'Trial Balance', description: 'Debit and credit totals of every account.', href: '/reports/trial-balance', permission: 'financial_statements.view' },
                 { label: 'Income Statement', description: 'Profit and loss for the period.', href: '/reports/income-statement', permission: 'financial_statements.view' },
                 { label: 'Balance Sheet', description: 'Assets, liabilities and equity at a date.', href: '/reports/balance-sheet', permission: 'financial_statements.view' },

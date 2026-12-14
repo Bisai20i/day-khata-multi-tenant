@@ -109,7 +109,9 @@ const branchLocked = computed(() => Boolean(editing.value?.branch_locked));
 
 async function destroy(store) {
     if (!(await confirm({ message: `Delete store "${store.name}"? Stock recorded in it will no longer be available to select. This cannot be undone.`, tone: 'danger', confirmLabel: 'Delete store' }))) return;
-    router.delete(`/stores/${store.id}`);
+    router.delete(`/stores/${store.id}`, {
+        onError: (errors) => toast({ message: errors.store ?? Object.values(errors)[0] ?? 'Could not delete the store.', variant: 'danger' }),
+    });
 }
 
 const columns = computed(() => [

@@ -18,6 +18,7 @@ use App\Models\PrintLog;
 use App\Models\Project;
 use App\Models\Sale;
 use App\Models\SaleNoteTemplate;
+use App\Models\SalesReturn;
 use App\Models\Store;
 use App\Models\User;
 use App\Rules\OpenProject;
@@ -25,8 +26,10 @@ use App\Support\AmountInWords;
 use App\Support\Billing\BillingException;
 use App\Support\Billing\RoundOffAccountMissing;
 use App\Support\Billing\RoundOffPosting;
+use App\Support\Billing\SalesCorrectionService;
 use App\Support\Branches\ActiveBranchSelection;
 use App\Support\Branches\BranchAccounts;
+use App\Support\Branches\BranchContext;
 use App\Support\Branches\BranchFormOptions;
 use App\Support\Branches\BranchListFilter;
 use App\Support\Branches\BranchStockDisplay;
@@ -42,6 +45,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response as HttpResponse;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -129,15 +133,48 @@ class SaleController extends Controller
                 'lines.itemUnit:id,name',
             ])
             ->when(BranchListFilter::columnVisible($request), fn ($query) => $query->with('branch:id,name,code'))
+            // IRD hints, all in this one query (no per-row lookups): whether
+            // the bill was ever printed, the kind of the correction or
+            // cancellation credit note issued against it, and the number of
+            // the bill that replaced it. Plain query-builder subqueries, so
+            // a credit note or replacement filed in another branch still
+            // counts (read outside the branch access scope).
+            // Only in IRD mode: a company that has not opted in pays for none of it.
+            ->when((bool) $settings->ird_mode_enabled, fn ($query) => $query
+                ->withExists('printLogs as is_printed')
+                ->addSelect([
+                    'credit_note_kind' => DB::table('sales_returns')
+                        ->select('sales_returns.credit_note_kind')
+                        ->whereColumn('sales_returns.sale_id', 'sales.id')
+                        ->where('sales_returns.status', 'posted')
+                        ->whereNotNull('sales_returns.credit_note_kind')
+                        ->orderByDesc('sales_returns.id')
+                        ->limit(1),
+                    'replaced_by_invoice' => DB::table('sales as replacements')
+                        ->select('replacements.invoice_number')
+                        ->whereColumn('replacements.replaces_sale_id', 'sales.id')
+                        ->limit(1),
+                ]))
             ->paginate(25)
             ->withQueryString();
 
-        // Cheap per-row hint for the Edit action: permission and status only.
-        // The real blockers (returns, receipts, closed year) cost several
-        // queries per bill, so edit() and Sale::amend() check them instead.
+        // Cheap per-row hints for the Edit / Correct actions: permission,
+        // status and the IRD print lock only. The real blockers (returns,
+        // receipts, closed year) cost several queries per bill, so edit(),
+        // Sale::amend() and SalesCorrectionService check them instead.
         $mayEdit = (bool) $request->user()?->can('sales.edit');
-        $sales->through(function (Sale $sale) use ($mayEdit): Sale {
-            $sale->can_edit = $mayEdit && $sale->status === 'posted';
+        $mayCorrect = (bool) $request->user()?->can('sales.correct');
+        $irdMode = (bool) $settings->ird_mode_enabled;
+        $sales->through(function (Sale $sale) use ($mayEdit, $mayCorrect, $irdMode): Sale {
+            $posted = $sale->status === 'posted';
+            $irdLocked = $irdMode && (bool) $sale->is_printed;
+
+            $sale->ird_locked = $irdLocked;
+            $sale->can_edit = $mayEdit && $posted && ! $irdLocked;
+            // The correction form is opened through GET /sales/{id}/edit, which
+            // is gated by sales.edit, so a hint without it would lead to a 403.
+            $sale->can_correct = $irdLocked && $posted && $mayCorrect && $mayEdit
+                && $sale->credit_note_kind === null && $sale->replaced_by_invoice === null;
 
             return $sale;
         });
@@ -522,6 +559,26 @@ class SaleController extends Controller
     {
         $abbreviatedOnly = $sale->invoice_type === 'abbreviated';
 
+        // IRD mode: an issued (printed) bill is never edited in place. The
+        // same entry form opens in "correcting" mode instead, and its save
+        // goes to correct() (credit note plus a replacement bill).
+        if (CompanySetting::irdModeEnabled() && $sale->isFinalized()) {
+            $blockers = $request->user()?->can('sales.correct')
+                ? SalesCorrectionService::blockers($sale)
+                : ['You do not have permission to correct issued sales bills.'];
+
+            if ($blockers !== []) {
+                return redirect()->route($abbreviatedOnly ? 'tenant.sales.abbreviated' : 'tenant.sales.index')
+                    ->withErrors(['sale' => 'This invoice has been printed under IRD rules and cannot be corrected. '.implode(' ', $blockers)]);
+            }
+
+            return $this->renderList($request, $abbreviatedOnly, [
+                // `correcting` rides inside the payload: Create.vue reads it
+                // from the `editing` object it is handed.
+                'editingSale' => $this->editingSalePayload($sale) + ['correcting' => true],
+            ], $sale);
+        }
+
         if (($blockers = $sale->editBlockers()) !== []) {
             return redirect()->route($abbreviatedOnly ? 'tenant.sales.abbreviated' : 'tenant.sales.index')
                 ->withErrors(['sale' => 'This sale cannot be edited. '.implode(' ', $blockers)]);
@@ -565,6 +622,48 @@ class SaleController extends Controller
                 'edited' => true,
                 'print_url' => route('tenant.sales.print', $sale),
                 'receipt' => $this->receiptPayload($sale),
+            ]);
+    }
+
+    /**
+     * IRD correction of an issued (printed) bill, saved from the entry form
+     * edit() opened in "correcting" mode: a full-value credit note against
+     * the original and a replacement bill dated today under a new number
+     * (SalesCorrectionService). The original is left exactly as issued.
+     * Errors land on the same fields store() and update() use.
+     */
+    public function correct(Request $request, Sale $sale): RedirectResponse
+    {
+        $data = $request->validate([
+            ...$this->storeRules($sale),
+            'reason' => ['required', 'string', 'min:10', 'max:500'],
+        ], [
+            'date.before_or_equal' => 'The bill date cannot be in the future.',
+        ]);
+
+        try {
+            ['credit_note' => $creditNote, 'replacement' => $replacement] = SalesCorrectionService::correct(
+                $sale,
+                Arr::except($data, ['lines', 'reason', 'edit_count']),
+                $data['lines'],
+                $data['reason'],
+                $request->user(),
+            );
+        } catch (InvalidArgumentException|AuthorizationException $e) {
+            return $this->postingFailure($e, $data);
+        }
+
+        $route = $replacement->invoice_type === 'abbreviated' ? 'tenant.sales.abbreviated' : 'tenant.sales.index';
+
+        // Same C11 payload as store(), naming the replacement bill, so
+        // "Save & Print" prints the new invoice.
+        return redirect()->route($route)
+            ->with('status', "Invoice {$sale->invoice_number} corrected: credit note {$creditNote->documentNumber()} and replacement invoice {$replacement->invoice_number} issued.")
+            ->with('created', [
+                'type' => 'sale',
+                'id' => $replacement->id,
+                'print_url' => route('tenant.sales.print', $replacement),
+                'receipt' => $this->receiptPayload($replacement),
             ]);
     }
 
@@ -812,12 +911,24 @@ class SaleController extends Controller
 
     public function cancel(Request $request, Sale $sale): RedirectResponse
     {
+        $irdMode = CompanySetting::irdModeEnabled();
+
         $data = $request->validate([
-            'reason' => ['required', 'string', 'max:500'],
+            'reason' => ['required', 'string', ...($irdMode ? ['min:10'] : []), 'max:500'],
         ]);
 
         try {
-            $sale->cancel($request->user(), $data['reason']);
+            // IRD mode: an issued (printed) bill is never cancelled in place;
+            // a full-value credit note offsets it and it stays posted.
+            // Sale::cancel() refuses a finalized bill itself, so a print that
+            // lands after this check still cannot slip through.
+            if ($irdMode && $sale->isFinalized()) {
+                $creditNote = SalesCorrectionService::cancelWithCreditNote($sale, $data['reason'], $request->user());
+                $status = "Invoice {$sale->invoice_number} cancelled by credit note {$creditNote->documentNumber()}.";
+            } else {
+                $sale->cancel($request->user(), $data['reason']);
+                $status = 'Sale cancelled.';
+            }
         } catch (InvalidArgumentException|AuthorizationException $e) {
             // Both shapes the fiscal-year guard can fail with (C4): closed or
             // missing year raises InvalidArgumentException, a non-admin on a
@@ -828,7 +939,7 @@ class SaleController extends Controller
 
         $route = $sale->invoice_type === 'abbreviated' ? 'tenant.sales.abbreviated' : 'tenant.sales.index';
 
-        return redirect()->route($route)->with('status', 'Sale cancelled.');
+        return redirect()->route($route)->with('status', $status);
     }
 
     /**
@@ -852,34 +963,55 @@ class SaleController extends Controller
      */
     public function print(Request $request, Sale $sale): HttpResponse
     {
-        $sale->load(['customer', 'agent', 'bankAccount', 'lines.item', 'lines.itemUnit', 'journalVoucher', 'fiscalYear']);
-
         $company = CompanySetting::current();
         $copies = min(max($request->integer('copies', 1), 1), self::MAX_PRINT_COPIES);
 
-        $viewData = [
-            'sale' => $sale,
-            'company' => $company,
-            'documentNumber' => $sale->invoice_number ?? "#{$sale->id}",
-            'documentDate' => $sale->date->format('Y-m-d'),
-            'dateAd' => $sale->date->format('Y-m-d'),
-            'dateBs' => NepaliCalendar::formatBs($sale->date),
-            'fiscalYearName' => $sale->fiscalYear?->name,
-            'amountInWords' => AmountInWords::rupees(Money::of($sale->total)),
-            // Multi-branch only; null keeps a single-branch bill unchanged.
-            ...$this->printBranch($request, $sale),
-        ];
+        // The first print is what locks a bill under IRD rules, so it must
+        // never interleave with an edit: the row is re-read under the same
+        // lock Sale::amend() takes, and the print-log rows are written and
+        // every copy rendered from that re-read row before the lock is
+        // released. Either the edit commits first and the paper shows the
+        // edited bill, or the print commits first and the edit is refused.
+        // The PDF itself is built inside the transaction too: if dompdf fails,
+        // the print-log rows roll back, so a bill is never locked (and its
+        // "Original" burned) without a printout having been produced.
+        $pdfBytes = DB::transaction(function () use ($request, $sale, $company, $copies): string {
+            /** @var Sale $locked */
+            $locked = Sale::query()->whereKey($sale->getKey())->lockForUpdate()->firstOrFail();
+            $locked->load(['customer', 'agent', 'bankAccount', 'lines.item', 'lines.itemUnit', 'journalVoucher', 'fiscalYear']);
 
-        $rendered = [];
+            $viewData = [
+                'sale' => $locked,
+                'company' => $company,
+                'documentNumber' => $locked->invoice_number ?? "#{$locked->id}",
+                'documentDate' => $locked->date->format('Y-m-d'),
+                'dateAd' => $locked->date->format('Y-m-d'),
+                'dateBs' => NepaliCalendar::formatBs($locked->date),
+                'fiscalYearName' => $locked->fiscalYear?->name,
+                'amountInWords' => AmountInWords::rupees(Money::of($locked->total)),
+                // Multi-branch only; null keeps a single-branch bill unchanged.
+                ...$this->printBranch($request, $locked),
+            ];
 
-        for ($copy = 0; $copy < $copies; $copy++) {
-            $rendered[] = view(
-                $this->saleView($company),
-                $viewData + ['copyNumber' => PrintLog::record($sale, $request->user())],
-            )->render();
-        }
+            $rendered = [];
 
-        return $this->salePdf($rendered, $company)->stream("sale-{$sale->id}.pdf");
+            for ($copy = 0; $copy < $copies; $copy++) {
+                $rendered[] = view(
+                    $this->saleView($company),
+                    // The CANCELLED stamp is a body-level fixed element that
+                    // dompdf repeats on every page; stitched copies would stack
+                    // one per copy, so only the first copy carries it.
+                    $viewData + ['copyNumber' => PrintLog::record($locked, $request->user()), 'showCancelledStamp' => $copy === 0],
+                )->render();
+            }
+
+            return $this->salePdf($rendered, $company)->output();
+        });
+
+        return response($pdfBytes, 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="sale-'.$sale->id.'.pdf"',
+        ]);
     }
 
     /**
@@ -907,6 +1039,50 @@ class SaleController extends Controller
             $editBlockers = $sale->editBlockers();
             $sale->edit_blockers = $editBlockers;
             $sale->can_edit = (bool) $request->user()?->can('sales.edit') && $sale->status === 'posted' && $editBlockers === [];
+
+            // IRD: the print lock, whether a correction or credit-note
+            // cancellation is possible now (and if not, why), and the links
+            // to the credit note and the replacement bill. Read outside the
+            // branch access scope: a credit note or replacement filed in
+            // another branch still belongs to this bill.
+            $irdLocked = $sale->isIrdLocked();
+            $correctionBlockers = $irdLocked ? SalesCorrectionService::blockers($sale) : [];
+            $sale->ird_locked = $irdLocked;
+            $sale->correction_blockers = $correctionBlockers;
+            $sale->can_correct = $irdLocked && (bool) $request->user()?->can('sales.correct') && (bool) $request->user()?->can('sales.edit') && $correctionBlockers === [];
+            // The three lookups only matter for a company in IRD mode.
+            if (CompanySetting::irdModeEnabled()) {
+                BranchContext::unrestricted(function () use ($sale): void {
+                    $sale->credit_note_kind = SalesReturn::query()
+                        ->where('sale_id', $sale->id)
+                        ->where('status', 'posted')
+                        ->whereNotNull('credit_note_kind')
+                        ->orderByDesc('id')
+                        ->value('credit_note_kind');
+                    $sale->replaces_invoice_number = $sale->replaces_sale_id === null
+                        ? null
+                        : Sale::query()->whereKey($sale->replaces_sale_id)->value('invoice_number');
+                    $sale->replacement_invoice_number = $sale->replacement()->value('invoice_number');
+                });
+            }
+
+            // Who printed this bill, and when: the same audit data the Print
+            // Log report shows, so only for users who may see that report.
+            $sale->print_history = $request->user()?->can('print_log.view')
+                ? $sale->printLogs()
+                    ->with('printedBy:id,name')
+                    ->orderBy('copy_number')
+                    ->get()
+                    ->map(fn (PrintLog $log): array => [
+                        'copy_number' => $log->copy_number,
+                        'printed_at' => $log->printed_at?->toIso8601String(),
+                        'printed_by_name' => $log->printedBy?->name,
+                        'method' => $log->method,
+                        'ip_address' => $log->ip_address,
+                    ])
+                    ->values()
+                    ->all()
+                : [];
 
             return response()->json($sale);
         }

@@ -45,6 +45,10 @@ Route::name('tenant.')->group(function () {
         Route::get('/{sale}/edit', [SaleController::class, 'edit'])->middleware('can:sales.edit')->name('edit');
         Route::put('/{sale}', [SaleController::class, 'update'])->middleware('can:sales.edit')->name('update');
         Route::post('/{sale}/cancel', [SaleController::class, 'cancel'])->middleware('can:sales.cancel')->name('cancel');
+        // IRD mode: an issued (printed) bill is never edited in place. It is
+        // corrected by a credit note plus a replacement bill under a new number
+        // (SalesCorrectionService), which has its own key, sales.correct.
+        Route::post('/{sale}/correct', [SaleController::class, 'correct'])->middleware('can:sales.correct')->name('correct');
         Route::get('/{sale}/print', [SaleController::class, 'print'])->middleware('can:sales.print')->name('print');
         Route::get('/{sale}', [SaleController::class, 'show'])->middleware('can:sales.view')->name('show');
         // Sale::create()'s saved-note picker (audit section 4 polish, "note

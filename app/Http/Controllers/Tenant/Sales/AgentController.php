@@ -4,10 +4,12 @@ namespace App\Http\Controllers\Tenant\Sales;
 
 use App\Http\Controllers\Controller;
 use App\Models\Agent;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
+use LogicException;
 
 class AgentController extends Controller
 {
@@ -34,7 +36,19 @@ class AgentController extends Controller
 
     public function destroy(Agent $agent): RedirectResponse
     {
-        $agent->delete();
+        if ($blocker = $agent->deletionBlocker()) {
+            return back()->withErrors(['agent' => $blocker]);
+        }
+
+        try {
+            $agent->delete();
+        } catch (LogicException $exception) {
+            return back()->withErrors(['agent' => $exception->getMessage()]);
+        } catch (QueryException) {
+            // A sale was saved for this agent between the check and the
+            // delete; the sales.agent_id RESTRICT foreign key refused it.
+            return back()->withErrors(['agent' => 'This agent is used on one or more sales and cannot be deleted. Mark the agent inactive instead.']);
+        }
 
         return redirect()->route('tenant.agents.index')->with('status', 'Agent deleted.');
     }
