@@ -7,10 +7,13 @@ use App\Models\Brand;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use LogicException;
 
 /**
  * Item Brand/manufacturer master data - the multi-tenant equivalent of
@@ -70,8 +73,26 @@ class BrandController extends Controller
 
     public function destroy(Brand $brand): RedirectResponse
     {
+        // A brand still in use is refused (IRD 6(kha)/6(ta), ird.md 16.10 T-N4
+        // item 6). Checked under a row lock; the model's GuardsAgainstDeletion
+        // hook is the backstop. Both surface as a validation error the list
+        // page toasts.
+        DB::transaction(function () use ($brand): void {
+            $locked = Brand::query()->whereKey($brand->getKey())->lockForUpdate()->firstOrFail();
+
+            if ($blocker = $locked->deletionBlocker()) {
+                throw ValidationException::withMessages(['brand' => $blocker]);
+            }
+
+            try {
+                $locked->delete();
+            } catch (LogicException $exception) {
+                throw ValidationException::withMessages(['brand' => $exception->getMessage()]);
+            }
+        });
+
+        // Only once the row is really gone, so a refused delete keeps its logo.
         $this->deleteLogo($brand->logo_path);
-        $brand->delete();
 
         return redirect()->route('tenant.brands.index')->with('status', 'Brand deleted.');
     }

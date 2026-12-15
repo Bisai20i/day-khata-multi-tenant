@@ -14,6 +14,8 @@
 
     $rows = $report['rows'] ?? [];
     $totals = $report['totals'] ?? [];
+    // The controller caps the listed rows; $rowCount is the full filtered count.
+    $rowCount = $rowCount ?? count($rows);
 @endphp
 
 @section('title', 'IRD Schedule 5 - Master Bills')
@@ -107,7 +109,21 @@
             padding: 4px 6px;
             font-size: 8.5px;
         }
+
+        .cap-note {
+            margin-bottom: 8px;
+            font-size: 9px;
+            font-weight: bold;
+            color: #a30000;
+        }
     </style>
+
+    @if($rowCount > count($rows))
+        <div class="cap-note">
+            Showing the first {{ count($rows) }} of {{ $rowCount }} bills - use the Excel or XML download for the full list.
+            The totals below cover all {{ $rowCount }} bills.
+        </div>
+    @endif
 
     <table class="items-table s5-table">
         <thead>

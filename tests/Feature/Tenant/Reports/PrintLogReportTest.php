@@ -1,5 +1,6 @@
 <?php
 
+use App\Exports\PrintLogExport;
 use App\Models\Customer;
 use App\Models\Item;
 use App\Models\PrintLog;
@@ -8,6 +9,7 @@ use App\Models\Tenant;
 use App\Models\User;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Maatwebsite\Excel\Facades\Excel;
 
 uses(RefreshDatabase::class);
 
@@ -297,6 +299,133 @@ test('a non-admin cannot open the print log report', function () {
     $this->post("http://{$domain}/login", ['email' => 'clerk@example.com', 'password' => 'password']);
 
     $this->get("http://{$domain}/reports/print-log")->assertForbidden();
+
+    $tenant->delete();
+});
+
+/**
+ * Two prints of one item on different days, for the order/export tests
+ * (ird.md T-D3). Call inside $tenant->run().
+ */
+function seedPrintLogOrderRows(): int
+{
+    $user = User::factory()->create(['name' => 'Hari Thapa']);
+    $item = Item::factory()->create();
+
+    PrintLog::query()->create([
+        'printable_type' => Item::class, 'printable_id' => $item->id, 'copy_number' => 1,
+        'printed_by' => $user->id, 'printed_at' => '2026-06-01 10:00:00', 'method' => 'pdf',
+    ]);
+    PrintLog::query()->create([
+        'printable_type' => Item::class, 'printable_id' => $item->id, 'copy_number' => 2,
+        'printed_by' => $user->id, 'printed_at' => '2026-06-03 09:15:00', 'method' => 'pos',
+    ]);
+
+    return $item->id;
+}
+
+test('the print log report can be read oldest first', function () {
+    $domain = 'print-log-order.tenant-test';
+    $tenant = provisionPrintLogTestTenant($domain);
+    $tenant->run(fn () => seedPrintLogOrderRows());
+
+    loginAsPrintLogAdmin($domain);
+
+    $this->get("http://{$domain}/reports/print-log?order=asc")
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->where('filters.order', 'asc')
+            ->where('logs.data.0.copy_number', 1)
+            ->where('logs.data.1.copy_number', 2)
+            ->where('logs.data.1.method', 'pos'));
+
+    // Anything but "asc" falls back to newest first.
+    $this->get("http://{$domain}/reports/print-log?order=sideways")
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->where('filters.order', 'desc')
+            ->where('logs.data.0.copy_number', 2));
+
+    $tenant->delete();
+});
+
+test('the print log Excel download carries the page columns', function () {
+    $domain = 'print-log-excel.tenant-test';
+    $tenant = provisionPrintLogTestTenant($domain);
+    $tenant->run(fn () => seedPrintLogOrderRows());
+
+    $tenant->run(fn () => User::factory()->create(['email' => 'owner@example.com', 'password' => 'password']));
+    $this->post("http://{$domain}/login", ['email' => 'owner@example.com', 'password' => 'password']);
+
+    Excel::fake();
+
+    $this->get("http://{$domain}/reports/print-log/export?order=asc")->assertOk();
+
+    Excel::assertDownloaded('print-log.xlsx', fn (PrintLogExport $export) => $export->headings() === ['Printed (BS)', 'Printed (AD)', 'Document', 'Number', 'Copy', 'Printed by', 'Method']);
+
+    expect(PrintLogExport::copyLabel(1))->toBe('Original')
+        ->and(PrintLogExport::copyLabel(3))->toBe('Copy of Original - 2');
+
+    $tenant->delete();
+});
+
+test('the print log PDF streams in either order', function () {
+    $domain = 'print-log-pdf.tenant-test';
+    $tenant = provisionPrintLogTestTenant($domain);
+    $tenant->run(fn () => seedPrintLogOrderRows());
+
+    $tenant->run(fn () => User::factory()->create(['email' => 'owner@example.com', 'password' => 'password']));
+    $this->post("http://{$domain}/login", ['email' => 'owner@example.com', 'password' => 'password']);
+
+    foreach (['asc', 'desc'] as $order) {
+        $response = $this->get("http://{$domain}/reports/print-log/pdf?order={$order}")->assertOk();
+
+        expect($response->headers->get('Content-Type'))->toContain('application/pdf');
+    }
+
+    $tenant->delete();
+});
+
+test('print log downloads need activity_log.export on top of print_log.view', function () {
+    $domain = 'print-log-export-gate.tenant-test';
+    $tenant = provisionPrintLogTestTenant($domain);
+
+    $tenant->run(function () {
+        seedPrintLogOrderRows();
+        userWithPermissions(['print_log.view'])->update(['email' => 'viewer@example.com', 'password' => 'password']);
+    });
+
+    $this->post("http://{$domain}/login", ['email' => 'viewer@example.com', 'password' => 'password']);
+
+    $this->get("http://{$domain}/reports/print-log")->assertOk();
+    $this->get("http://{$domain}/reports/print-log/export")->assertForbidden();
+    $this->get("http://{$domain}/reports/print-log/pdf")->assertForbidden();
+
+    $tenant->delete();
+});
+
+test('a malformed or reversed date or a malformed document type is a 422, on the page and on both downloads', function () {
+    $domain = 'print-log-validation.tenant-test';
+    $tenant = provisionPrintLogTestTenant($domain);
+
+    $tenant->run(fn () => User::factory()->create(['email' => 'owner@example.com', 'password' => 'password']));
+    $this->post("http://{$domain}/login", ['email' => 'owner@example.com', 'password' => 'password']);
+
+    foreach (['', '/export', '/pdf'] as $suffix) {
+        $base = "http://{$domain}/reports/print-log{$suffix}";
+
+        $this->get("{$base}?from=2026-13-01")->assertSessionHasErrors('from');
+        $this->get("{$base}?from=01/06/2026")->assertSessionHasErrors('from');
+        $this->get("{$base}?from=2026-06-30&to=2026-06-01")->assertSessionHasErrors('to');
+        $this->get("{$base}?printable_type=".urlencode("App\\Models\\Item' OR 1=1"))->assertSessionHasErrors('printable_type');
+        $this->get("{$base}?printable_type=".str_repeat('A', 256))->assertSessionHasErrors('printable_type');
+        $this->getJson("{$base}?to=not-a-date")->assertUnprocessable()->assertJsonValidationErrors('to');
+    }
+
+    // An open-ended range and a well-formed class name are still fine.
+    $this->get("http://{$domain}/reports/print-log?from=2026-06-01")->assertOk();
+    $this->get("http://{$domain}/reports/print-log?to=2026-06-30")->assertOk();
+    $this->get("http://{$domain}/reports/print-log?printable_type=".urlencode(Item::class))->assertOk();
 
     $tenant->delete();
 });

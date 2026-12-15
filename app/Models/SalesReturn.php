@@ -27,6 +27,7 @@ use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -273,6 +274,38 @@ class SalesReturn extends Model
     }
 
     /**
+     * Every recorded print of this credit note (original and copies). Only a
+     * posted or cancelled note is ever logged: a pending or rejected request
+     * prints as a request and never burns the note's "Original".
+     *
+     * @return MorphMany<PrintLog, $this>
+     */
+    public function printLogs(): MorphMany
+    {
+        return $this->morphMany(PrintLog::class, 'printable');
+    }
+
+    /**
+     * Whether this credit note has been issued to the customer: printed at
+     * least once (a PrintLog row exists), or reported to the IRD's CBMS (its
+     * log is 'sent') - the same two tests Sale::isFinalized() applies to a
+     * bill. Always reads the tables, so a locked re-read (cancel()) sees the
+     * current state.
+     */
+    public function isFinalized(): bool
+    {
+        $printed = PrintLog::query()
+            ->where('printable_type', $this->getMorphClass())
+            ->where('printable_id', $this->getKey())
+            ->exists();
+
+        return $printed || CbmsInvoiceLog::query()
+            ->where('sales_return_id', $this->getKey())
+            ->where('status', CbmsInvoiceLog::STATUS_SENT)
+            ->exists();
+    }
+
+    /**
      * What this document is called on screen and on paper. Only a return
      * that actually posted is a credit note with a number; a pending or
      * rejected request is neither (C7), which is why nothing may fall back
@@ -456,6 +489,10 @@ class SalesReturn extends Model
                 ? static::postCreditNote($sale, $prepared, $date, $data['reason'] ?? null, $actor, $placement->branchId, static::inventoryReturnLines($prepared['lines'], $costs), $projectId)
                 : null;
 
+            if ($voucher !== null) {
+                static::assertNotBeforeLatestCreditNote($voucher);
+            }
+
             $salesReturn = static::create([
                 'sale_id' => $sale->id,
                 'journal_voucher_id' => $voucher?->id,
@@ -625,6 +662,9 @@ class SalesReturn extends Model
                 lineNarration: fn (JournalVoucher $voucher): string => SettlementNarration::line(static::creditNoteNumberFor($voucher), null),
             );
 
+            // A no-op today (refused above in IRD mode), as for CBMS below.
+            static::assertNotBeforeLatestCreditNote($voucher);
+
             $salesReturn = static::create([
                 'sale_id' => null,
                 'customer_id' => $customer->id,
@@ -783,10 +823,76 @@ class SalesReturn extends Model
      */
     private static function validatedUnlinkedDate(string $date, User $actor): string
     {
-        $date = substr(trim($date), 0, 10);
+        $date = static::normalisedDate($date);
         ClosedFiscalYearGuard::assertDateInOpenYear($date, $actor);
 
         return $date;
+    }
+
+    /**
+     * A return date as zero-padded Y-m-d, so it can be compared as a string
+     * and stored as-is. Accepts a bare date ("2026-06-05", also unpadded
+     * "2026-6-5") or one with a time part after a space or "T" (a date cast
+     * serialised as "2026-06-05 00:00:00"), which is dropped. Anything else,
+     * or an impossible calendar date such as 2026-02-30, is refused.
+     *
+     * @throws InvalidArgumentException
+     */
+    private static function normalisedDate(string $date): string
+    {
+        $datePart = preg_split('/[\sT]/', trim($date), 2)[0] ?? '';
+
+        if (preg_match('/^(\d{4})-(\d{1,2})-(\d{1,2})$/', $datePart, $parts) !== 1
+            || ! checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) {
+            throw new InvalidArgumentException('The return date is not a valid date.');
+        }
+
+        return sprintf('%04d-%02d-%02d', (int) $parts[1], (int) $parts[2], (int) $parts[3]);
+    }
+
+    /**
+     * IRD e-billing (ird.md section 5): credit notes are issued in date
+     * order within their series, so with the mode on a note may not be dated
+     * earlier than the latest credit note already issued in the same fiscal
+     * year and number series. Every credit note that ever took a number
+     * counts, including one cancelled since: its number and date are still
+     * on record. A note dated the same day as the latest one is fine.
+     *
+     * Run straight after $voucher (this note's SaleReturn voucher) is posted,
+     * inside the same transaction. JournalVoucher::post() holds the fiscal
+     * year row lock until commit, and every credit note posting in the year
+     * takes that lock first, so no other note can be numbered in between;
+     * the read is a locking read so MySQL returns the latest committed rows
+     * rather than this transaction's older snapshot. Throwing here rolls the
+     * voucher and its number back with everything else. With the mode off
+     * this is a no-op.
+     *
+     * @throws InvalidArgumentException
+     */
+    private static function assertNotBeforeLatestCreditNote(JournalVoucher $voucher): void
+    {
+        if (! CompanySetting::irdModeEnabled()) {
+            return;
+        }
+
+        $latest = DB::table('journal_vouchers')
+            ->where('fiscal_year_id', $voucher->fiscal_year_id)
+            ->where('voucher_type', VoucherType::SaleReturn->value)
+            ->where('series_branch_id', $voucher->series_branch_id)
+            ->where('id', '!=', $voucher->id)
+            ->lockForUpdate()
+            ->max('date');
+
+        if ($latest === null) {
+            return;
+        }
+
+        $latestDate = substr((string) $latest, 0, 10);
+        $date = $voucher->date->format('Y-m-d');
+
+        if ($date < $latestDate) {
+            throw new InvalidArgumentException("Under IRD e-billing rules credit notes must be issued in date order: the latest credit note in this fiscal year is dated {$latestDate}, so this one cannot be dated earlier.");
+        }
     }
 
     /**
@@ -889,6 +995,10 @@ class SalesReturn extends Model
             // Posted into the branch stored at request time, whoever
             // approves: approval never moves a return to another branch.
             $voucher = static::postCreditNote($sale, $prepared, $date, $salesReturn->reason, $actor, $salesReturn->branch_id, static::inventoryReturnLines($movementLines, $costs), static::projectIdOrNull($salesReturn->project_id), allowInactiveProject: true);
+
+            // Checked at approval, when the note takes its number: a request
+            // raised earlier may by now be older than a note issued since.
+            static::assertNotBeforeLatestCreditNote($voucher);
 
             $salesReturn->update([
                 'journal_voucher_id' => $voucher->id,
@@ -1026,12 +1136,16 @@ class SalesReturn extends Model
     }
 
     /**
-     * IRD e-billing guard for cancel() (ird.md section 5): with the mode on,
-     * a credit note the correction flow issued (`credit_note_kind` set) is
-     * never cancelled - cancelling it would revive the original invoice and,
-     * for a correction, count its revenue twice alongside the replacement -
-     * and neither is any credit note against an invoice that has already
-     * been issued (Sale::isFinalized()). With the mode off both are
+     * IRD e-billing guard for cancel() (ird.md section 5): a credit note the
+     * correction flow issued (`credit_note_kind` set, only ever by
+     * SalesCorrectionService) is never cancelled, whatever the IRD-mode flag
+     * says now - cancelling it would revive the original invoice and, for a
+     * correction, count its revenue twice alongside the replacement, and
+     * switching the mode off afterwards must not reopen that (ird.md 16.16
+     * known gaps). With the mode on, neither is a credit note that has itself
+     * been issued (isFinalized(): printed, or reported to the IRD's CBMS), nor
+     * any credit note against an invoice that has already been issued
+     * (Sale::isFinalized()); with it off, an ordinary credit note is
      * cancellable as before.
      *
      * The linked sale is read outside the branch access scope, as the rest
@@ -1041,12 +1155,16 @@ class SalesReturn extends Model
      */
     private static function assertCancellableUnderIrd(self $salesReturn): void
     {
+        if ($salesReturn->credit_note_kind !== null) {
+            throw new InvalidArgumentException('This credit note was issued to correct or cancel an invoice under IRD e-billing rules and cannot be cancelled.');
+        }
+
         if (! CompanySetting::irdModeEnabled()) {
             return;
         }
 
-        if ($salesReturn->credit_note_kind !== null) {
-            throw new InvalidArgumentException('This credit note was issued to correct or cancel an invoice under IRD e-billing rules and cannot be cancelled.');
+        if ($salesReturn->isFinalized()) {
+            throw new InvalidArgumentException('This credit note has been printed or reported to the IRD, so it cannot be cancelled under IRD e-billing rules.');
         }
 
         if ($salesReturn->sale_id === null) {
@@ -2218,10 +2336,14 @@ class SalesReturn extends Model
      * year that is open (or deliberately reopened for correction, which the
      * guard gates on admin + reason). A credit note dated before its own
      * invoice is not a thing the VAT book can represent.
+     *
+     * The date is normalised to zero-padded Y-m-d first (normalisedDate()),
+     * so the string comparison against the sale date is a true date
+     * comparison even for an input like "2026-6-5".
      */
     private static function validatedDate(string $date, Sale $sale, User $actor): string
     {
-        $date = substr(trim($date), 0, 10);
+        $date = static::normalisedDate($date);
         $saleDate = $sale->date->format('Y-m-d');
 
         if ($date < $saleDate) {

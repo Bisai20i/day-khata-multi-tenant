@@ -114,5 +114,6 @@ Route::middleware([
         require base_path('routes/tenant-fiscal-year-archive.php');
         require base_path('routes/tenant-agents.php');
         require base_path('routes/tenant-settings.php');
+        require base_path('routes/tenant-help.php');
     });
 });

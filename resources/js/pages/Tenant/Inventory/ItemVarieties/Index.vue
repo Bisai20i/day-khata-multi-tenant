@@ -104,7 +104,9 @@ function submit() {
 
 async function destroy(variety) {
     if (!(await confirm({ message: `Delete variety "${variety.name}"? Existing records that use it keep their history. This cannot be undone.`, tone: 'danger', confirmLabel: 'Delete variety' }))) return;
-    router.delete(`/item-varieties/${variety.id}`);
+    router.delete(`/item-varieties/${variety.id}`, {
+        onError: (errors) => toast({ message: errors.variety ?? Object.values(errors)[0] ?? 'Could not delete the variety.', variant: 'danger' }),
+    });
 }
 
 const columns = [

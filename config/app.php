@@ -55,6 +55,19 @@ return [
     'url' => env('APP_URL', 'http://localhost'),
 
     /*
+    | Redirect HTTP to HTTPS and generate https:// URLs (IRD #20). Opt-in; set
+    | TRUSTED_PROXIES first when running behind a proxy or it redirect-loops.
+    */
+    'force_https' => (bool) env('FORCE_HTTPS_REDIRECT', false),
+
+    /*
+    | Reverse proxies whose X-Forwarded-* headers are trusted: "*" or a
+    | comma-separated list of IPs/CIDRs. Empty trusts none. Read here (not in
+    | bootstrap/app.php) so it survives `config:cache`.
+    */
+    'trusted_proxies' => env('TRUSTED_PROXIES'),
+
+    /*
     |--------------------------------------------------------------------------
     | Application Timezone
     |--------------------------------------------------------------------------

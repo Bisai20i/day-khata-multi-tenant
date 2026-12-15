@@ -23,8 +23,9 @@ use LogicException;
  *   must never delete issued rows must not use those either.
  * - deleteQuietly() and Model::withoutEvents() also skip it.
  *
- * Used by Sale, SaleLine, SalesReturn and the master records that issued
- * documents reference (Item, ItemUnit, Customer, Supplier, Agent, Store).
+ * Used by Sale, SaleLine, SalesReturn, SaleReturnLine and the master records
+ * that issued documents reference (Item, ItemUnit, Customer, Supplier, Agent,
+ * Store, Brand, ItemCategory, ItemSubcategory, ItemVariety).
  */
 trait GuardsAgainstDeletion
 {

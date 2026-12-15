@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Listeners\LogAuthActivity;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -36,6 +37,14 @@ class ActivityLog extends Model
      * default is only a fallback for a raw insert that omits it.
      */
     const UPDATED_AT = null;
+
+    /**
+     * `source` of a row written over HTTP while a platform admin is signed in
+     * as a tenant user through impersonation (ird.md 16.10 T-N5(b)). The
+     * row's user_id/user_name stay the impersonated user, as before; this
+     * label says a platform admin was really at the keyboard.
+     */
+    public const SOURCE_IMPERSONATION = 'http:impersonation';
 
     protected static function booted(): void
     {
@@ -130,7 +139,7 @@ class ActivityLog extends Model
                 }
 
                 if (blank($this->source)) {
-                    $this->source = 'http';
+                    $this->source = $this->isImpersonatedSession() ? self::SOURCE_IMPERSONATION : 'http';
                 }
             } elseif (blank($this->source)) {
                 $command = $_SERVER['argv'][1] ?? 'unknown';
@@ -143,6 +152,17 @@ class ActivityLog extends Model
         if (blank($this->user_name) && $this->user_id !== null) {
             $this->user_name = $this->actorName((int) $this->user_id);
         }
+    }
+
+    /**
+     * Whether the current request belongs to a platform-admin impersonation
+     * session (the flag LogAuthActivity sets on the signed impersonation
+     * sign-in and clears on any ordinary sign-in).
+     */
+    private function isImpersonatedSession(): bool
+    {
+        return request()->hasSession()
+            && request()->session()->get(LogAuthActivity::IMPERSONATED_SESSION_KEY) === true;
     }
 
     /**

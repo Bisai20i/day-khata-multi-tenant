@@ -25,8 +25,11 @@ use Maatwebsite\Excel\Facades\Excel;
  *
  * Every action goes through Schedule5Report::build() with the same validated
  * filters, so the four outputs can never disagree. Rows are never paginated
- * or dropped: cancelled and replaced bills stay listed, flagged inactive
- * (rule 6(ज)), exactly as the sibling VAT books pass every row to the page.
+ * or dropped on the page, Excel or XML: cancelled and replaced bills stay
+ * listed, flagged inactive (rule 6(ज)), exactly as the sibling VAT books pass
+ * every row to the page. Only the PDF lists at most PDF_ROW_CAP rows
+ * (Dompdf's memory and time grow with every table row); its totals are still
+ * those of the full set and the sheet points at the Excel/XML downloads.
  *
  * Authorisation is route middleware (`can:tax_reports.view`, plus
  * `can:tax_reports.export` on the downloads); branch visibility is
@@ -34,6 +37,12 @@ use Maatwebsite\Excel\Facades\Excel;
  */
 class Schedule5Controller extends Controller
 {
+    /**
+     * Same cap as the Print Log, Activity Log and Cancelled Documents PDFs.
+     * Read through `static::` so a test can bind a subclass with a smaller cap.
+     */
+    public const PDF_ROW_CAP = 1000;
+
     public function __construct(private readonly Schedule5Report $schedule5) {}
 
     public function index(Request $request): Response
@@ -77,7 +86,9 @@ class Schedule5Controller extends Controller
         $title = 'Schedule 5 - Master Bill';
 
         $pdf = Pdf::loadView('pdf.schedule5', [
-            'report' => $report,
+            // Only the listed rows are capped; `totals` were summed over every row by build().
+            'report' => ['rows' => array_slice($report['rows'], 0, static::PDF_ROW_CAP)] + $report,
+            'rowCount' => count($report['rows']),
             'filters' => $filters,
             'company' => CompanySetting::current(),
             'generatedAt' => $generatedAt,

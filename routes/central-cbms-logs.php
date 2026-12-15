@@ -22,6 +22,6 @@ use Illuminate\Support\Facades\Route;
 Route::middleware('auth:platform')->prefix('tenants/{tenant}/cbms-logs')->name('central.tenants.cbms-logs.')->group(function () {
     Route::get('/', [CbmsLogController::class, 'index'])->name('index');
     Route::get('/{log}', [CbmsLogController::class, 'show'])->where('log', '[0-9]{1,18}')->name('show');
-    Route::post('/{log}/retry', [CbmsLogController::class, 'retry'])->where('log', '[0-9]{1,18}')->name('retry');
-    Route::post('/{log}/mark-sent', [CbmsLogController::class, 'markSent'])->where('log', '[0-9]{1,18}')->name('mark-sent');
+    Route::post('/{log}/retry', [CbmsLogController::class, 'retry'])->where('log', '[0-9]{1,18}')->middleware('can:platform-owner')->name('retry');
+    Route::post('/{log}/mark-sent', [CbmsLogController::class, 'markSent'])->where('log', '[0-9]{1,18}')->middleware('can:platform-owner')->name('mark-sent');
 });

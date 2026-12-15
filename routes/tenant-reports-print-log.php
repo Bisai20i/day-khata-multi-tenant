@@ -28,4 +28,6 @@ use Illuminate\Support\Facades\Route;
 
 Route::name('tenant.reports.')->prefix('reports')->middleware('can:print_log.view')->group(function () {
     Route::get('/print-log', [PrintLogReportController::class, 'index'])->name('print-log');
+    Route::get('/print-log/export', [PrintLogReportController::class, 'export'])->middleware('can:activity_log.export')->name('print-log.export');
+    Route::get('/print-log/pdf', [PrintLogReportController::class, 'pdf'])->middleware('can:activity_log.export')->name('print-log.pdf');
 });

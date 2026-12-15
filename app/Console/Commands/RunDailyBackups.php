@@ -4,9 +4,13 @@ namespace App\Console\Commands;
 
 use App\Enums\TenantStatus;
 use App\Http\Controllers\Tenant\Admin\BackupController;
+use App\Models\PlatformAdmin;
+use App\Models\PlatformAdminActivityLog;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Notifications\TenantBackupsFailed;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Notification;
 use RuntimeException;
 use Throwable;
 
@@ -37,7 +41,8 @@ class RunDailyBackups extends Command
 
     public function handle(): int
     {
-        $failures = 0;
+        /** @var array<string, string> $failures */
+        $failures = [];
 
         Tenant::query()
             ->where('status', TenantStatus::Active)
@@ -49,12 +54,41 @@ class RunDailyBackups extends Command
                     // run() does not end tenancy when its callback throws.
                     tenancy()->end();
                     report($e);
-                    $failures++;
+                    $failures[(string) $tenant->getTenantKey()] = $e->getMessage();
+                    PlatformAdminActivityLog::record('backup.failed', $tenant, ['error' => $e->getMessage()]);
                     $this->error("Tenant {$tenant->getTenantKey()}: automatic backup failed - {$e->getMessage()}");
                 }
             });
 
-        return $failures === 0 ? self::SUCCESS : self::FAILURE;
+        if ($failures === []) {
+            return self::SUCCESS;
+        }
+
+        $this->alertPlatformAdmins($failures);
+
+        return self::FAILURE;
+    }
+
+    /**
+     * Mails every active platform admin. A mail failure must not mask the
+     * backup failure itself, so it is reported and swallowed.
+     *
+     * @param  array<string, string>  $failures
+     */
+    private function alertPlatformAdmins(array $failures): void
+    {
+        $emails = PlatformAdmin::query()->where('is_active', true)->pluck('email')->all();
+
+        if ($emails === []) {
+            return;
+        }
+
+        try {
+            Notification::route('mail', $emails)->notify(new TenantBackupsFailed($failures));
+        } catch (Throwable $e) {
+            report($e);
+            $this->error("Could not alert platform admins - {$e->getMessage()}");
+        }
     }
 
     /**

@@ -145,8 +145,13 @@ export function usePosCheckout({
                 resetForNextSale();
 
                 // The print view is GET /sales/{sale}/print (sales.print): never
-                // open a tab that would 403.
-                if (action === 'print' && created?.print_url && can('sales.print')) window.open(created.print_url, '_blank');
+                // open a tab that would 403. `via=pos` tags the print-log row
+                // as a till print (PrintLog.method 'pos') instead of 'pdf'.
+                if (action === 'print' && created?.print_url && can('sales.print')) {
+                    const printUrl = new URL(created.print_url, window.location.origin);
+                    printUrl.searchParams.set('via', 'pos');
+                    window.open(printUrl.toString(), '_blank');
+                }
 
                 router.visit('/pos', { onSuccess: applyPendingReceipt });
             },

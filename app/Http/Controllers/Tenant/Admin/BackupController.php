@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers\Tenant\Admin;
 
+use App\Console\Commands\PruneBackups;
 use App\Http\Controllers\Controller;
+use App\Models\ActivityLog;
 use App\Models\Backup;
 use App\Models\User;
 use Illuminate\Contracts\Filesystem\Filesystem;
@@ -77,13 +79,74 @@ class BackupController extends Controller
         return $disk->download($path, $backup->filename);
     }
 
+    /**
+     * A completed backup is business-record evidence: it may only be deleted
+     * once it is older than the retention floor (the same window
+     * backups:prune uses, never below PruneBackups::MINIMUM_RETENTION_DAYS).
+     * A failed/incomplete one (status other than 'completed', no usable file)
+     * may be deleted at any time. A refusal is an error on 'backup', which the
+     * Backups page already toasts.
+     *
+     * Every delete is audited (who, filename, backup date) in the same
+     * transaction as the row delete; the file goes only after that commits,
+     * so a failure leaves at worst an orphan file, never a deleted backup
+     * with no audit row.
+     */
     public function destroy(int $backup): RedirectResponse
     {
         $backup = Backup::findOrFail($backup);
-        Storage::disk($backup->disk)->delete($this->storagePath($backup->filename));
-        $backup->delete();
+        $retentionDays = $this->retentionDays();
+
+        if ($backup->status === 'completed' && ! $this->isPastRetention($backup, $retentionDays)) {
+            $takenOn = $backup->created_at?->toDateString() ?? 'an unknown date';
+            $keepUntil = $backup->created_at?->copy()->addDays($retentionDays)->toDateString();
+
+            return redirect()->route('tenant.backups.index')->withErrors([
+                'backup' => "Backup {$backup->filename} (taken {$takenOn}) must be kept for at least {$retentionDays} days under the retention policy"
+                    .($keepUntil !== null ? ", until {$keepUntil}" : '')
+                    .'. Only failed backups or backups older than that can be deleted.',
+            ]);
+        }
+
+        $path = $this->storagePath($backup->filename);
+
+        DB::transaction(function () use ($backup): void {
+            ActivityLog::record(
+                'backup.deleted',
+                $backup,
+                "Backup {$backup->filename} (taken ".($backup->created_at?->toDateTimeString() ?? 'unknown').", status {$backup->status}) deleted.",
+                oldValues: [
+                    'filename' => $backup->filename,
+                    'status' => $backup->status,
+                    'size_bytes' => $backup->size_bytes,
+                    'created_at' => $backup->created_at?->toDateTimeString(),
+                    'created_by' => $backup->created_by,
+                ],
+            );
+
+            $backup->delete();
+        });
+
+        Storage::disk($backup->disk)->delete($path);
 
         return redirect()->route('tenant.backups.index')->with('status', 'Backup deleted.');
+    }
+
+    /**
+     * config('backup.retention_days'), never below the 365-day floor.
+     */
+    private function retentionDays(): int
+    {
+        return max(PruneBackups::MINIMUM_RETENTION_DAYS, (int) config('backup.retention_days', 2555));
+    }
+
+    /**
+     * Strictly older than the window, matching backups:prune's
+     * created_at < now() - days. A row without created_at is never past it.
+     */
+    private function isPastRetention(Backup $backup, int $retentionDays): bool
+    {
+        return $backup->created_at !== null && $backup->created_at->lt(now()->subDays($retentionDays));
     }
 
     /**
@@ -163,7 +226,7 @@ class BackupController extends Controller
 
         $result = Process::env(['MYSQL_PWD' => $config['password'] ?? ''])
             ->run([
-                env('MYSQLDUMP_PATH', 'mysqldump'),
+                config('backup.mysqldump_path'),
                 '--host='.($config['host'] ?? '127.0.0.1'),
                 '--port='.($config['port'] ?? '3306'),
                 '--user='.($config['username'] ?? ''),

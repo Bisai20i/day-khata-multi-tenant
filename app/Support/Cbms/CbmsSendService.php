@@ -36,7 +36,10 @@ use Throwable;
  *    first (bills before billreturns when no type is given). Returns
  *    array{sent, failed, needs_review, skipped, deferred, total}; 'deferred'
  *    counts rows left 'pending' (waiting for their bill, CBMS switched off)
- *    or claimed by another worker.
+ *    or claimed by another worker. After MAX_CONSECUTIVE_UNREACHABLE sends
+ *    in a row end unreachable the run stops (logged as a warning); the rows
+ *    not reached stay 'pending', untouched and uncounted, for the next run.
+ *    Attempt counting is unchanged: only the rows actually sent count one.
  *  - recoverStaleClaims(int $minutes = 30): int - 'syncing' rows claimed
  *    more than $minutes ago become 'failed' with STALE_CLAIM_MARKER. They are
  *    never auto-resent: the lost attempt may have reached IRD.
@@ -110,6 +113,13 @@ class CbmsSendService
 
     public const DEFAULT_MAX_ATTEMPTS = 5;
 
+    /**
+     * sendPending() stops after this many sends in a row end unreachable:
+     * with IRD down each one waits for the full client timeout, which would
+     * otherwise stall the run (and every tenant after this one).
+     */
+    public const MAX_CONSECUTIVE_UNREACHABLE = 3;
+
     private const MAX_MESSAGE_LENGTH = 1000;
 
     private const MAX_EXCERPT_LENGTH = 200;
@@ -156,9 +166,10 @@ class CbmsSendService
         // updated_at first: a credit note waiting for its original bill is
         // released back to pending every run (which touches updated_at), so it
         // rotates to the back instead of starving newer, sendable rows.
-        $ids = $query->orderBy('updated_at')->orderBy('id')->limit(max(0, $limit))->pluck('id');
+        $ids = $query->orderBy('updated_at')->orderBy('id')->limit(max(0, $limit))->pluck('id')->values();
+        $consecutiveUnreachable = 0;
 
-        foreach ($ids as $id) {
+        foreach ($ids as $index => $id) {
             $log = $this->sendLog((int) $id);
 
             $key = match ($log?->status) {
@@ -171,9 +182,36 @@ class CbmsSendService
 
             $counts[$key]++;
             $counts['total']++;
+
+            $consecutiveUnreachable = $log !== null && $this->endedUnreachable($log) ? $consecutiveUnreachable + 1 : 0;
+
+            if ($consecutiveUnreachable >= self::MAX_CONSECUTIVE_UNREACHABLE) {
+                $remaining = $ids->count() - $index - 1;
+
+                if ($remaining > 0) {
+                    Log::warning('IRD CBMS unreachable for several sends in a row; stopping this run for the tenant. The remaining logs stay pending for the next run.', [
+                        'tenant_id' => tenant()?->getTenantKey(),
+                        'consecutive_unreachable' => $consecutiveUnreachable,
+                        'remaining_pending' => $remaining,
+                    ]);
+                }
+
+                break;
+            }
         }
 
         return $counts;
+    }
+
+    /**
+     * Whether this send ended as a transport failure (CbmsResult
+     * unreachable): the same positive match requeueRetryable() uses.
+     */
+    private function endedUnreachable(CbmsInvoiceLog $log): bool
+    {
+        return $log->status === CbmsInvoiceLog::STATUS_FAILED
+            && $log->last_response_code === null
+            && str_starts_with((string) $log->error_message, self::UNREACHABLE_MARKER);
     }
 
     /**
@@ -474,9 +512,14 @@ class CbmsSendService
         }
 
         if ($result->needsReview()) {
-            $message = $isReturn
-                ? 'IRD cannot find the referenced bill '.($snapshot['ref_invoice_number'] ?? '').$code.'; check that the original bill reached IRD before retrying.'
-                : 'IRD says this bill number was already reported'.$code.'; check the IRD portal before retrying.';
+            // On /billreturn only 105 means "referenced bill not found"; 101 is
+            // a conflict whose meaning differs between endpoints, so it gets a
+            // neutral message that never claims the bill is missing.
+            $message = match (true) {
+                ! $isReturn => 'IRD says this bill number was already reported'.$code.'; check the IRD portal before retrying.',
+                $result->code === 105 => 'IRD cannot find the referenced bill '.($snapshot['ref_invoice_number'] ?? '').$code.'; check that the original bill reached IRD before retrying.',
+                default => 'IRD reported a conflict'.$code.'; verify on the IRD portal whether the credit note already exists before marking it as sent.',
+            };
 
             return [CbmsInvoiceLog::STATUS_NEEDS_REVIEW, $message];
         }

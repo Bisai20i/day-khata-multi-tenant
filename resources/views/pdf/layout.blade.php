@@ -312,9 +312,11 @@
                 </div>
                 {{-- Only the first print is the original; every reprint has to
                      say so on the face of the document. --}}
-                <div class="copy-stamp{{ $printCopyNumber > 1 ? ' is-copy' : '' }}">
-                    {{ $printCopyNumber > 1 ? 'Copy of Original - '.($printCopyNumber - 1) : 'Original' }}
-                </div>
+                @unless($hideCopyStamp ?? false)
+                    <div class="copy-stamp{{ $printCopyNumber > 1 ? ' is-copy' : '' }}">
+                        {{ $printCopyNumber > 1 ? 'Copy of Original - '.($printCopyNumber - 1) : 'Original' }}
+                    </div>
+                @endunless
             </td>
         </tr>
     </table>

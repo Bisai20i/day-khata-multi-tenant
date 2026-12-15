@@ -85,7 +85,9 @@ function onCategoryCreated(name) {
 
 async function destroy(subcategory) {
     if (!(await confirm({ message: `Delete subcategory "${subcategory.name}"? Items in it will become uncategorised. This cannot be undone.`, tone: 'danger', confirmLabel: 'Delete subcategory' }))) return;
-    router.delete(`/item-subcategories/${subcategory.id}`);
+    router.delete(`/item-subcategories/${subcategory.id}`, {
+        onError: (errors) => toast({ message: errors.subcategory ?? Object.values(errors)[0] ?? 'Could not delete the subcategory.', variant: 'danger' }),
+    });
 }
 
 const columns = [

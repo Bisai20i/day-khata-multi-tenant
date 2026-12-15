@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Casts\Decimal;
 use App\Models\Concerns\GuardsAgainstDeletion;
 use App\Models\Concerns\HasLedgerAccount;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -71,7 +72,7 @@ class Agent extends Model
     protected function casts(): array
     {
         return [
-            'commission_rate' => 'decimal:2',
+            'commission_rate' => Decimal::class.':2',
             'is_active' => 'boolean',
         ];
     }

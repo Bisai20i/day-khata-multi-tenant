@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\ForceHttps;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\SecurityHeaders;
 use App\Http\Middleware\SetBranchContext;
@@ -18,6 +19,12 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // Trusted proxies (config 'app.trusted_proxies') are applied in
+        // AppServiceProvider, because config is not loaded yet at this point.
+        $middleware->web(prepend: [
+            ForceHttps::class,
+        ]);
+
         $middleware->web(append: [
             SetBranchContext::class,
             HandleInertiaRequests::class,

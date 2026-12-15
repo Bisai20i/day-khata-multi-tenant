@@ -7,9 +7,12 @@ use App\Models\ItemCategory;
 use App\Models\ItemSubcategory;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use LogicException;
 
 class ItemSubcategoryController extends Controller
 {
@@ -44,7 +47,23 @@ class ItemSubcategoryController extends Controller
 
     public function destroy(ItemSubcategory $itemSubcategory): RedirectResponse
     {
-        $itemSubcategory->delete();
+        // A subcategory still in use is refused (IRD 6(kha)/6(ta), ird.md 16.10 T-N4
+        // item 6). Checked under a row lock; the model's GuardsAgainstDeletion
+        // hook is the backstop. Both surface as a validation error the list
+        // page toasts.
+        DB::transaction(function () use ($itemSubcategory): void {
+            $locked = ItemSubcategory::query()->whereKey($itemSubcategory->getKey())->lockForUpdate()->firstOrFail();
+
+            if ($blocker = $locked->deletionBlocker()) {
+                throw ValidationException::withMessages(['subcategory' => $blocker]);
+            }
+
+            try {
+                $locked->delete();
+            } catch (LogicException $exception) {
+                throw ValidationException::withMessages(['subcategory' => $exception->getMessage()]);
+            }
+        });
 
         return redirect()->route('tenant.item-subcategories.index')->with('status', 'Subcategory deleted.');
     }

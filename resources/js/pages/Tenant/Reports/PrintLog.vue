@@ -10,6 +10,7 @@ import Select from '@/components/ui/Select.vue';
 import NepaliDateInput from '@/components/ui/NepaliDateInput.vue';
 import Badge from '@/components/ui/Badge.vue';
 import Label from '@/components/ui/Label.vue';
+import { usePermissions } from '@/composables/usePermissions';
 
 defineOptions({ layout: AppLayout });
 
@@ -26,11 +27,13 @@ const props = defineProps({
     documentTypes: { type: Array, default: () => [] },
     filters: {
         type: Object,
-        default: () => ({ from: null, to: null, printable_type: null, copies_only: false }),
+        default: () => ({ from: null, to: null, printable_type: null, copies_only: false, order: 'desc' }),
     },
 });
 
 useLayoutChrome('Print Log');
+
+const { can } = usePermissions();
 
 const documentTypeOptions = computed(() =>
     props.documentTypes.map((option) => ({ value: option.value, label: option.label })),
@@ -40,16 +43,36 @@ const from = ref(props.filters.from ?? '');
 const to = ref(props.filters.to ?? '');
 const printableType = ref(props.filters.printable_type ?? null);
 const copiesOnly = ref(Boolean(props.filters.copies_only));
+const order = ref(props.filters.order === 'asc' ? 'asc' : 'desc');
+const orderOptions = [
+    { value: 'desc', label: 'Newest first' },
+    { value: 'asc', label: 'Oldest first' },
+];
+
+function filterParams() {
+    return {
+        from: from.value || undefined,
+        to: to.value || undefined,
+        printable_type: printableType.value || undefined,
+        copies_only: copiesOnly.value ? 1 : undefined,
+        order: order.value === 'asc' ? 'asc' : undefined,
+    };
+}
+
+// Excel/PDF downloads use the applied filters plus the chosen order (ird.md T-D3).
+function downloadUrl(format) {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(filterParams())) {
+        if (value !== undefined) query.set(key, String(value));
+    }
+    const qs = query.toString();
+    return `/reports/print-log/${format}${qs ? `?${qs}` : ''}`;
+}
 
 function applyFilter() {
     router.get(
         window.location.pathname,
-        {
-            from: from.value || undefined,
-            to: to.value || undefined,
-            printable_type: printableType.value || undefined,
-            copies_only: copiesOnly.value ? 1 : undefined,
-        },
+        filterParams(),
         { preserveState: true, preserveScroll: true },
     );
 }
@@ -59,6 +82,7 @@ function clearFilter() {
     to.value = '';
     printableType.value = null;
     copiesOnly.value = false;
+    order.value = 'desc';
     router.get(window.location.pathname, {}, { preserveState: true, preserveScroll: true });
 }
 </script>
@@ -88,8 +112,14 @@ function clearFilter() {
                     <input v-model="copiesOnly" type="checkbox" class="h-3.5 w-3.5 accent-primary" />
                     Reprints only
                 </label>
+                <div class="min-w-[150px]">
+                    <Label class="mb-1">Order</Label>
+                    <Select v-model="order" :options="orderOptions" />
+                </div>
                 <Button variant="primary" tone="purple" @click="applyFilter">Generate report</Button>
                 <Button variant="secondary" tone="purple" @click="clearFilter">Reset</Button>
+                <a v-if="can('activity_log.export')" :href="downloadUrl('pdf')" target="_blank" rel="noopener"><Button variant="secondary" tone="purple">PDF</Button></a>
+                <a v-if="can('activity_log.export')" :href="downloadUrl('export')"><Button variant="secondary" tone="purple">Excel</Button></a>
             </div>
             <p v-if="from || to" class="mt-2 text-[12px] text-text-muted">
                 Showing report for {{ from || 'the beginning' }} to {{ to || 'today' }}

@@ -40,7 +40,12 @@ class LogAuthActivity
 
     private const REFUSED_REQUEST_ATTRIBUTE = 'auth_activity.refused_user_id';
 
-    private const IMPERSONATED_SESSION_KEY = 'auth_activity.impersonated';
+    /**
+     * Session flag set on a platform-admin impersonation sign-in. Public so
+     * ActivityLog::fillContext() can label every row written during that
+     * session (ird.md 16.10 T-N5(b)).
+     */
+    public const IMPERSONATED_SESSION_KEY = 'auth_activity.impersonated';
 
     public function handle(Login|Logout|Failed $event): void
     {

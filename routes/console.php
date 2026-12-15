@@ -4,6 +4,7 @@ use App\Console\Commands\AutoStartFiscalYear;
 use App\Console\Commands\Cbms\CbmsRetryFailed;
 use App\Console\Commands\Cbms\CbmsSendPending;
 use App\Console\Commands\Cbms\CbmsSyncNightly;
+use App\Console\Commands\PruneBackups;
 use App\Console\Commands\RunDailyBackups;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -16,6 +17,7 @@ Artisan::command('inspire', function () {
 Schedule::command(AutoStartFiscalYear::class)->daily();
 
 Schedule::command(RunDailyBackups::class)->dailyAt('20:00')->timezone('Asia/Kathmandu')->withoutOverlapping();
+Schedule::command(PruneBackups::class)->dailyAt('20:30')->timezone('Asia/Kathmandu')->withoutOverlapping();
 
 // IRD CBMS reporting (each command loops the tenants that enabled it). The
 // overlap mutex expires after 120 minutes so a crashed run cannot block the

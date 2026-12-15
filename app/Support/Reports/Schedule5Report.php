@@ -147,12 +147,16 @@ final class Schedule5Report
             ->when($filters['status'] !== null, fn (Builder $query) => $query->where('is_bill_active', $filters['status'] === self::STATUS_ACTIVE))
             ->when($filters['sync'] !== null, fn (Builder $query) => $query->where('sync_with_ird', $filters['sync'] === self::SYNC_SYNCED))
             ->when($search !== '', function (Builder $query) use ($search): void {
-                $like = '%'.addcslashes($search, '\\%_').'%';
+                // '!' as the LIKE escape character with an explicit ESCAPE
+                // clause: SQLite has no default escape and MySQL's '\' needs
+                // different literal quoting, so '!' is portable (same as
+                // ItemController::index and CbmsLogController).
+                $like = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $search).'%';
 
                 $query->where(function (Builder $q) use ($like): void {
-                    $q->where('bill_no', 'like', $like)
-                        ->orWhere('customer_name', 'like', $like)
-                        ->orWhere('customer_pan', 'like', $like);
+                    $q->whereRaw("bill_no LIKE ? ESCAPE '!'", [$like])
+                        ->orWhereRaw("customer_name LIKE ? ESCAPE '!'", [$like])
+                        ->orWhereRaw("customer_pan LIKE ? ESCAPE '!'", [$like]);
                 });
             })
             ->orderBy('bill_date')

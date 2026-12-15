@@ -14,6 +14,7 @@ import {
     FolderKanban,
     Handshake,
     HandCoins,
+    CircleHelp,
     History,
     LayoutDashboard,
     Landmark,
@@ -65,6 +66,7 @@ export const centralNavItems = [
     { label: 'ADMINISTRATION', items: [
         { label: 'Platform settings', href: '/settings', icon: Settings },
         { label: 'Platform admins', href: '/platform-admins', icon: ShieldCheck },
+        { label: 'IRD registration', href: '/ird-registration', icon: FileSignature },
     ] },
 ];
 
@@ -219,6 +221,7 @@ export function navGroups() {
                         { label: 'Activity Log', href: '/activity-log', icon: History, permission: 'activity_log.view' },
                         { label: 'Print Log', href: '/reports/print-log', icon: Printer, permission: 'print_log.view' },
                         { label: 'Backups', href: '/backups', icon: Database, permission: 'backups.manage' },
+                        { label: 'Help', href: '/help', icon: CircleHelp, permission: 'help.view' },
                     ],
                 },
             ],

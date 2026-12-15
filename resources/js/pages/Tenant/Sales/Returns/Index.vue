@@ -15,6 +15,7 @@ import Tooltip from '@/components/ui/Tooltip.vue';
 import NepaliDateInput from '@/components/ui/NepaliDateInput.vue';
 import Combobox from '@/components/ui/Combobox.vue';
 import Label from '@/components/ui/Label.vue';
+import CbmsSyncBadge from '@/components/sales/CbmsSyncBadge.vue';
 import { useToast } from '@/composables/useToast';
 import { useConfirm } from '@/composables/useConfirm';
 import { formatMoney } from '@/lib/money';
@@ -375,10 +376,15 @@ const columns = [
         id: 'status',
         header: 'Status',
         numeric: false,
+        // cbms_status (IRD mode only, null = no log row) is the credit note's
+        // read-only CBMS sync state, the same badge the sales list shows.
         cell: ({ row }) =>
-            h(Badge, { variant: row.original.status === 'cancelled' ? 'neutral' : 'success', pill: true }, () =>
-                row.original.status === 'cancelled' ? 'Cancelled' : 'Posted',
-            ),
+            h('div', { class: 'flex flex-wrap items-center gap-1' }, [
+                h(Badge, { variant: row.original.status === 'cancelled' ? 'neutral' : 'success', pill: true }, () =>
+                    row.original.status === 'cancelled' ? 'Cancelled' : 'Posted',
+                ),
+                row.original.cbms_status ? h(CbmsSyncBadge, { status: row.original.cbms_status }) : null,
+            ]),
     },
     {
         id: 'actions',

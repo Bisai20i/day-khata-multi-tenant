@@ -10,7 +10,7 @@ import Select from '@/components/ui/Select.vue';
 import Button from '@/components/ui/Button.vue';
 import DataTable from '@/components/ui/DataTable.vue';
 import Label from '@/components/ui/Label.vue';
-import { FileSpreadsheet } from '@lucide/vue';
+import { FileCode, FileSpreadsheet, FileText } from '@lucide/vue';
 import { formatMoney } from '@/lib/money';
 import { formatBsDate } from '@/lib/format';
 import { usePermissions } from '@/composables/usePermissions';
@@ -98,6 +98,8 @@ const exportUrl = computed(() => {
 
     return `/reports/purchase-return-register/export?${params.toString()}`;
 });
+const pdfUrl = computed(() => exportUrl.value.replace('/export?', '/pdf?'));
+const xmlUrl = computed(() => exportUrl.value.replace('/export?', '/xml?'));
 
 const baseColumns = [
     { accessorKey: 'sn', header: 'SN', numeric: true },
@@ -148,6 +150,14 @@ const columns = computed(() => {
             <Button v-if="can('purchase_reports.export')" as="a" :href="exportUrl" variant="secondary" tone="purple">
                 <FileSpreadsheet class="h-[14px] w-[14px]" aria-hidden="true" />
                 Export to Excel
+            </Button>
+            <Button v-if="can('purchase_reports.export')" as="a" :href="pdfUrl" target="_blank" variant="secondary" tone="purple">
+                <FileText class="h-[14px] w-[14px]" aria-hidden="true" />
+                PDF
+            </Button>
+            <Button v-if="can('purchase_reports.export')" as="a" :href="xmlUrl" variant="secondary" tone="purple">
+                <FileCode class="h-[14px] w-[14px]" aria-hidden="true" />
+                XML
             </Button>
             <BranchReportFilter
                 v-if="branchReport"

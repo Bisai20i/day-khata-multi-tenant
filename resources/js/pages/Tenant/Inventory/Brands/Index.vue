@@ -106,7 +106,9 @@ function submit() {
 
 async function destroy(brand) {
     if (!(await confirm({ message: `Delete brand "${brand.name}"? Items using it will lose their brand. This cannot be undone.`, tone: 'danger', confirmLabel: 'Delete brand' }))) return;
-    router.delete(`/brands/${brand.id}`);
+    router.delete(`/brands/${brand.id}`, {
+        onError: (errors) => toast({ message: errors.brand ?? Object.values(errors)[0] ?? 'Could not delete the brand.', variant: 'danger' }),
+    });
 }
 
 const columns = [

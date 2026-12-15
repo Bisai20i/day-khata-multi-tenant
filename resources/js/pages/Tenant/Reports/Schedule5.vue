@@ -37,7 +37,7 @@ const props = defineProps({
         type: Object,
         default: () => ({
             rows: [],
-            totals: { invoices: emptyTotals(), credit_notes: emptyTotals(), inactive_count: 0 },
+            totals: { invoices: {}, credit_notes: {}, inactive_count: 0 },
             filters: {},
         }),
     },

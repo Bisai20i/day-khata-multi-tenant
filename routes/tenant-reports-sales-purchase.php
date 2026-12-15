@@ -2,9 +2,11 @@
 
 declare(strict_types=1);
 
-use App\Http\Controllers\Tenant\Reports\Schedule5Controller;
+use App\Http\Controllers\Tenant\Reports\RegisterDownloadController;
 use App\Http\Controllers\Tenant\Reports\SalesPurchaseRegisterExportController;
 use App\Http\Controllers\Tenant\Reports\SalesPurchaseReportController;
+use App\Http\Controllers\Tenant\Reports\Schedule5Controller;
+use App\Http\Controllers\Tenant\Reports\TaxBookDownloadController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -48,4 +50,32 @@ Route::name('tenant.reports.')->prefix('reports')->group(function () {
     Route::get('/creditors', [SalesPurchaseReportController::class, 'creditors'])->middleware('can:payables_reports.view')->name('creditors');
     Route::get('/creditors/export', [SalesPurchaseReportController::class, 'creditorsExport'])->middleware(['can:payables_reports.view', 'can:payables_reports.export'])->name('creditors.export');
     Route::get('/creditors/pdf', [SalesPurchaseReportController::class, 'creditorsPdf'])->middleware(['can:payables_reports.view', 'can:payables_reports.export'])->name('creditors.pdf');
+
+    // PDF and XML downloads of the VAT books and return registers (ird.md #10).
+    // Each carries the same gates as its Excel export route above.
+    foreach ([
+        'sales-vat-book' => 'tax_reports',
+        'purchase-vat-book' => 'tax_reports',
+        'sales-return-register' => 'sales_reports',
+        'purchase-return-register' => 'purchase_reports',
+    ] as $book => $permissionGroup) {
+        foreach (['pdf', 'xml'] as $format) {
+            Route::get("/{$book}/{$format}", [TaxBookDownloadController::class, $format])
+                ->defaults('book', $book)
+                ->middleware(["can:{$permissionGroup}.view", "can:{$permissionGroup}.export"])
+                ->name("{$book}.{$format}");
+        }
+    }
+    // PDF and XML downloads of the sales and purchase registers (ird.md #10).
+    foreach ([
+        'sales-register' => 'sales_reports',
+        'purchase-register' => 'purchase_reports',
+    ] as $register => $permissionGroup) {
+        foreach (['pdf', 'xml'] as $format) {
+            Route::get("/{$register}/{$format}", [RegisterDownloadController::class, $format])
+                ->defaults('register', $register)
+                ->middleware(["can:{$permissionGroup}.view", "can:{$permissionGroup}.export"])
+                ->name("{$register}.{$format}");
+        }
+    }
 });

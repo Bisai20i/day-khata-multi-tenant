@@ -64,7 +64,9 @@ const { showModal, editing, addAnother, savedNotice, isDirty, openCreate, openEd
 
 async function destroy(category) {
     if (!(await confirm({ message: `Delete category "${category.name}"? Items in it will become uncategorised. This cannot be undone.`, tone: 'danger', confirmLabel: 'Delete category' }))) return;
-    router.delete(`/item-categories/${category.id}`);
+    router.delete(`/item-categories/${category.id}`, {
+        onError: (errors) => toast({ message: errors.category ?? Object.values(errors)[0] ?? 'Could not delete the category.', variant: 'danger' }),
+    });
 }
 
 const columns = [

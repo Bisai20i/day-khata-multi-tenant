@@ -54,9 +54,11 @@ use App\Support\Cbms\CbmsClientContract;
 use App\Support\Cbms\LiveHttpCbmsClient;
 use App\Support\Cbms\SimulationCbmsClient;
 use Illuminate\Contracts\View\View as ViewContract;
+use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
 
@@ -88,6 +90,17 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        $trustedProxies = config('app.trusted_proxies');
+        if (is_string($trustedProxies) && trim($trustedProxies) !== '') {
+            TrustProxies::at(
+                trim($trustedProxies) === '*' ? '*' : array_map('trim', explode(',', $trustedProxies)),
+            );
+        }
+
+        if (config('app.force_https')) {
+            URL::forceScheme('https');
+        }
+
         // Tenant-scoped audit trail: attach ActivityLogObserver to every
         // financial model via Eloquent's global observer registration
         // instead of editing each model's own file - keeps this the only

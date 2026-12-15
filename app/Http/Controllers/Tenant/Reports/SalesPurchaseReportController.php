@@ -100,7 +100,31 @@ class SalesPurchaseReportController extends Controller
         $paymentMode = $this->resolvePaymentMode($request);
         $search = $request->string('search')->trim()->toString();
         $branchFilter = BranchFilter::fromRequest($request);
+        $payload = $this->salesRegisterPayload($from, $to, $customerId, $storeId, $paymentMode, $search, $branchFilter);
 
+        return Inertia::render('Tenant/Reports/SalesRegister', [
+            'sales' => $payload['rows'],
+            'totals' => $payload['totals'],
+            'search' => $search,
+            'customers' => Customer::query()->orderBy('name')->get(['id', 'name']),
+            'stores' => BranchStock::storeOptions($branchFilter, Store::where('is_active', true))->orderBy('name')->get(['id', 'name']),
+            'from' => $from,
+            'to' => $to,
+            'customerId' => $customerId,
+            'storeId' => $storeId,
+            'paymentMode' => $paymentMode,
+            'branchReport' => $branchFilter->payload(),
+        ]);
+    }
+
+    /**
+     * Rows and posted-only totals of the Sales Register: the one builder behind
+     * the screen and the PDF/XML downloads.
+     *
+     * @return array{rows: Collection<int, array<string, mixed>>, totals: array<string, string>}
+     */
+    public function salesRegisterPayload(string $from, string $to, ?int $customerId, ?int $storeId, ?string $paymentMode, string $search, BranchFilter $branchFilter): array
+    {
         $sales = Sale::query()
             ->with(['customer:id,name', 'journalVoucher:id,voucher_type,voucher_number'])
             ->whereDate('date', '>=', $from)
@@ -110,11 +134,13 @@ class SalesPurchaseReportController extends Controller
             ->when($storeId, fn (Builder $query) => $query->where('store_id', $storeId))
             ->when($paymentMode, fn (Builder $query) => $query->where('payment_mode', $paymentMode))
             ->when($search !== '', function (Builder $query) use ($search) {
-                $query->where(function (Builder $q) use ($search) {
-                    $q->where('invoice_number', 'like', "%{$search}%")
-                        ->orWhere('buyer_name', 'like', "%{$search}%")
-                        ->orWhere('chalani_number', 'like', "%{$search}%")
-                        ->orWhereHas('customer', fn ($cq) => $cq->where('name', 'like', "%{$search}%"));
+                $like = self::containsLikePattern($search);
+
+                $query->where(function (Builder $q) use ($like) {
+                    $q->whereRaw("sales.invoice_number LIKE ? ESCAPE '!'", [$like])
+                        ->orWhereRaw("sales.buyer_name LIKE ? ESCAPE '!'", [$like])
+                        ->orWhereRaw("sales.chalani_number LIKE ? ESCAPE '!'", [$like])
+                        ->orWhereHas('customer', fn ($cq) => $cq->whereRaw("customers.name LIKE ? ESCAPE '!'", [$like]));
                 });
             })
             ->orderBy('date')
@@ -145,19 +171,10 @@ class SalesPurchaseReportController extends Controller
 
         $posted = $rows->filter(fn (array $row) => $row['status'] === 'posted')->values();
 
-        return Inertia::render('Tenant/Reports/SalesRegister', [
-            'sales' => $rows,
+        return [
+            'rows' => $rows,
             'totals' => $this->totalsFor($posted, ['subtotal', 'nontaxable_amount', 'taxable_amount', 'vat_amount', 'round_off', 'total']),
-            'search' => $search,
-            'customers' => Customer::query()->orderBy('name')->get(['id', 'name']),
-            'stores' => BranchStock::storeOptions($branchFilter, Store::where('is_active', true))->orderBy('name')->get(['id', 'name']),
-            'from' => $from,
-            'to' => $to,
-            'customerId' => $customerId,
-            'storeId' => $storeId,
-            'paymentMode' => $paymentMode,
-            'branchReport' => $branchFilter->payload(),
-        ]);
+        ];
     }
 
     /**
@@ -177,7 +194,31 @@ class SalesPurchaseReportController extends Controller
         $paymentMode = $this->resolvePaymentMode($request);
         $search = $request->string('search')->trim()->toString();
         $branchFilter = BranchFilter::fromRequest($request);
+        $payload = $this->purchaseRegisterPayload($from, $to, $supplierId, $storeId, $paymentMode, $search, $branchFilter);
 
+        return Inertia::render('Tenant/Reports/PurchaseRegister', [
+            'purchases' => $payload['rows'],
+            'totals' => $payload['totals'],
+            'search' => $search,
+            'suppliers' => Supplier::query()->orderBy('name')->get(['id', 'name']),
+            'stores' => BranchStock::storeOptions($branchFilter, Store::where('is_active', true))->orderBy('name')->get(['id', 'name']),
+            'from' => $from,
+            'to' => $to,
+            'supplierId' => $supplierId,
+            'storeId' => $storeId,
+            'paymentMode' => $paymentMode,
+            'branchReport' => $branchFilter->payload(),
+        ]);
+    }
+
+    /**
+     * Rows and posted-only totals of the Purchase Register: the one builder
+     * behind the screen and the PDF/XML downloads.
+     *
+     * @return array{rows: Collection<int, array<string, mixed>>, totals: array<string, string>}
+     */
+    public function purchaseRegisterPayload(string $from, string $to, ?int $supplierId, ?int $storeId, ?string $paymentMode, string $search, BranchFilter $branchFilter): array
+    {
         $purchases = Purchase::query()
             ->with(['supplier:id,name,tpin', 'journalVoucher:id,voucher_type,voucher_number,series_branch_id'])
             ->whereDate('date', '>=', $from)
@@ -187,9 +228,11 @@ class SalesPurchaseReportController extends Controller
             ->when($storeId, fn (Builder $query) => $query->where('store_id', $storeId))
             ->when($paymentMode, fn (Builder $query) => $query->where('payment_mode', $paymentMode))
             ->when($search !== '', function (Builder $query) use ($search) {
-                $query->where(function (Builder $q) use ($search) {
-                    $q->where('bill_number', 'like', "%{$search}%")
-                        ->orWhereHas('supplier', fn ($sq) => $sq->where('name', 'like', "%{$search}%"));
+                $like = self::containsLikePattern($search);
+
+                $query->where(function (Builder $q) use ($like) {
+                    $q->whereRaw("purchases.bill_number LIKE ? ESCAPE '!'", [$like])
+                        ->orWhereHas('supplier', fn ($sq) => $sq->whereRaw("suppliers.name LIKE ? ESCAPE '!'", [$like]));
                 });
             })
             ->orderBy('date')
@@ -222,19 +265,23 @@ class SalesPurchaseReportController extends Controller
 
         $posted = $rows->filter(fn (array $row) => $row['status'] === 'posted')->values();
 
-        return Inertia::render('Tenant/Reports/PurchaseRegister', [
-            'purchases' => $rows,
+        return [
+            'rows' => $rows,
             'totals' => $this->totalsFor($posted, ['subtotal', 'nontaxable_amount', 'taxable_amount', 'vat_amount', 'round_off', 'total']),
-            'search' => $search,
-            'suppliers' => Supplier::query()->orderBy('name')->get(['id', 'name']),
-            'stores' => BranchStock::storeOptions($branchFilter, Store::where('is_active', true))->orderBy('name')->get(['id', 'name']),
-            'from' => $from,
-            'to' => $to,
-            'supplierId' => $supplierId,
-            'storeId' => $storeId,
-            'paymentMode' => $paymentMode,
-            'branchReport' => $branchFilter->payload(),
-        ]);
+        ];
+    }
+
+    /**
+     * A register search term as a "contains" LIKE pattern whose `%` and `_`
+     * match literally: a search for "10%" must not match every invoice
+     * containing "10". `!` is the escape character, paired with an explicit
+     * `ESCAPE '!'` at every use - SQLite has no default escape and MySQL's
+     * `\` needs different literal quoting, so `!` is the portable choice
+     * (same as Schedule5Report, ItemController::index and CbmsLogController).
+     */
+    private static function containsLikePattern(string $search): string
+    {
+        return '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $search).'%';
     }
 
     public function salesVatBook(Request $request): Response

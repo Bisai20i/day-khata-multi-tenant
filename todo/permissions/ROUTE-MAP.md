@@ -89,6 +89,8 @@ Decisions and justifications:
 | tenant.login.store | POST /login | AuthenticatedSessionController@store | guest (+throttle:5,1) | allowlist |
 | tenant.logout | POST /logout | AuthenticatedSessionController@destroy | any auth | allowlist |
 | tenant.dashboard | GET /dashboard | DashboardController@index | any auth | allowlist |
+| tenant.help.index | GET /help | HelpController@index | can:help.view | — |
+| tenant.help.manual | GET /help/manual | HelpController@manual | can:help.view | — |
 | tenant.live.version | GET /live-version | LiveDataVersionController | any auth | allowlist (returns only an opaque change token) |
 | tenant.reports.index | GET /reports | ReportIndexController | any auth | allowlist (sends no data; links filtered per report key) |
 
@@ -427,6 +429,20 @@ Decisions and justifications:
 | tenant.reports.schedule-5.export | GET /reports/schedule-5/export | Schedule5Controller@export | any auth | tax_reports.view + tax_reports.export |
 | tenant.reports.schedule-5.pdf | GET /reports/schedule-5/pdf | Schedule5Controller@pdf | any auth | tax_reports.view + tax_reports.export |
 | tenant.reports.schedule-5.xml | GET /reports/schedule-5/xml | Schedule5Controller@xml | any auth | tax_reports.view + tax_reports.export |
+| tenant.reports.sales-vat-book.pdf | GET /reports/sales-vat-book/pdf | TaxBookDownloadController@pdf | any auth | tax_reports.view + tax_reports.export |
+| tenant.reports.sales-vat-book.xml | GET /reports/sales-vat-book/xml | TaxBookDownloadController@xml | any auth | tax_reports.view + tax_reports.export |
+| tenant.reports.purchase-vat-book.pdf | GET /reports/purchase-vat-book/pdf | TaxBookDownloadController@pdf | any auth | tax_reports.view + tax_reports.export |
+| tenant.reports.purchase-vat-book.xml | GET /reports/purchase-vat-book/xml | TaxBookDownloadController@xml | any auth | tax_reports.view + tax_reports.export |
+| tenant.reports.sales-return-register.pdf | GET /reports/sales-return-register/pdf | TaxBookDownloadController@pdf | any auth | sales_reports.view + sales_reports.export |
+| tenant.reports.sales-return-register.xml | GET /reports/sales-return-register/xml | TaxBookDownloadController@xml | any auth | sales_reports.view + sales_reports.export |
+| tenant.reports.purchase-return-register.pdf | GET /reports/purchase-return-register/pdf | TaxBookDownloadController@pdf | any auth | purchase_reports.view + purchase_reports.export |
+| tenant.reports.purchase-return-register.xml | GET /reports/purchase-return-register/xml | TaxBookDownloadController@xml | any auth | purchase_reports.view + purchase_reports.export |
+| tenant.reports.sales-register.pdf | GET /reports/sales-register/pdf | RegisterDownloadController@pdf | any auth | sales_reports.view + sales_reports.export |
+| tenant.reports.sales-register.xml | GET /reports/sales-register/xml | RegisterDownloadController@xml | any auth | sales_reports.view + sales_reports.export |
+| tenant.reports.purchase-register.pdf | GET /reports/purchase-register/pdf | RegisterDownloadController@pdf | any auth | purchase_reports.view + purchase_reports.export |
+| tenant.reports.purchase-register.xml | GET /reports/purchase-register/xml | RegisterDownloadController@xml | any auth | purchase_reports.view + purchase_reports.export |
+| tenant.reports.vat-register.pdf | GET /reports/vat-register/pdf | RegisterDownloadController@pdf | any auth | tax_reports.view + tax_reports.export |
+| tenant.reports.vat-register.xml | GET /reports/vat-register/xml | RegisterDownloadController@xml | any auth | tax_reports.view + tax_reports.export |
 | tenant.reports.purchase-vat-book | GET /reports/purchase-vat-book | SalesPurchaseReportController@purchaseVatBook | any auth | tax_reports.view |
 | tenant.reports.purchase-vat-book.export | GET /reports/purchase-vat-book/export | SalesPurchaseReportController@purchaseVatBookExport | any auth | tax_reports.export |
 | tenant.reports.sales-return-register | GET /reports/sales-return-register | SalesPurchaseReportController@salesReturnRegister | any auth | sales_reports.view |
@@ -468,6 +484,8 @@ Decisions and justifications:
 | tenant-reports-damage-lost-stock | tenant.reports.damage-lost-stock | GET /reports/damage-lost-stock | DamageLostStockReportController@index | any auth | stock_reports.view |
 | tenant-reports-brand-wise | tenant.reports.stock-by-brand | GET /reports/stock-by-brand | BrandWiseReportController@stockByBrand | any auth | stock_reports.view |
 | tenant-reports-print-log | tenant.reports.print-log | GET /reports/print-log | PrintLogReportController@index | admin (group) | print_log.view |
+| tenant-reports-print-log | tenant.reports.print-log.export | GET /reports/print-log/export | PrintLogReportController@export | admin | activity_log.export |
+| tenant-reports-print-log | tenant.reports.print-log.pdf | GET /reports/print-log/pdf | PrintLogReportController@pdf | admin | activity_log.export |
 
 (First table: inventory 1, tds 1, stock-valuation 1, stock-ageing 1, item-wise-sales 1, item-wise-purchase 1,
 category-wise 3, vat-summary 2, stock-movement-register 1, sales-with-note 1, damage-lost-stock 1, brand-wise 1,

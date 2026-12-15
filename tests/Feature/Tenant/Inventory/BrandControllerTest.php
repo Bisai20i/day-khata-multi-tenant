@@ -98,7 +98,11 @@ test('two brands cannot share the same name', function () {
         ->assertSessionHasErrors('name');
 });
 
-test('deleting a brand nulls out brand_id on items that used it, rather than blocking the delete', function () {
+/*
+ * Behaviour change (ird.md 16.10 T-N4 item 6): a brand still assigned to an
+ * item is now refused instead of being silently nulled off the item.
+ */
+test('deleting a brand that an item uses is refused and the item keeps its brand', function () {
     $domain = 'brand-delete-nulls-items.tenant-test';
     $tenant = provisionBrandTestTenant($domain);
 
@@ -117,10 +121,11 @@ test('deleting a brand nulls out brand_id on items that used it, rather than blo
         'password' => 'password',
     ]);
 
-    $this->delete("http://{$domain}/brands/{$brandId}")->assertRedirect("http://{$domain}/brands");
+    $this->delete("http://{$domain}/brands/{$brandId}")->assertSessionHasErrors('brand');
 
-    $tenant->run(function () use ($itemId) {
-        expect(Item::query()->findOrFail($itemId)->brand_id)->toBeNull();
+    $tenant->run(function () use ($itemId, $brandId) {
+        expect(Brand::query()->find($brandId))->not->toBeNull()
+            ->and(Item::query()->findOrFail($itemId)->brand_id)->toBe($brandId);
     });
 
     $tenant->delete();

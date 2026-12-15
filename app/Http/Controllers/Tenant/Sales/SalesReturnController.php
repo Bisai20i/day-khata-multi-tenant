@@ -26,6 +26,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response as HttpResponse;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -86,6 +87,17 @@ class SalesReturnController extends Controller
                 fn ($query) => $query->whereHas('sale', fn ($sale) => $sale->where('customer_id', $customerId))
                     ->orWhere('customer_id', $customerId)
             ))
+            // The credit note's CBMS sync state for the read-only list badge
+            // (null = no log row), mirroring the sales list: one correlated
+            // subquery, no N+1, and only in IRD mode. The log's internal
+            // error_message is never sent to tenant staff.
+            ->when(CompanySetting::irdModeEnabled(), fn ($query) => $query->addSelect([
+                'cbms_status' => DB::table('cbms_invoice_logs')
+                    ->select('cbms_invoice_logs.status')
+                    ->whereColumn('cbms_invoice_logs.sales_return_id', 'sales_returns.id')
+                    ->orderByDesc('cbms_invoice_logs.id')
+                    ->limit(1),
+            ]))
             ->orderByDesc('date')
             ->orderByDesc('id')
             ->paginate(25)
@@ -370,7 +382,11 @@ class SalesReturnController extends Controller
     {
         return $request->validate([
             'sale_id' => ['required', 'integer', 'exists:sales,id'],
-            'date' => ['required', 'date'],
+            // A credit note cannot be dated in the future: "today" is Nepal's
+            // date, as for a bill (SaleController). The model refuses a date
+            // before the sale, outside an open year, or (IRD mode) before the
+            // latest credit note already issued.
+            'date' => ['required', 'date_format:Y-m-d', 'before_or_equal:'.now('Asia/Kathmandu')->toDateString()],
             'reason' => ['nullable', 'string', 'max:255'],
             'refund_account_id' => ['nullable', 'integer', 'exists:accounts,id'],
             'refund_cash_amount' => ['nullable', 'decimal:0,2', 'min:0'],
@@ -389,7 +405,7 @@ class SalesReturnController extends Controller
             // Bonus/free units returned alongside the paid quantity (audit
             // section 3 "Sales"): restocks, credits nothing.
             'lines.*.bonus_quantity' => ['nullable', 'decimal:0,4', 'min:0'],
-        ]);
+        ], ['date.before_or_equal' => 'The return date cannot be in the future.']);
     }
 
     /**
@@ -442,36 +458,54 @@ class SalesReturnController extends Controller
      * opens in a new browser tab from a plain anchor link on the Index page
      * - same pattern as SaleController::print().
      *
-     * Every print is logged and numbered (C9): the first is the original,
-     * every later one prints as a copy. A pending or rejected request is
-     * printed as a request, never as a numbered credit note (C7).
+     * Every print of a credit note is logged and numbered (C9): the first is
+     * the original, every later one prints as a copy. A pending or rejected
+     * request is printed as a request, never as a numbered credit note (C7),
+     * and is NOT logged: logging it would burn the "Original" the note is
+     * owed once the request is approved.
+     *
+     * Same shape as SaleController::print(): the row is re-read under a lock
+     * (so the status read, the log row and the paper all describe the same
+     * moment, and a concurrent approve()/cancel() waits), and the PDF is
+     * rendered inside the transaction, so if dompdf fails the print-log row
+     * rolls back and no "Original" is burned without a printout.
      */
     public function print(Request $request, SalesReturn $salesReturn): HttpResponse
     {
-        $salesReturn->load([
-            'sale.customer', 'lines.saleLine.item', 'lines.saleLine.itemUnit',
-            // An unlinked note names its own customer, items and units
-            // (C7 "returns without a bill"): there is no sale to inherit
-            // any of them from, so the view falls back to these.
-            'customer', 'lines.item', 'lines.itemUnit',
-            'journalVoucher', 'refundAccount', 'fiscalYear',
+        $pdfBytes = DB::transaction(function () use ($request, $salesReturn): string {
+            /** @var SalesReturn $locked */
+            $locked = SalesReturn::query()->whereKey($salesReturn->getKey())->lockForUpdate()->firstOrFail();
+            $locked->load([
+                'sale.customer', 'lines.saleLine.item', 'lines.saleLine.itemUnit',
+                // An unlinked note names its own customer, items and units
+                // (C7 "returns without a bill"): there is no sale to inherit
+                // any of them from, so the view falls back to these.
+                'customer', 'lines.item', 'lines.itemUnit',
+                'journalVoucher', 'refundAccount', 'fiscalYear',
+            ]);
+
+            $isCreditNote = in_array($locked->status, ['posted', 'cancelled'], true);
+
+            return Pdf::loadView('pdf.sales-return', [
+                'salesReturn' => $locked,
+                'company' => CompanySetting::current(),
+                'isCreditNote' => $isCreditNote,
+                'documentNumber' => $locked->documentNumber(),
+                'documentDate' => $locked->date->format('Y-m-d'),
+                'dateAd' => $locked->date->format('Y-m-d'),
+                'dateBs' => NepaliCalendar::formatBs($locked->date),
+                'fiscalYearName' => $locked->fiscalYear?->name ?? $locked->journalVoucher?->fiscalYear?->name,
+                'copyNumber' => $isCreditNote ? PrintLog::record($locked, $request->user()) : null,
+                'hideCopyStamp' => ! $isCreditNote,
+                'amountInWords' => AmountInWords::rupees(Money::of($locked->total)),
+                // Multi-branch only; null keeps a single-branch note unchanged.
+                ...$this->printBranch($request, $locked),
+            ])->output();
+        });
+
+        return response($pdfBytes, 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="sales-return-'.$salesReturn->id.'.pdf"',
         ]);
-
-        $isCreditNote = in_array($salesReturn->status, ['posted', 'cancelled'], true);
-
-        return Pdf::loadView('pdf.sales-return', [
-            'salesReturn' => $salesReturn,
-            'company' => CompanySetting::current(),
-            'isCreditNote' => $isCreditNote,
-            'documentNumber' => $salesReturn->documentNumber(),
-            'documentDate' => $salesReturn->date->format('Y-m-d'),
-            'dateAd' => $salesReturn->date->format('Y-m-d'),
-            'dateBs' => NepaliCalendar::formatBs($salesReturn->date),
-            'fiscalYearName' => $salesReturn->fiscalYear?->name ?? $salesReturn->journalVoucher?->fiscalYear?->name,
-            'copyNumber' => PrintLog::record($salesReturn, $request->user()),
-            'amountInWords' => AmountInWords::rupees(Money::of($salesReturn->total)),
-            // Multi-branch only; null keeps a single-branch note unchanged.
-            ...$this->printBranch($request, $salesReturn),
-        ])->stream("sales-return-{$salesReturn->id}.pdf");
     }
 }

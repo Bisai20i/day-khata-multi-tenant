@@ -62,7 +62,7 @@ class AgentController extends Controller
             'name' => ['required', 'string', 'max:255'],
             'mobile_no' => ['nullable', 'string', 'max:20'],
             'address' => ['nullable', 'string', 'max:255'],
-            'commission_rate' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'commission_rate' => ['nullable', 'numeric', 'decimal:0,2', 'min:0', 'max:100'],
             'is_active' => ['boolean'],
         ]);
     }

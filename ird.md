@@ -617,3 +617,32 @@ Known limits / decisions:
 - Mark-sent does not check that the sale/return is still posted.
 - Credit-note logs (billreturn) are not shown in the tenant sales-return screens yet, only bill logs on the sales list/modal.
 - Still open: edit lock for uncertain sends (needs_review "exists", uncertain/stale failed).
+
+### 16.15 Report PDF and XML (T-V1, T-E1, T-E2), 2026-12-15
+Built, not yet run: PDF and XML downloads for the sales and purchase VAT books and the sales and purchase return registers. `TaxBookFormat` holds the column layouts, `TaxBookXml` renders XML, `pdf/tax-book.blade.php` is the A4 landscape PDF (BS period header, totals row), and `TaxBookDownloadController` reuses the payload builders behind the screen and Excel export. Routes `/reports/{book}/pdf` and `/xml` carry the same `can:` gates as each book's Excel route; PDF/XML buttons added to the four Vue pages. Test: `tests/Feature/Tenant/Reports/TaxBookDownloadTest.php`.
+Not covered: PDF/XML for the Sales and Purchase Registers and the Unified VAT Register, the exact 10-column Schedule 6 2(क) layout (the PDF uses the on-screen columns), and XML element names, which are our own and need a check against any IRD sample.
+
+### 16.16 Parallel pass, 2026-12-15 (all written, none run)
+- **Registers (T-E1/E2 rest):** PDF + XML for Sales Register, Purchase Register and Unified VAT Register (`RegisterFormat`, `RegisterXml`, `RegisterDownloadController`, `pdf/register.blade.php`). The register queries moved into `SalesPurchaseReportController::salesRegisterPayload()/purchaseRegisterPayload()`.
+- **Backups (T-H1, T-H3, T-N6):** `backups:prune` (retention `BACKUP_RETENTION_DAYS`, default 2555, floor 365, always keeps the latest 3 completed), scheduled 20:30 Asia/Kathmandu; `backups:run-daily` mails active platform admins and exits non-zero on failure. Still open: T-H2 off-site copy, T-H4 restore procedure.
+- **HTTPS (T-S2/S3):** `ForceHttps` middleware (`FORCE_HTTPS_REDIRECT`), `URL::forceScheme`, `TRUSTED_PROXIES` in `bootstrap/app.php`, `.env.example` entries. Production must set `TRUSTED_PROXIES` before the redirect, and `SESSION_SECURE_COOKIE=true`.
+- **Tests:** `tests/Feature/Tenant/Ird` (34), `tests/Feature/Tenant/Cbms` (60), `Reports/TaxBookDownloadTest`, `Reports/RegisterDownloadTest`, `Console/BackupRetentionAndAlertTest`, `ForceHttpsTest`.
+- **Known gaps:** a correction credit note is cancellable again if IRD mode is switched off; `Schedule5Report` search escapes `%`/`_` without an `ESCAPE` clause (fails on SQLite only); `CbmsInvoiceLogFactory` uses dashed BS dates while the service writes dotted.
+
+### 16.17 Remaining-items pass (2026-12-15)
+
+Built, untested: `backups:restore` (scratch DB by default); manual PDF + Help page (`help.view`, grant migration `2026_12_15_100000`); IRD registration documents (`resources/ird-documents/`, Central page, `config/ird_registration.php`, hosting facts are placeholders); `MYSQLDUMP_PATH` moved to `config/backup.php`; SaleReturnLine and Brand/Category/Subcategory/Variety delete guards (in-use deletes are now refused for all tenants); `Agent`/`ItemVariety` Decimal casts; Schedule 5 `ESCAPE '!'`; correction/cancellation credit notes never cancellable; CBMS retry/mark-sent owner-only and mark-sent requires a posted document; print-log Excel/PDF export (T-D3, `activity_log.export`); impersonation `source` label; credit-note CBMS badge on the returns list; POS prints tagged `pos`.
+Still open: T-H2 off-site backup (D13), backup checksum column, live CBMS test, audit re-run, paperwork.
+
+### 16.18 Audit and fix pass (2026-12-15)
+
+Five read-only audits (bill lock/corrections, CBMS, reports/exports, new code, ledger verification) found no critical bugs. Fixed, **untested** (nothing run):
+
+- Trusted proxies now come from `config('app.trusted_proxies')` (applied in `AppServiceProvider`), so `config:cache` no longer drops them.
+- `backups:restore`: testable seam, refuses central/system/other-tenant targets, hyphenated tenant DB names accepted, scratch names capped at 64 chars. Run `tenants:migrate` after restoring an old dump.
+- Reports: 1000-row PDF cap with note, `PostedCount`, `issued` entry value, `mb_scrub`, print-log filter validation, LIKE escaping, register Excel reuses the shared payload builders.
+- Credit notes: no future dates, IRD date order per series, request prints no longer burn the "Original" (and show no stamp), printed or sent credit notes cannot be cancelled, ItemVariety blank price, PrintLog first-print race.
+- CBMS: mark-sent refuses never-sent rows and needs the bill `sent` for credit notes (audit row in the same flow); 101 message; send loop stops after 3 consecutive unreachable results; completed backups inside retention cannot be deleted and deletes are logged.
+- BS calendar covers 2000-2090 (the "throws after ~2034" note in 16.13 is stale).
+
+Open decisions: lock when `ird_mode_enabled` is off, credit-note auto-retry on timeout, true nightly-mode deferral, wider never-queued sweep, tamper-evident hash chain + backup checksum, separate invoice series per type, print as POST.

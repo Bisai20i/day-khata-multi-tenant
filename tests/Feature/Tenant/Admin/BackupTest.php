@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\ActivityLog;
 use App\Models\Backup;
 use App\Models\Role;
 use App\Models\Tenant;
@@ -125,8 +126,54 @@ test('downloading a backup streams the actual file content', function () {
     $tenant->delete();
 });
 
-test('destroying a backup removes both the database row and the underlying file', function () {
+/**
+ * Completed backups younger than the retention floor cannot be deleted, so
+ * this one is aged past the configured window first.
+ */
+test('destroying a backup past the retention window removes both the database row and the underlying file', function () {
+    config(['backup.retention_days' => 400]);
     $domain = 'backup-destroy.tenant-test';
+    $tenant = provisionBackupTestTenant($domain);
+    $owner = loginAsBackupOwner($domain);
+
+    test()->post("http://{$domain}/backups");
+
+    $backupId = null;
+    $path = null;
+    $filename = null;
+    $tenant->run(function () use (&$backupId, &$path, &$filename) {
+        $backup = Backup::query()->latest()->firstOrFail();
+        $backupId = $backup->id;
+        $filename = $backup->filename;
+        $path = 'backups/'.tenant('id').'/'.$backup->filename;
+        Backup::query()->whereKey($backup->id)->update(['created_at' => now()->subDays(401)]);
+    });
+
+    $response = test()->delete("http://{$domain}/backups/{$backupId}");
+    $response->assertRedirect()->assertSessionHasNoErrors()->assertSessionHas('status', 'Backup deleted.');
+
+    $tenant->run(function () use ($backupId, $path, $filename, $owner) {
+        expect(Backup::find($backupId))->toBeNull()
+            ->and(Storage::disk('local')->exists($path))->toBeFalse();
+
+        $audit = ActivityLog::query()->where('action', 'backup.deleted')->sole();
+
+        expect((int) $audit->subject_id)->toBe((int) $backupId)
+            ->and((int) $audit->user_id)->toBe((int) $owner->id)
+            ->and($audit->description)->toContain($filename)
+            ->and($audit->description)->toContain(now()->subDays(401)->toDateString())
+            ->and($audit->old_values['filename'])->toBe($filename)
+            ->and($audit->old_values['status'])->toBe('completed')
+            ->and($audit->old_values['created_at'])->not->toBeNull();
+    });
+
+    $tenant->delete();
+});
+
+test('a completed backup inside the retention window cannot be deleted', function () {
+    // Below the 365-day floor: the floor wins.
+    config(['backup.retention_days' => 30]);
+    $domain = 'backup-destroy-retained.tenant-test';
     $tenant = provisionBackupTestTenant($domain);
     loginAsBackupOwner($domain);
 
@@ -138,14 +185,48 @@ test('destroying a backup removes both the database row and the underlying file'
         $backup = Backup::query()->latest()->firstOrFail();
         $backupId = $backup->id;
         $path = 'backups/'.tenant('id').'/'.$backup->filename;
+        Backup::query()->whereKey($backup->id)->update(['created_at' => now()->subDays(100)]);
     });
 
-    $response = test()->delete("http://{$domain}/backups/{$backupId}");
-    $response->assertRedirect();
+    test()->delete("http://{$domain}/backups/{$backupId}")
+        ->assertRedirect()
+        ->assertSessionHasErrors('backup')
+        ->assertSessionMissing('status');
 
     $tenant->run(function () use ($backupId, $path) {
+        expect(Backup::find($backupId))->not->toBeNull()
+            ->and(Storage::disk('local')->exists($path))->toBeTrue()
+            ->and(ActivityLog::query()->where('action', 'backup.deleted')->count())->toBe(0);
+    });
+
+    $tenant->delete();
+});
+
+test('a failed backup can be deleted at any time and the delete is audited', function () {
+    $domain = 'backup-destroy-failed.tenant-test';
+    $tenant = provisionBackupTestTenant($domain);
+    $owner = loginAsBackupOwner($domain);
+
+    $backupId = $tenant->run(fn (): int => (int) Backup::create([
+        'filename' => 'backup_2026_01_01_000000_abcdef.sqlite',
+        'disk' => 'local',
+        'size_bytes' => null,
+        'status' => 'failed',
+        'created_by' => $owner->id,
+    ])->id);
+
+    test()->delete("http://{$domain}/backups/{$backupId}")
+        ->assertRedirect()
+        ->assertSessionHasNoErrors()
+        ->assertSessionHas('status', 'Backup deleted.');
+
+    $tenant->run(function () use ($backupId) {
+        $audit = ActivityLog::query()->where('action', 'backup.deleted')->sole();
+
         expect(Backup::find($backupId))->toBeNull()
-            ->and(Storage::disk('local')->exists($path))->toBeFalse();
+            ->and((int) $audit->subject_id)->toBe($backupId)
+            ->and($audit->old_values['status'])->toBe('failed')
+            ->and($audit->description)->toContain('backup_2026_01_01_000000_abcdef.sqlite');
     });
 
     $tenant->delete();

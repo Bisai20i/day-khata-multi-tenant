@@ -3,6 +3,8 @@
 namespace App\Models;
 
 use App\Casts\Decimal;
+use App\Models\Concerns\GuardsAgainstDeletion;
+use App\Models\Scopes\BranchAccessScope;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -36,6 +38,34 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 ])]
 class SaleReturnLine extends Model
 {
+    use GuardsAgainstDeletion;
+
+    /**
+     * A line of an issued credit note is part of that note and is never
+     * hard-deleted either (IRD e-billing rule 6(kha)/6(ta)); it is forbidden
+     * exactly when the parent SalesReturn's own delete is
+     * (SalesReturn::isDeletionForbidden()). Mirrors SaleLine.
+     *
+     * The parent is read fresh and without BranchAccessScope, so neither a
+     * stale loaded relation nor a branch-restricted user's scope can make an
+     * issued parent look absent. A line whose parent row does not exist has
+     * no credit note to protect and stays deletable.
+     */
+    public function isDeletionForbidden(): bool
+    {
+        $salesReturn = SalesReturn::query()
+            ->withoutGlobalScope(BranchAccessScope::class)
+            ->whereKey($this->getRawOriginal('sales_return_id'))
+            ->first();
+
+        return $salesReturn !== null && $salesReturn->isDeletionForbidden();
+    }
+
+    public function deletionForbiddenMessage(): string
+    {
+        return 'This line belongs to an issued credit note and can never be deleted. Cancel the credit note instead.';
+    }
+
     /**
      * @return array<string, string>
      */

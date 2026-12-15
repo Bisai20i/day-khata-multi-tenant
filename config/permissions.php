@@ -77,6 +77,7 @@ return [
         'fiscal_year.close_archive' => ['module' => 'core', 'group' => 'Fiscal years', 'label' => 'Close, reopen, relock and archive fiscal years', 'owner_only' => true],
         'fiscal_year_archive.view' => ['module' => 'core', 'group' => 'Fiscal years', 'label' => 'Browse archived fiscal years'],
         'settings.manage' => ['module' => 'core', 'group' => 'Settings', 'label' => 'Manage company setup and settings'],
+        'help.view' => ['module' => 'core', 'group' => 'Help', 'label' => 'View the help page and download the user manual'],
         'users.manage' => ['module' => 'core', 'group' => 'Users and roles', 'label' => 'Manage users'],
         'roles.manage' => ['module' => 'core', 'group' => 'Users and roles', 'label' => 'Manage roles and permissions', 'owner_only' => true],
         'ownership.transfer' => ['module' => 'core', 'group' => 'Users and roles', 'label' => 'Transfer ownership', 'owner_only' => true],

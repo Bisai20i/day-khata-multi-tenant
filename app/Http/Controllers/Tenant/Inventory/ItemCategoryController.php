@@ -6,9 +6,12 @@ use App\Http\Controllers\Controller;
 use App\Models\ItemCategory;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use LogicException;
 
 class ItemCategoryController extends Controller
 {
@@ -42,7 +45,23 @@ class ItemCategoryController extends Controller
 
     public function destroy(ItemCategory $itemCategory): RedirectResponse
     {
-        $itemCategory->delete();
+        // A category still in use is refused (IRD 6(kha)/6(ta), ird.md 16.10 T-N4
+        // item 6). Checked under a row lock; the model's GuardsAgainstDeletion
+        // hook is the backstop. Both surface as a validation error the list
+        // page toasts.
+        DB::transaction(function () use ($itemCategory): void {
+            $locked = ItemCategory::query()->whereKey($itemCategory->getKey())->lockForUpdate()->firstOrFail();
+
+            if ($blocker = $locked->deletionBlocker()) {
+                throw ValidationException::withMessages(['category' => $blocker]);
+            }
+
+            try {
+                $locked->delete();
+            } catch (LogicException $exception) {
+                throw ValidationException::withMessages(['category' => $exception->getMessage()]);
+            }
+        });
 
         return redirect()->route('tenant.item-categories.index')->with('status', 'Category deleted.');
     }

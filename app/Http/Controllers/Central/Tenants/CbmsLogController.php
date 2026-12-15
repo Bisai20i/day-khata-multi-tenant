@@ -16,6 +16,7 @@ use DomainException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -164,8 +165,8 @@ class CbmsLogController extends Controller
         return Inertia::render('Central/Tenants/CbmsLogs/Show', [
             'tenant' => $this->tenantProps($tenant),
             'log' => $data['log'],
-            'canRetry' => $data['resolvable'],
-            'canMarkSent' => $data['resolvable'],
+            'canRetry' => $data['resolvable'] && $this->isPlatformOwner(),
+            'canMarkSent' => $data['resolvable'] && $this->isPlatformOwner(),
             'waitingReturns' => $data['waitingReturns'],
         ]);
     }
@@ -178,6 +179,8 @@ class CbmsLogController extends Controller
      */
     public function retry(Tenant $tenant, int $log): RedirectResponse
     {
+        $this->authorizePlatformOwner();
+
         if (! $tenant->databaseExists()) {
             return $this->missingDatabase($tenant);
         }
@@ -236,6 +239,8 @@ class CbmsLogController extends Controller
      */
     public function markSent(Request $request, Tenant $tenant, int $log): RedirectResponse
     {
+        $this->authorizePlatformOwner();
+
         $data = $request->validate([
             'note' => ['required', 'string', 'min:5', 'max:500'],
             'confirm' => ['accepted'],
@@ -248,13 +253,34 @@ class CbmsLogController extends Controller
         $note = trim($data['note']);
         $adminLabel = $this->adminLabel();
 
-        $outcome = $this->runInTenant($tenant, function () use ($log, $note, $adminLabel): ?array {
+        $adminId = auth('platform')->id();
+
+        // Written inside markSent()'s tenant transaction, after the
+        // conditional UPDATE: a failed audit insert rolls the mark back. The
+        // audit table is central, so the insert names the central connection
+        // explicitly (inside Tenant::run() the default connection is the
+        // tenant's). The two databases cannot share one transaction; the audit
+        // row commits first, so a mark can never exist without its audit row
+        // (the reverse - an audit row for a mark whose tenant commit then
+        // failed - needs a failed COMMIT and is the safer failure). Same
+        // columns as PlatformAdminActivityLog::record() (created_at is not
+        // fillable there either, so both take the column default).
+        $recordAudit = function () use ($tenant, $log, $note, $adminId): void {
+            PlatformAdminActivityLog::on((string) config('tenancy.database.central_connection'))->create([
+                'platform_admin_id' => $adminId,
+                'tenant_id' => $tenant->getTenantKey(),
+                'action' => 'cbms.mark_sent',
+                'metadata' => ['log_id' => $log, 'note' => $note],
+            ]);
+        };
+
+        $outcome = $this->runInTenant($tenant, function () use ($log, $note, $adminLabel, $recordAudit): ?array {
             if (! CbmsInvoiceLog::query()->whereKey($log)->exists()) {
                 return null;
             }
 
             try {
-                $marked = app(CbmsLogResolution::class)->markSent($log, $note, $adminLabel);
+                $marked = app(CbmsLogResolution::class)->markSent($log, $note, $adminLabel, $recordAudit);
             } catch (DomainException $e) {
                 return ['error' => $e->getMessage(), 'is_bill' => false];
             }
@@ -267,11 +293,6 @@ class CbmsLogController extends Controller
         if ($outcome['error'] !== null) {
             return back()->withErrors(['note' => $outcome['error']]);
         }
-
-        PlatformAdminActivityLog::record('cbms.mark_sent', $tenant, [
-            'log_id' => $log,
-            'note' => $note,
-        ]);
 
         return redirect()
             ->route('central.tenants.cbms-logs.show', ['tenant' => $tenant, 'log' => $log])
@@ -401,6 +422,24 @@ class CbmsLogController extends Controller
             CbmsInvoiceLog::STATUS_SYNCING => 'Another process is sending this log right now; check again in a minute.',
             default => "Retry finished with status '{$log->status}'.",
         };
+    }
+
+    /**
+     * Retry and mark-sent are compliance actions (mark-sent asserts that IRD
+     * holds a document), so only a platform OWNER may run them (ird.md 16.14
+     * known limits). Checked here as well as by any route middleware so the
+     * rule holds whichever way the route is wired. 403 otherwise.
+     */
+    private function authorizePlatformOwner(): void
+    {
+        Gate::forUser(auth('platform')->user())->authorize('platform-owner');
+    }
+
+    private function isPlatformOwner(): bool
+    {
+        $admin = auth('platform')->user();
+
+        return $admin instanceof PlatformAdmin && $admin->isOwner();
     }
 
     private function adminLabel(): string

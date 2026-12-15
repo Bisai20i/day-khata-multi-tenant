@@ -36,3 +36,4 @@ require base_path('routes/central-cbms-logs.php');
 require base_path('routes/central-activity-log.php');
 require base_path('routes/central-settings.php');
 require base_path('routes/central-platform-admins.php');
+require base_path('routes/central-ird-registration.php');
