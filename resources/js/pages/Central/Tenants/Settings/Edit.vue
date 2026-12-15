@@ -14,6 +14,7 @@ import PageHeader from '@/components/ui/PageHeader.vue';
 import InfoTip from '@/components/ui/InfoTip.vue';
 import Label from '@/components/ui/Label.vue';
 import IrdModeCard from './IrdModeCard.vue';
+import CbmsCard from './CbmsCard.vue';
 import { useToast } from '@/composables/useToast';
 
 defineOptions({ layout: AppLayout });
@@ -39,7 +40,15 @@ const props = defineProps({
         type: Array,
         default: () => [],
     },
+    // CBMS link state. Never carries the password - only whether one is stored.
+    cbms: {
+        type: Object,
+        default: null,
+    },
 });
+
+// Accept the block either top-level or nested under settings (next to the IRD flag).
+const cbmsState = computed(() => props.cbms ?? props.settings.cbms ?? {});
 
 const page = usePage();
 const { toast } = useToast();
@@ -106,6 +115,9 @@ const form = useForm({
     default_vat_rate: props.settings.default_vat_rate ?? '13.00',
     allow_negative_stock: props.settings.allow_negative_stock ?? false,
     ird_mode_enabled: props.settings.ird_mode_enabled ?? false,
+    cbms_enabled: cbmsState.value.enabled ?? false,
+    cbms_username: cbmsState.value.username ?? '',
+    cbms_password: '',
     default_store_id: props.settings.default_store_id ?? null,
     sale_full_prefix: props.settings.sale_full_prefix ?? 'S',
     sale_abbreviated_prefix: props.settings.sale_abbreviated_prefix ?? 'SLA',
@@ -117,7 +129,12 @@ const form = useForm({
 });
 
 function submit() {
-    form.put(settingsUrl.value);
+    form.put(settingsUrl.value, {
+        // The password is write-only: drop it from the form once saved so it never lingers.
+        onSuccess: () => {
+            form.cbms_password = '';
+        },
+    });
 }
 
 function discard() {
@@ -265,6 +282,13 @@ function submitLogo() {
             <template #invoice>
                 <div class="flex flex-col gap-4">
                     <IrdModeCard v-model="form.ird_mode_enabled" :error="form.errors.ird_mode_enabled" />
+                    <CbmsCard
+                        v-model:enabled="form.cbms_enabled"
+                        v-model:username="form.cbms_username"
+                        v-model:password="form.cbms_password"
+                        :has-password="Boolean(cbmsState.has_password)"
+                        :errors="form.errors"
+                    />
                     <Card variant="panel" title="Invoicing" class="bg-bg-surface p-4 sm:p-5">
                         <div class="flex flex-col gap-4">
                             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">

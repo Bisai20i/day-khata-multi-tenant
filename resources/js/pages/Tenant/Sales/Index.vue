@@ -26,6 +26,7 @@ import { formatBsDate } from '@/lib/format';
 import Create from './Create.vue';
 import SaleViewModal from '@/components/sales/SaleViewModal.vue';
 import SaleCancelModal from '@/components/sales/SaleCancelModal.vue';
+import CbmsSyncBadge from '@/components/sales/CbmsSyncBadge.vue';
 
 defineOptions({ layout: AppLayout });
 
@@ -377,7 +378,9 @@ function statusCell(sale) {
         badges.push(h(Badge, { variant: 'danger' }, () => 'Cancelled by credit note'));
     }
 
-    if (sale.ird_locked) badges.push(h(Badge, { variant: 'neutral', title: 'Printed - cannot be edited' }, () => [h(Lock, { class: 'h-2.5 w-2.5' }), 'Printed']));
+    if (sale.ird_locked) badges.push(h(Badge, { variant: 'neutral', title: 'Printed or sent to IRD - cannot be edited' }, () => [h(Lock, { class: 'h-2.5 w-2.5' }), 'Locked']));
+
+    if (sale.cbms_status) badges.push(h(CbmsSyncBadge, { status: sale.cbms_status }));
 
     return h('div', { class: 'flex flex-wrap items-center gap-1' }, badges);
 }

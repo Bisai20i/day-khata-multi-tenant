@@ -12,9 +12,11 @@ use App\Support\Billing\BillingException;
 use App\Support\Billing\DocumentCalculator;
 use App\Support\Billing\DocumentTotals;
 use App\Support\Billing\LineTotals;
+use App\Support\Billing\MasterBillSync;
 use App\Support\Billing\RoundOffPosting;
 use App\Support\Branches\BranchContext;
 use App\Support\Branches\DocumentBranch;
+use App\Support\Cbms\CbmsDispatcher;
 use App\Support\Inventory\PerpetualCosting;
 use App\Support\Inventory\PerpetualStockGuard;
 use App\Support\Manufacturing\ManufacturingAccounts;
@@ -66,7 +68,7 @@ use InvalidArgumentException;
     'vat_rate', 'vat_amount', 'total', 'round_off', 'cash_amount', 'bank_amount',
     'tds_account_id', 'tds_amount', 'narration', 'status', 'created_by',
     'cancelled_at', 'cancelled_by', 'cancel_reason', 'reversal_journal_voucher_id', 'branch_id',
-    'project_id', 'edited_at', 'edited_by', 'edit_count', 'replaces_sale_id',
+    'project_id', 'edited_at', 'edited_by', 'edit_count', 'replaces_sale_id', 'is_export',
 ])]
 class Sale extends Model
 {
@@ -128,6 +130,7 @@ class Sale extends Model
             'branch_id' => 'integer',
             'project_id' => 'integer',
             'replaces_sale_id' => 'integer',
+            'is_export' => 'boolean',
         ];
     }
 
@@ -316,13 +319,61 @@ class Sale extends Model
     }
 
     /**
-     * Whether this bill has been reported to the IRD's CBMS. Always false
-     * for now: Phase 5 (real-time CBMS sync) fills this in, at which point a
-     * bill sent to the IRD is finalized even if it was never printed.
+     * This bill's IRD CBMS log, if it was ever queued (at most one: the
+     * column is unique).
+     *
+     * @return HasOne<CbmsInvoiceLog, $this>
+     */
+    public function cbmsInvoiceLog(): HasOne
+    {
+        return $this->hasOne(CbmsInvoiceLog::class);
+    }
+
+    /**
+     * Whether this bill has been reported to the IRD's CBMS: its log is
+     * 'sent'. A bill sent to the IRD is finalized even if it was never
+     * printed. A bill with no log (CBMS off, or not queued yet) is not sent.
+     *
+     * Same preload rule as isFinalized(): a list can add
+     * `withExists(['cbmsInvoiceLog as is_sent_to_ird' => fn ($q) => $q->where('status', 'sent')])`
+     * or eager-load `cbmsInvoiceLog`, and no query runs per row. Otherwise
+     * one exists() query on cbms_invoice_logs.
      */
     protected function isSentToIrd(): bool
     {
-        return false;
+        if (array_key_exists('is_sent_to_ird', $this->getAttributes())) {
+            return (bool) $this->getAttributes()['is_sent_to_ird'];
+        }
+
+        if ($this->relationLoaded('cbmsInvoiceLog')) {
+            return $this->cbmsInvoiceLog?->status === CbmsInvoiceLog::STATUS_SENT;
+        }
+
+        return CbmsInvoiceLog::query()
+            ->where('sale_id', $this->getKey())
+            ->where('status', CbmsInvoiceLog::STATUS_SENT)
+            ->exists();
+    }
+
+    /**
+     * Refuse an edit or cancel while the bill's CBMS send is in flight (log
+     * 'syncing'): the send already read the figures, so changing them now
+     * would report the old amounts to IRD. Call it on the row locked by
+     * amend()/cancel(); the send service reads the sale under the same lock,
+     * so a claim that races an edit waits for it instead.
+     *
+     * @throws InvalidArgumentException
+     */
+    protected function assertNotBeingReportedToIrd(): void
+    {
+        $inFlight = CbmsInvoiceLog::query()
+            ->where('sale_id', $this->getKey())
+            ->where('status', CbmsInvoiceLog::STATUS_SYNCING)
+            ->exists();
+
+        if ($inFlight) {
+            throw new InvalidArgumentException('This bill is being reported to the IRD right now. Try again in a minute.');
+        }
     }
 
     /**
@@ -494,6 +545,19 @@ class Sale extends Model
     }
 
     /**
+     * The export (zero-rated) sales amount of this bill, as an exact Money
+     * string: the whole `nontaxable_amount` when the bill is an export sale
+     * (IRD decision D5; issue() forced every line non-taxable, so VAT is 0),
+     * else '0.00'. Reports and CBMS read export sales through this one place.
+     */
+    public function exportAmount(): string
+    {
+        return $this->is_export
+            ? Money::of($this->nontaxable_amount ?? '0')->toString()
+            : Money::zero()->toString();
+    }
+
+    /**
      * Computes the sale's totals, posts one balanced JournalVoucher for
      * the money side, creates the Sale + SaleLine rows, and records a
      * stock movement per stockable line.
@@ -509,7 +573,12 @@ class Sale extends Model
      * bill it corrects in the IRD correction flow; see
      * validatedReplacedSaleId() for what is checked.
      *
-     * @param  array{customer_id: int, chalani_number?: string|null, date: string, payment_mode: string, bank_account_id?: int|null, discount?: string|float, discount_type?: string, cash_amount?: string|float|null, bank_amount?: string|float|null, tds_account_id?: int|null, tds_amount?: string|float, round_off?: string|float|null, agent_id?: int|null, commission_amount?: string|float, narration?: string|null, store_id?: int|null, branch_id?: int|null, project_id?: int|null, expected_total?: string|null, replaces_sale_id?: int|null}  $data
+     * `is_export` (optional, default false) marks an export sale (IRD
+     * decision D5): a zero-rated sale, forced non-taxable exactly like a PAN
+     * bill, so VAT is 0 and the whole amount lands in `nontaxable_amount`.
+     * Only allowed on a full tax invoice; see resolveExportFlag().
+     *
+     * @param  array{customer_id: int, chalani_number?: string|null, date: string, payment_mode: string, bank_account_id?: int|null, discount?: string|float, discount_type?: string, cash_amount?: string|float|null, bank_amount?: string|float|null, tds_account_id?: int|null, tds_amount?: string|float, round_off?: string|float|null, agent_id?: int|null, commission_amount?: string|float, narration?: string|null, store_id?: int|null, branch_id?: int|null, project_id?: int|null, expected_total?: string|null, replaces_sale_id?: int|null, is_export?: bool|null}  $data
      * @param  array<int, array{item_id: int, item_unit_id?: int|null, quantity: string|float, rate: string|float, discount?: string|float, discount_type?: string}>  $lines
      */
     public static function post(array $data, array $lines, User $actor): self
@@ -638,6 +707,7 @@ class Sale extends Model
      *
      * @param  array<string, mixed>  $data  Same shape as post()'s $data, plus `edit_count`: the count the
      *                                      edit form was opened at; a different count on the locked row is refused.
+     *                                      `is_export` replaces the bill's export flag when sent, and is kept when absent.
      * @param  array<int, array<string, mixed>>  $lines  Same shape as post()'s $lines.
      *
      * @throws InvalidArgumentException When a blocker applies, the form is stale, or the new content is invalid.
@@ -651,6 +721,8 @@ class Sale extends Model
             if (($blockers = $sale->editBlockers()) !== []) {
                 throw new InvalidArgumentException('This sale cannot be edited. '.implode(' ', $blockers));
             }
+
+            $sale->assertNotBeingReportedToIrd();
 
             // The new date must be in the current month too, for the same
             // reason editBlockers() refuses an earlier-month bill.
@@ -705,6 +777,7 @@ class Sale extends Model
     {
         return [
             'invoice_type' => $this->invoice_type,
+            'is_export' => (bool) $this->is_export,
             'branch_id' => $this->branch_id,
             'fiscal_year_id' => $this->fiscal_year_id,
             'customer_id' => $this->customer_id,
@@ -767,6 +840,7 @@ class Sale extends Model
         $invoiceType = $amending !== null
             ? static::lockedInvoiceType($amending, $customer, $data['invoice_type'] ?? null)
             : static::resolveInvoiceType($customer, $data['invoice_type'] ?? null, $settings);
+        $isExport = static::resolveExportFlag($data, $invoiceType, $amending);
         // Branch and store together (plan 12, I5/I6): the requested
         // branch, else the store's, else the actor's posting branch; the
         // store defaults inside that branch. The voucher below and the
@@ -794,7 +868,8 @@ class Sale extends Model
             'discount_type' => $data['discount_type'] ?? 'flat',
             'tds_amount' => $data['tds_amount'] ?? '0',
             'round_off' => $settings->effectiveRoundOff($data['round_off'] ?? null),
-            'force_non_taxable' => $invoiceType === 'pan',
+            // A PAN bill and an export (zero-rated, IRD D5) bill both carry no VAT.
+            'force_non_taxable' => $invoiceType === 'pan' || $isExport,
             'expected_total' => $data['expected_total'] ?? null,
         ]);
 
@@ -890,6 +965,7 @@ class Sale extends Model
             'tds_account_id' => $tdsAccountId,
             'tds_amount' => $totals->tdsAmount,
             'narration' => $data['narration'] ?? null,
+            'is_export' => $isExport,
         ];
 
         if ($amending !== null) {
@@ -910,6 +986,18 @@ class Sale extends Model
         }
 
         static::persistLines($sale, $preparedLines, $totals, $storeId, $data['date'], $perpetualCosts);
+
+        // Schedule 5 master bill: lines (and their discounts) exist only now,
+        // so re-sync after the observer's earlier header-only pass. Covers
+        // both post() and amend(), inside the posting transaction.
+        app(MasterBillSync::class)->syncSale($sale);
+
+        // IRD CBMS: queue the bill's log; never throws, sends after commit.
+        if ($amending === null) {
+            app(CbmsDispatcher::class)->invoiceIssued($sale);
+        } else {
+            app(CbmsDispatcher::class)->invoiceAmended($sale);
+        }
 
         return $sale;
     }
@@ -1060,7 +1148,7 @@ class Sale extends Model
      * checked - an estimate is a price, not a posting - so the payment fields
      * are taken as the cashier has them right now.
      *
-     * @param  array{customer_id: int, chalani_number?: string|null, date: string, payment_mode?: string|null, discount?: string|float, discount_type?: string, cash_amount?: string|float|null, bank_amount?: string|float|null, tds_amount?: string|float, narration?: string|null}  $data
+     * @param  array{customer_id: int, chalani_number?: string|null, date: string, payment_mode?: string|null, discount?: string|float, discount_type?: string, cash_amount?: string|float|null, bank_amount?: string|float|null, tds_amount?: string|float, narration?: string|null, is_export?: bool|null}  $data
      * @param  array<int, array{item_id: int, item_unit_id?: int|null, quantity: string|float, rate: string|float, discount?: string|float, discount_type?: string, bonus_quantity?: string|float|null}>  $lines
      */
     public static function estimate(array $data, array $lines): self
@@ -1068,6 +1156,7 @@ class Sale extends Model
         $settings = CompanySetting::current();
         $customer = Customer::findOrFail($data['customer_id']);
         $invoiceType = static::resolveInvoiceType($customer, $data['invoice_type'] ?? null, $settings);
+        $isExport = static::resolveExportFlag($data, $invoiceType, null);
 
         $items = Item::with('units')->whereIn('id', collect($lines)->pluck('item_id'))->get()->keyBy('id');
 
@@ -1079,7 +1168,7 @@ class Sale extends Model
             'discount_type' => $data['discount_type'] ?? 'flat',
             'tds_amount' => $data['tds_amount'] ?? '0',
             'round_off' => $settings->effectiveRoundOff($data['round_off'] ?? null),
-            'force_non_taxable' => $invoiceType === 'pan',
+            'force_non_taxable' => $invoiceType === 'pan' || $isExport,
             'expected_total' => null,
         ]);
 
@@ -1093,6 +1182,7 @@ class Sale extends Model
             'buyer_pan' => $customer->tpin,
             'buyer_address' => $customer->address,
             'invoice_type' => $invoiceType,
+            'is_export' => $isExport,
             'chalani_number' => $data['chalani_number'] ?? null,
             'date' => $data['date'],
             'payment_mode' => $paymentMode,
@@ -1378,6 +1468,32 @@ class Sale extends Model
         }
 
         return $lines;
+    }
+
+    /**
+     * Whether the bill is an export (zero-rated) sale, IRD decision D5.
+     *
+     * Read from `$data['is_export']` (any boolean-like value); an edit that
+     * does not send the key keeps the flag the bill already has. Only a full
+     * tax invoice ('full', as resolved server-side) may be an export sale:
+     * the flag is refused on an abbreviated or PAN bill rather than silently
+     * dropped.
+     *
+     * @param  array<string, mixed>  $data
+     *
+     * @throws InvalidArgumentException When an export sale is requested on a bill that is not a full tax invoice.
+     */
+    private static function resolveExportFlag(array $data, string $invoiceType, ?self $amending): bool
+    {
+        $isExport = ($data['is_export'] ?? null) !== null
+            ? filter_var($data['is_export'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) === true
+            : ($amending !== null && (bool) $amending->is_export);
+
+        if ($isExport && $invoiceType !== 'full') {
+            throw new InvalidArgumentException('Only a full tax invoice can be marked as an export sale.');
+        }
+
+        return $isExport;
     }
 
     private static function resolveInvoiceType(Customer $customer, ?string $requested, CompanySetting $settings): string
@@ -1834,6 +1950,8 @@ class Sale extends Model
             if ($sale->status === 'cancelled') {
                 throw new InvalidArgumentException('This sale has already been cancelled.');
             }
+
+            $sale->assertNotBeingReportedToIrd();
 
             if (CompanySetting::irdModeEnabled()) {
                 if ($sale->isFinalized()) {

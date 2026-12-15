@@ -53,7 +53,7 @@
             <td style="width: 50%; padding: 0;">
                 <table class="totals">
                     <tr><td>Sub Total</td><td>{{ $grossSubtotal->format() }}</td></tr>
-                    <tr><td>Discount</td><td>{{ $totalDiscount->format() }}</td></tr>
+                    <tr><td>Discount{{ $discountPercent !== null ? ' ('.$discountPercent.'%)' : '' }}</td><td>{{ $totalDiscount->format() }}</td></tr>
                     <tr><td>Taxable Amount</td><td>{{ $taxable->format() }}</td></tr>
                     @if($nontaxable->isPositive())
                         <tr><td>Non Taxable Amount</td><td>{{ $nontaxable->format() }}</td></tr>
@@ -73,6 +73,10 @@
             </td>
         </tr>
     </table>
+
+    @if($isExportSale)
+        <div style="font-size: 9px; margin-top: 4px;"><strong>Export sale - zero-rated (0% VAT)</strong></div>
+    @endif
 
     @include('pdf.ird._words')
     @include('pdf.ird._signature')

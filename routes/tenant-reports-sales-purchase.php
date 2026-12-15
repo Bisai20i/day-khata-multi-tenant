@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Http\Controllers\Tenant\Reports\Schedule5Controller;
+use App\Http\Controllers\Tenant\Reports\SalesPurchaseRegisterExportController;
 use App\Http\Controllers\Tenant\Reports\SalesPurchaseReportController;
 use Illuminate\Support\Facades\Route;
 
@@ -20,8 +22,14 @@ use Illuminate\Support\Facades\Route;
 Route::name('tenant.reports.')->prefix('reports')->group(function () {
     Route::get('/sales-register', [SalesPurchaseReportController::class, 'salesRegister'])->middleware('can:sales_reports.view')->name('sales-register');
     Route::get('/purchase-register', [SalesPurchaseReportController::class, 'purchaseRegister'])->middleware('can:purchase_reports.view')->name('purchase-register');
+    Route::get('/sales-register/export', [SalesPurchaseRegisterExportController::class, 'salesRegisterExport'])->middleware(['can:sales_reports.view', 'can:sales_reports.export'])->name('sales-register.export');
+    Route::get('/purchase-register/export', [SalesPurchaseRegisterExportController::class, 'purchaseRegisterExport'])->middleware(['can:purchase_reports.view', 'can:purchase_reports.export'])->name('purchase-register.export');
     Route::get('/sales-vat-book', [SalesPurchaseReportController::class, 'salesVatBook'])->middleware('can:tax_reports.view')->name('sales-vat-book');
     Route::get('/sales-vat-book/export', [SalesPurchaseReportController::class, 'salesVatBookExport'])->middleware(['can:tax_reports.view', 'can:tax_reports.export'])->name('sales-vat-book.export');
+    Route::get('/schedule-5', [Schedule5Controller::class, 'index'])->middleware('can:tax_reports.view')->name('schedule-5');
+    Route::get('/schedule-5/export', [Schedule5Controller::class, 'export'])->middleware(['can:tax_reports.view', 'can:tax_reports.export'])->name('schedule-5.export');
+    Route::get('/schedule-5/pdf', [Schedule5Controller::class, 'pdf'])->middleware(['can:tax_reports.view', 'can:tax_reports.export'])->name('schedule-5.pdf');
+    Route::get('/schedule-5/xml', [Schedule5Controller::class, 'xml'])->middleware(['can:tax_reports.view', 'can:tax_reports.export'])->name('schedule-5.xml');
     Route::get('/purchase-vat-book', [SalesPurchaseReportController::class, 'purchaseVatBook'])->middleware('can:tax_reports.view')->name('purchase-vat-book');
     Route::get('/purchase-vat-book/export', [SalesPurchaseReportController::class, 'purchaseVatBookExport'])->middleware(['can:tax_reports.view', 'can:tax_reports.export'])->name('purchase-vat-book.export');
     Route::get('/sales-return-register', [SalesPurchaseReportController::class, 'salesReturnRegister'])->middleware('can:sales_reports.view')->name('sales-return-register');

@@ -7,7 +7,7 @@ import { stockStatus } from '@/lib/saleCreate';
  * The actions are written against whatever `line` object is passed in, so the
  * staging row and every committed row share them.
  */
-export function useSaleCreateItems(props, activeInvoiceType = null) {
+export function useSaleCreateItems(props, activeInvoiceType = null, isExport = null) {
     const isPanInvoice = computed(() => {
         if (activeInvoiceType && activeInvoiceType.value) {
             return activeInvoiceType.value === 'pan';
@@ -88,7 +88,8 @@ export function useSaleCreateItems(props, activeInvoiceType = null) {
      * from the MRP and does not even receive it.
      *
      * A non-vatable line (or any line on a PAN invoice, which carries no VAT at
-     * all) divides by 1: the MRP is the rate.
+     * all, and any export sale, which the server zero-rates) divides by 1: the
+     * MRP is the rate.
      */
     function applyLineMrp(line, mrp) {
         line.mrp = mrp;
@@ -98,7 +99,8 @@ export function useSaleCreateItems(props, activeInvoiceType = null) {
         }
 
         const item = itemsById.value[line.item_id];
-        const vatRate = !isPanInvoice.value && item?.is_vatable ? effectiveVatRate.value : '0';
+        const isZeroRated = isPanInvoice.value || (isExport !== null && isExport.value === true);
+        const vatRate = !isZeroRated && item?.is_vatable ? effectiveVatRate.value : '0';
         const result = rateExcludingVat(mrp, vatRate);
 
         // A half-typed or malformed MRP just leaves the rate alone: the cashier is

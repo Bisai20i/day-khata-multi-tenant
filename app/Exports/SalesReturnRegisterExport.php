@@ -58,6 +58,7 @@ class SalesReturnRegisterExport implements FromCollection, WithColumnFormatting,
             'entry' => null,
             'subtotal' => $this->totals['subtotal'] ?? '0.00',
             'nontaxable_amount' => $this->totals['nontaxable_amount'],
+            'export_amount' => $this->totals['export_amount'] ?? '0.00',
             'taxable_amount' => $this->totals['taxable_amount'],
             'vat_amount' => $this->totals['vat_amount'],
             'round_off' => $this->totals['round_off'] ?? '0.00',
@@ -73,7 +74,7 @@ class SalesReturnRegisterExport implements FromCollection, WithColumnFormatting,
      */
     public function headings(): array
     {
-        $headings = ['SN', 'Date (BS)', 'Date (AD)', 'Credit Note #', 'Against Invoice #', 'Buyer', 'Buyer PAN', 'Entry', 'Sub Total', 'Non-Taxable', 'Taxable', 'VAT', 'Round Off', 'Total'];
+        $headings = ['SN', 'Date (BS)', 'Date (AD)', 'Credit Note #', 'Against Invoice #', 'Buyer', 'Buyer PAN', 'Entry', 'Sub Total', 'Non-Taxable', 'Export Sales', 'Taxable', 'VAT', 'Round Off', 'Total'];
 
         $headings = $this->withBranch ? [...$headings, 'Branch'] : $headings;
 
@@ -113,6 +114,7 @@ class SalesReturnRegisterExport implements FromCollection, WithColumnFormatting,
             'L' => NumberFormat::FORMAT_NUMBER_00,
             'M' => NumberFormat::FORMAT_NUMBER_00,
             'N' => NumberFormat::FORMAT_NUMBER_00,
+            'O' => NumberFormat::FORMAT_NUMBER_00,
         ];
     }
 
@@ -133,6 +135,7 @@ class SalesReturnRegisterExport implements FromCollection, WithColumnFormatting,
             $row['entry'] ?? '',
             Money::of($row['subtotal'] ?? '0')->toFloat(),
             Money::of($row['nontaxable_amount'])->toFloat(),
+            Money::of($row['export_amount'] ?? '0')->toFloat(),
             Money::of($row['taxable_amount'])->toFloat(),
             Money::of($row['vat_amount'])->toFloat(),
             Money::of($row['round_off'] ?? '0')->toFloat(),

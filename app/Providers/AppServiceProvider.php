@@ -11,6 +11,7 @@ use App\Models\Brand;
 use App\Models\CapitalPurchase;
 use App\Models\CapitalPurchaseSettlement;
 use App\Models\CapitalSale;
+use App\Models\CbmsInvoiceLog;
 use App\Models\CompanySetting;
 use App\Models\Customer;
 use App\Models\FiscalYear;
@@ -27,6 +28,7 @@ use App\Models\Payment;
 use App\Models\PayrollPayment;
 use App\Models\PayrollRun;
 use App\Models\PlatformAdmin;
+use App\Models\PrintLog;
 use App\Models\ProductionCompletion;
 use App\Models\ProductionDirectCost;
 use App\Models\ProductionEntry;
@@ -45,8 +47,12 @@ use App\Models\Store;
 use App\Models\Supplier;
 use App\Models\User;
 use App\Observers\ActivityLogObserver;
+use App\Observers\MasterBillObserver;
 use App\Support\Branches\BranchContext;
 use App\Support\Branches\BranchPrintDetails;
+use App\Support\Cbms\CbmsClientContract;
+use App\Support\Cbms\LiveHttpCbmsClient;
+use App\Support\Cbms\SimulationCbmsClient;
 use Illuminate\Contracts\View\View as ViewContract;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Support\Facades\Event;
@@ -61,7 +67,20 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        // IRD CBMS client. Singleton so SimulationCbmsClient keeps its
+        // in-memory state within a process. Only an explicit `simulation`
+        // or `live` mode is accepted: any other value (a typo, an empty
+        // string) fails loudly instead of silently simulating and marking
+        // invoices as sent when nothing reached IRD.
+        $this->app->singleton(CbmsClientContract::class, function (): CbmsClientContract {
+            $mode = config('services.cbms.mode');
+
+            return match ($mode) {
+                'simulation' => new SimulationCbmsClient,
+                'live' => new LiveHttpCbmsClient,
+                default => throw new \RuntimeException('CBMS mode "'.(is_scalar($mode) ? $mode : gettype($mode)).'" is not supported: use "simulation" or "live".'),
+            };
+        });
     }
 
     /**
@@ -74,6 +93,13 @@ class AppServiceProvider extends ServiceProvider
         // instead of editing each model's own file - keeps this the only
         // place that knows about the activity-log feature, so it never
         // collides with other passes that own these models' files.
+        // Schedule 5 (IRD 6(ङ)) stored master bills, kept current as invoices,
+        // credit notes, prints and CBMS sends change.
+        Sale::observe(MasterBillObserver::class);
+        SalesReturn::observe(MasterBillObserver::class);
+        PrintLog::observe(MasterBillObserver::class);
+        CbmsInvoiceLog::observe(MasterBillObserver::class);
+
         Sale::observe(ActivityLogObserver::class);
         Purchase::observe(ActivityLogObserver::class);
         SalesReturn::observe(ActivityLogObserver::class);

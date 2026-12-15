@@ -32,9 +32,11 @@ const props = defineProps({
                 count: 0,
                 subtotal: '0.00',
                 nontaxable_amount: '0.00',
+                export_amount: '0.00',
                 taxable_amount: '0.00',
                 vat_amount: '0.00',
                 total: '0.00',
+                discount: '0.00',
             });
 
             return { output: emptySide(), input: emptySide(), netVatPayable: '0.00' };
@@ -142,9 +144,11 @@ const baseColumns = [
     { id: 'party_pan', header: 'PAN', numeric: false, cell: ({ row }) => row.original.party_pan ?? '-' },
     { ...money('subtotal'), header: 'Total Before Tax' },
     { ...money('nontaxable_amount'), header: 'Exempt' },
+    { ...money('export_amount'), header: 'Export Sales' },
     { ...money('taxable_amount'), header: 'Taxable' },
     { ...money('vat_amount'), header: 'VAT' },
     { ...money('total'), header: 'Total' },
+    { ...money('discount'), header: 'Discount' },
 ];
 
 // The branch column exists only for a multi-branch company.
@@ -172,8 +176,10 @@ const sides = computed(() => [
 const sideLines = [
     { key: 'subtotal', label: 'Total Before Tax' },
     { key: 'nontaxable_amount', label: 'Exempt' },
+    { key: 'export_amount', label: 'Export Sales' },
     { key: 'taxable_amount', label: 'Taxable' },
     { key: 'vat_amount', label: 'VAT' },
+    { key: 'discount', label: 'Discount' },
 ];
 </script>
 

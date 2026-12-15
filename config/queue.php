@@ -49,7 +49,12 @@ return [
 
         'database' => [
             'driver' => 'database',
-            'connection' => env('DB_QUEUE_CONNECTION'),
+            // Pinned to the central database: left null the queue would follow
+            // the default connection, which is the tenant database while a
+            // tenant is initialized - a job dispatched then lands in a tenant
+            // `jobs` table no worker reads (CBMS send jobs dispatch from tenant
+            // requests).
+            'connection' => env('DB_QUEUE_CONNECTION', env('DB_CONNECTION', 'sqlite')),
             'table' => env('DB_QUEUE_TABLE', 'jobs'),
             'queue' => env('DB_QUEUE', 'default'),
             'retry_after' => (int) env('DB_QUEUE_RETRY_AFTER', 90),

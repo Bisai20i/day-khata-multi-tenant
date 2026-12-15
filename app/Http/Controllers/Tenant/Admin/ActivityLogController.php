@@ -104,6 +104,9 @@ class ActivityLogController extends Controller
             StaffAdvance::class,
             PayComponent::class,
             StaffPayItem::class,
+            // Also the subject of sign-in audit rows (actions login, logout,
+            // login_failed) written by App\Listeners\LogAuthActivity, so
+            // filtering by User shows them alongside user-account changes.
             User::class,
             FiscalYear::class,
             Role::class,

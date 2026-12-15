@@ -60,6 +60,8 @@ class SalesVatBookExport implements FromCollection, WithColumnFormatting, WithHe
             'entry' => null,
             'subtotal' => $this->totals['subtotal'] ?? '0.00',
             'nontaxable_amount' => $this->totals['nontaxable_amount'],
+            'export_amount' => $this->totals['export_amount'] ?? '0.00',
+            'discount' => $this->totals['discount'] ?? '0.00',
             'taxable_amount' => $this->totals['taxable_amount'],
             'vat_amount' => $this->totals['vat_amount'],
             'capital_amount' => $this->totals['capital_amount'],
@@ -76,7 +78,7 @@ class SalesVatBookExport implements FromCollection, WithColumnFormatting, WithHe
      */
     public function headings(): array
     {
-        $headings = ['SN', 'Date (BS)', 'Date (AD)', 'Invoice #', 'Buyer', 'Buyer PAN', 'Type', 'Entry', 'Sub Total', 'Non-Taxable', 'Taxable', 'VAT', 'Capital', 'Round Off', 'Total'];
+        $headings = ['SN', 'Date (BS)', 'Date (AD)', 'Invoice #', 'Buyer', 'Buyer PAN', 'Type', 'Entry', 'Sub Total', 'Non-Taxable', 'Export Sales', 'Discount', 'Taxable', 'VAT', 'Capital', 'Round Off', 'Total'];
 
         $headings = $this->withBranch ? [...$headings, 'Branch'] : $headings;
 
@@ -117,6 +119,8 @@ class SalesVatBookExport implements FromCollection, WithColumnFormatting, WithHe
             'M' => NumberFormat::FORMAT_NUMBER_00,
             'N' => NumberFormat::FORMAT_NUMBER_00,
             'O' => NumberFormat::FORMAT_NUMBER_00,
+            'P' => NumberFormat::FORMAT_NUMBER_00,
+            'Q' => NumberFormat::FORMAT_NUMBER_00,
         ];
     }
 
@@ -137,6 +141,8 @@ class SalesVatBookExport implements FromCollection, WithColumnFormatting, WithHe
             $row['entry'] ?? '',
             Money::of($row['subtotal'] ?? '0')->toFloat(),
             Money::of($row['nontaxable_amount'])->toFloat(),
+            Money::of($row['export_amount'] ?? '0')->toFloat(),
+            Money::of($row['discount'] ?? '0')->toFloat(),
             Money::of($row['taxable_amount'])->toFloat(),
             Money::of($row['vat_amount'])->toFloat(),
             Money::of($row['capital_amount'])->toFloat(),

@@ -9,6 +9,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Account;
 use App\Models\Agent;
 use App\Models\Area;
+use App\Models\CbmsInvoiceLog;
 use App\Models\CompanySetting;
 use App\Models\Customer;
 use App\Models\FiscalYear;
@@ -33,11 +34,13 @@ use App\Support\Branches\BranchContext;
 use App\Support\Branches\BranchFormOptions;
 use App\Support\Branches\BranchListFilter;
 use App\Support\Branches\BranchStockDisplay;
+use App\Support\Cbms\CbmsSendService;
 use App\Support\Money\Money;
 use App\Support\NepaliCalendar;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Barryvdh\DomPDF\PDF as DomPdf;
 use Brick\Math\BigDecimal;
+use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -142,6 +145,9 @@ class SaleController extends Controller
             // Only in IRD mode: a company that has not opted in pays for none of it.
             ->when((bool) $settings->ird_mode_enabled, fn ($query) => $query
                 ->withExists('printLogs as is_printed')
+                ->withExists(['cbmsInvoiceLog as is_sent_to_ird' => fn ($logs) => $logs->where('status', 'sent')])
+                // CBMS sync state for the read-only list badge (null = no log row): one correlated subquery, no N+1.
+                ->withAggregate('cbmsInvoiceLog as cbms_status', 'status')
                 ->addSelect([
                     'credit_note_kind' => DB::table('sales_returns')
                         ->select('sales_returns.credit_note_kind')
@@ -167,7 +173,7 @@ class SaleController extends Controller
         $irdMode = (bool) $settings->ird_mode_enabled;
         $sales->through(function (Sale $sale) use ($mayEdit, $mayCorrect, $irdMode): Sale {
             $posted = $sale->status === 'posted';
-            $irdLocked = $irdMode && (bool) $sale->is_printed;
+            $irdLocked = $irdMode && ((bool) $sale->is_printed || (bool) $sale->is_sent_to_ird);
 
             $sale->ird_locked = $irdLocked;
             $sale->can_edit = $mayEdit && $posted && ! $irdLocked;
@@ -523,6 +529,7 @@ class SaleController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $data = $request->validate($this->storeRules(), ['date.before_or_equal' => 'The bill date cannot be in the future.']);
+        $data['is_export'] = $request->boolean('is_export');
 
         try {
             $sale = Sale::post(
@@ -600,6 +607,7 @@ class SaleController extends Controller
             'date.before_or_equal' => 'The bill date cannot be in the future.',
             'edit_count' => 'This form is out of date. Reload the page and try again.',
         ]);
+        $data['is_export'] = $request->boolean('is_export');
 
         try {
             $sale = $sale->amend(
@@ -640,6 +648,7 @@ class SaleController extends Controller
         ], [
             'date.before_or_equal' => 'The bill date cannot be in the future.',
         ]);
+        $data['is_export'] = $request->boolean('is_export');
 
         try {
             ['credit_note' => $creditNote, 'replacement' => $replacement] = SalesCorrectionService::correct(
@@ -735,6 +744,7 @@ class SaleController extends Controller
             'id' => $sale->id,
             'invoice_number' => $sale->invoice_number,
             'invoice_type' => $sale->invoice_type,
+            'is_export' => (bool) $sale->is_export,
             // Sent back with the save: Sale::amend() refuses it when someone
             // else edited the bill after this form was opened.
             'edit_count' => (int) $sale->edit_count,
@@ -796,6 +806,7 @@ class SaleController extends Controller
             'date' => $sale->date->format('Y-m-d'),
             'date_bs' => NepaliCalendar::formatBs($sale->date),
             'customer_name' => $sale->buyer_name,
+            'is_export' => (bool) $sale->is_export,
             'payment_mode' => $sale->payment_mode,
             'lines' => $sale->lines->map(fn ($line): array => [
                 'name' => $line->item->name,
@@ -852,6 +863,24 @@ class SaleController extends Controller
             // Optional override; Sale::resolveInvoiceType() enforces the
             // customer's invoicing_mode and falls back to company settings.
             'invoice_type' => ['nullable', 'string', 'in:full,abbreviated,pan'],
+            // Export (zero-rated) tax invoice. Only a full tax invoice can be
+            // an export: an abbreviated or PAN bill is refused here, and
+            // Sale::post() re-checks the type it finally resolves.
+            'is_export' => ['nullable', 'boolean', function (string $attribute, mixed $value, Closure $fail) use ($editing): void {
+                if (! filter_var($value, FILTER_VALIDATE_BOOLEAN)) {
+                    return;
+                }
+
+                $requested = request()->input('invoice_type');
+
+                // The company-default PAN check only applies to a new bill: an
+                // edit or correction keeps its own (locked) invoice type, which
+                // Sale::resolveExportFlag() re-validates.
+                if (in_array($requested, ['abbreviated', 'pan'], true)
+                    || ($editing === null && CompanySetting::current()->active_invoice_type === 'pan')) {
+                    $fail('Only a full tax invoice can be marked as an export.');
+                }
+            }],
             'chalani_number' => ['nullable', 'string', 'max:100'],
             'date' => ['required', 'date', 'before_or_equal:'.now('Asia/Kathmandu')->toDateString()],
             'payment_mode' => ['required', 'in:cash,bank,partial,credit'],
@@ -1038,6 +1067,7 @@ class SaleController extends Controller
             // view modal can show why Edit is unavailable.
             $editBlockers = $sale->editBlockers();
             $sale->edit_blockers = $editBlockers;
+            $sale->is_export = (bool) $sale->is_export;
             $sale->can_edit = (bool) $request->user()?->can('sales.edit') && $sale->status === 'posted' && $editBlockers === [];
 
             // IRD: the print lock, whether a correction or credit-note
@@ -1050,8 +1080,23 @@ class SaleController extends Controller
             $sale->ird_locked = $irdLocked;
             $sale->correction_blockers = $correctionBlockers;
             $sale->can_correct = $irdLocked && (bool) $request->user()?->can('sales.correct') && (bool) $request->user()?->can('sales.edit') && $correctionBlockers === [];
-            // The three lookups only matter for a company in IRD mode.
+            // Read-only CBMS sync state for the badge; tenant staff cannot retry
+            // (central admins do), so only the status and a needs-attention flag.
+            // The log's error_message is internal (IRD excerpts, exception text,
+            // operator notes) and is deliberately never sent to tenant staff.
+            $sale->cbms_status = null;
+            $sale->cbms_needs_attention = false;
+            // The lookup only matters for a company in IRD mode.
             if (CompanySetting::irdModeEnabled()) {
+                $cbmsLog = $sale->cbmsInvoiceLog()->first(['id', 'sale_id', 'status', 'error_message']);
+                $sale->cbms_status = $cbmsLog?->status;
+                // A transport failure is retried automatically and needs no action.
+                $sale->cbms_needs_attention = $cbmsLog !== null && (
+                    $cbmsLog->status === CbmsInvoiceLog::STATUS_NEEDS_REVIEW
+                    || ($cbmsLog->status === CbmsInvoiceLog::STATUS_FAILED
+                        && ! str_starts_with((string) $cbmsLog->error_message, CbmsSendService::UNREACHABLE_MARKER))
+                );
+
                 BranchContext::unrestricted(function () use ($sale): void {
                     $sale->credit_note_kind = SalesReturn::query()
                         ->where('sale_id', $sale->id)
@@ -1118,7 +1163,7 @@ class SaleController extends Controller
     {
         $data = $request->validate([
             ...Arr::only($this->storeRules(), [
-                'customer_id', 'invoice_type', 'chalani_number', 'date', 'discount', 'discount_type',
+                'customer_id', 'invoice_type', 'is_export', 'chalani_number', 'date', 'discount', 'discount_type',
                 'cash_amount', 'bank_amount', 'tds_amount', 'round_off', 'narration',
                 'lines', 'lines.*.item_id', 'lines.*.item_unit_id', 'lines.*.quantity', 'lines.*.rate',
                 'lines.*.discount', 'lines.*.discount_type', 'lines.*.bonus_quantity',
@@ -1129,6 +1174,7 @@ class SaleController extends Controller
             'lines.*.item_id' => ['required', 'exists:items,id'],
             'payment_mode' => ['nullable', 'in:cash,bank,partial,credit'],
         ], ['date.before_or_equal' => 'The bill date cannot be in the future.']);
+        $data['is_export'] = $request->boolean('is_export');
 
         try {
             $sale = Sale::estimate(Arr::except($data, ['lines']), $data['lines']);

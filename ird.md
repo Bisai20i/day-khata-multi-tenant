@@ -586,3 +586,34 @@ Not done / known limits:
 - Row hints on an already open sales list go stale after printing in another tab (edit() re-checks and opens the right form).
 - A credit note against a bill with a negative-quantity adjustment line, a zero-value bill, or a future-dated bill cannot be issued by this flow (refused with a message).
 - The migration adds a unique index plus FK on `sales` (table rebuild on MySQL): run in a quiet window; rollback on MySQL still to be checked.
+
+### 16.13 Phase 4-5 status (export sales, report formats, Schedule 5, CBMS), 2026-12-14
+
+No production data exists (user, 2026-12-14), so no backfill commands or data migrations were written. All behaviour is gated by `ird_mode_enabled` (CBMS also by `cbms_enabled`). Migrations `2026_12_14_100000` to `130000` need `tenants:migrate` (MySQL rollback check still open); run `event:cache` on deploy.
+
+Built:
+- **Export sales (D5):** `sales.is_export` (zero-rated FULL tax invoice only; forces `force_non_taxable`; linked returns inherit it). Export Sales and Discount columns in the Sales VAT Book, Unified VAT Register and Sales Return Register (+ Excel). Invoice templates: discount %, export note, abbreviated payment/taxable rows, credit/debit-note fixes. TDS, Sales Register and Purchase Register exports.
+- **Schedule 5 (T-N2/T-N3/T-F1):** stored `master_bills` (observer + explicit sync call in `Sale::issue()`; CBMS-sync columns refreshed by `CbmsSendService`); report at `/reports/schedule-5` (page, Excel, PDF, XML) under `tax_reports.view/export`; inactive rows are listed but excluded from totals. XML element names are our own: check against the IRD sample.
+- **CBMS:** contract + simulation + `LiveHttpCbmsClient` (https only, no redirects, password never stored/logged); encrypted credentials (SuperAdmin-only, Central settings card); `cbms_invoice_logs`; `CbmsPayloadBuilder` (exact decimals as bare JSON numbers), `CbmsInvoiceService` (queue), `CbmsSendService` (atomic claim, stale-claim recovery, retry rules, billreturn only after its bill is `sent`, document read under row lock so an edit cannot race a send), `CbmsDispatcher` + `SendCbmsDocumentJob` (after-commit, tenant id carried in the job), commands `cbms:send-pending` (hourly), `cbms:retry-failed` (:30), `cbms:sync-nightly` (00:05 Asia/Kathmandu), `cbms:queue-pending`. `Sale::isSentToIrd()` reads the log; `amend()`/`cancel()` refuse while a send is in flight. `config/queue.php`: database queue pinned to the central connection.
+- **Audit (T-N9):** login/logout/failed-login/impersonation events in the activity log.
+
+Not done / known limits:
+- T-C9 status UI (log list, retry, needs-review resolution incl. a person-triggered "mark as sent after checking the IRD portal"), sales-list sync badges.
+- A bill IRD already holds (needs_review "exists", or failed with an uncertain send) is not treated as sent for the edit lock.
+- A bill IRD accepted whose resend returned 101 stays `needs_review` and blocks its credit notes until marked sent by hand.
+- Cancelling a sent bill outright (D7) sends no billreturn; only the credit-note correction path reports it.
+- Quotation-to-sale conversion cannot carry the export flag; BS calendar throws after ~2034; ~30-40 extra queries per sale post (constant).
+- Credit-note `amount` is net (invoice amount is gross); no round-off column; `total_sales` includes round-off (confirm IRD accepts on the test account); `master_bills` BS date uses `-`, CBMS logs use `.`.
+- Tests the user should expect to fail: `VatReportExportTest` (column indexes), `SalesPurchaseReportTest`/`VatSalesPurchaseReportFormatsTest` (Non-Taxable on export sales), `SalesReturnCommissionTest` (deleted agent, by design). No tests were written for any of this.
+- Still open: Phase 6 (backup prune/retention, failure alerts, restore doc, manual + Help page, HTTPS/trustProxies, registration docs, runbook), T-V1 Sales/Purchase Book PDFs, T-E1/E2 XML helper and report PDFs, Phase 7 sign-off.
+
+### 16.14 T-C9 status UI (2026-12-14)
+Done:
+- Central (platform admin) CBMS log screens per company: `/tenants/{tenant}/cbms-logs` (list with status chips, filters, search), a detail page with request/response, Retry (synchronous `CbmsSendService::retryFailed` inside `$tenant->run()`), and "Mark as sent" (note + confirm; `CbmsLogResolution::markSent`, one conditional UPDATE failed/needs_review -> sent, refreshes Schedule 5 sync columns, dispatches the send jobs of credit notes that were waiting on that bill). Both actions are written to `PlatformAdminActivityLog` (`cbms.retry`, `cbms.mark_sent`). Files: `routes/central-cbms-logs.php`, `CbmsLogController`, `CbmsLogResolution`, `resources/js/pages/Central/Tenants/CbmsLogs/**`, a "CBMS logs" button on the central tenant page.
+- Tenant side, read-only: a sync badge on the sales list and the sale view modal (`cbms_status`, `cbms_needs_attention`). The log's internal `error_message` is never sent to tenant staff. The sales-list lock badge now reads "Locked" (printed or sent to IRD).
+Known limits / decisions:
+- Retry and mark-sent are open to every platform admin (no `can:platform-owner` gate). Mark-sent is a compliance assertion; gating it to the owner is a one-line middleware change.
+- A manually marked row shows in Schedule 5 as a realtime sync (`is_realtime` is true for any `sent` row).
+- Mark-sent does not check that the sale/return is still posted.
+- Credit-note logs (billreturn) are not shown in the tenant sales-return screens yet, only bill logs on the sales list/modal.
+- Still open: edit lock for uncertain sends (needs_review "exists", uncertain/stale failed).

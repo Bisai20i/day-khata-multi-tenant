@@ -82,7 +82,7 @@ class TenantCompanySettingController extends Controller
         // name, so serializing it later (e.g. its timestamps) would reach
         // for a connection reconnectToCentral() already purged, throwing
         // "Database connection [tenant] not configured."
-        [$settings, $stores, $invoiceNumbering] = $tenant->run(function () {
+        [$settings, $stores, $invoiceNumbering, $cbms] = $tenant->run(function () {
             $settings = CompanySetting::current();
             $invoiceNumbering = $this->invoiceNumbering($settings);
 
@@ -90,6 +90,14 @@ class TenantCompanySettingController extends Controller
                 $settings->toArray(),
                 Store::where('is_active', true)->orderBy('name')->get(['id', 'name'])->toArray(),
                 $invoiceNumbering,
+                // The CBMS password is write-only: only whether one is stored
+                // ever leaves the server (it is also #[Hidden] on the model).
+                [
+                    'enabled' => (bool) $settings->cbms_enabled,
+                    'username' => $settings->cbms_username,
+                    'has_password' => $settings->hasCbmsPassword(),
+                    'sync_mode' => $settings->cbms_sync_mode,
+                ],
             ];
         });
 
@@ -101,11 +109,18 @@ class TenantCompanySettingController extends Controller
             'settings' => $settings,
             'stores' => $stores,
             'invoiceNumbering' => $invoiceNumbering,
+            'cbms' => $cbms,
         ]);
     }
 
     public function update(Request $request, Tenant $tenant): RedirectResponse
     {
+        // The CBMS password is taken out of the request BEFORE validation: a
+        // failed validation flashes the request input into the session, and
+        // only password/current_password/password_confirmation are exempt from
+        // that by default - this secret must never be written there.
+        $cbmsPassword = $this->pullCbmsPassword($request);
+
         $data = $request->validate([
             'company_name' => ['required', 'string', 'max:255'],
             'address' => ['nullable', 'string', 'max:255'],
@@ -146,12 +161,41 @@ class TenantCompanySettingController extends Controller
             'purchase_return_prefix' => ['required', 'string', 'max:20'],
             // Absent from the request leaves the stored value untouched.
             'ird_mode_enabled' => ['boolean'],
+            // IRD CBMS credentials. Absent keys leave the stored value
+            // untouched; the password is handled separately (write-only).
+            'cbms_enabled' => ['boolean'],
+            'cbms_username' => ['nullable', 'string', 'max:100'],
         ]);
 
         $this->assertPrefixesAreDistinct($data);
         $this->assertIrdModeHasSharedNumbering($data, $tenant);
 
-        $tenant->run(fn () => CompanySetting::current()->update($data));
+        // Tenant::run() has no try/finally, so an exception thrown inside it
+        // would leave tenancy initialized: errors are returned out of the
+        // closure and thrown after it, like setStartingNumber() does.
+        $cbmsErrors = $tenant->run(function () use ($data, $cbmsPassword): array {
+            $settings = CompanySetting::current();
+
+            $errors = $this->cbmsErrors($data, $cbmsPassword, $settings);
+
+            if ($errors !== []) {
+                return $errors;
+            }
+
+            // A blank password means "keep the stored one" - never overwrite
+            // the secret with an empty value.
+            if ($cbmsPassword !== null) {
+                $data['cbms_password'] = $cbmsPassword;
+            }
+
+            $settings->update($data);
+
+            return [];
+        });
+
+        if ($cbmsErrors !== []) {
+            throw ValidationException::withMessages($cbmsErrors);
+        }
 
         return redirect()->route('central.tenants.settings.edit', $tenant)->with('status', 'Settings updated.');
     }
@@ -248,6 +292,73 @@ class TenantCompanySettingController extends Controller
         if ($duplicates !== []) {
             throw ValidationException::withMessages($duplicates);
         }
+    }
+
+    /**
+     * Removes cbms_password from the request (every input bag) and returns it,
+     * or null when it was absent or blank. Returned as-is, not trimmed: a
+     * password may legitimately start or end with a space.
+     */
+    private function pullCbmsPassword(Request $request): ?string
+    {
+        $value = $request->input('cbms_password');
+
+        $request->request->remove('cbms_password');
+        $request->query->remove('cbms_password');
+
+        if ($request->isJson()) {
+            $request->json()->remove('cbms_password');
+        }
+
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        if (! is_string($value) || mb_strlen($value) > 255) {
+            throw ValidationException::withMessages([
+                'cbms_password' => 'The CBMS password must be text of at most 255 characters.',
+            ]);
+        }
+
+        return trim($value) === '' ? null : $value;
+    }
+
+    /**
+     * CBMS can only be on when it has everything it needs to push an invoice:
+     * a username, a stored password and the seller PAN. Judged on the state
+     * the settings WILL have after this request (request values over stored
+     * ones), so neither enabling an incomplete setup nor blanking a field of
+     * an already-enabled one gets through. Returns the field errors (empty when
+     * fine) rather than throwing, so it is safe inside the tenant's run().
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, string>
+     */
+    private function cbmsErrors(array $data, ?string $newPassword, CompanySetting $settings): array
+    {
+        $enabled = array_key_exists('cbms_enabled', $data) ? (bool) $data['cbms_enabled'] : (bool) $settings->cbms_enabled;
+
+        if (! $enabled) {
+            return [];
+        }
+
+        $errors = [];
+
+        $username = array_key_exists('cbms_username', $data) ? $data['cbms_username'] : $settings->cbms_username;
+        if (trim((string) $username) === '') {
+            $errors['cbms_username'] = 'A CBMS username is required to enable CBMS.';
+        }
+
+        if ($newPassword === null && ! $settings->hasCbmsPassword()) {
+            $errors['cbms_password'] = 'A CBMS password is required to enable CBMS.';
+        }
+
+        $pan = array_key_exists('pan_vat_number', $data) ? $data['pan_vat_number'] : $settings->pan_vat_number;
+        if (trim((string) $pan) === '') {
+            $errors['cbms_enabled'] = 'Set the seller PAN/VAT number before enabling CBMS.';
+        }
+
+        return $errors;
     }
 
     /**

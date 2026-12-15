@@ -373,7 +373,7 @@ class SalesPurchaseReportController extends Controller
         return [
             'rows' => $rows,
             'totals' => [
-                ...$this->totalsFor($rows, ['subtotal', 'nontaxable_amount', 'taxable_amount', 'vat_amount', 'capital_amount', 'round_off', 'total']),
+                ...$this->totalsFor($rows, ['subtotal', 'nontaxable_amount', 'export_amount', 'discount', 'taxable_amount', 'vat_amount', 'capital_amount', 'round_off', 'total']),
                 'count' => $rows->count(),
             ],
             'from' => $from,
@@ -416,7 +416,7 @@ class SalesPurchaseReportController extends Controller
         return [
             'rows' => $rows,
             'totals' => [
-                ...$this->totalsFor($rows, ['subtotal', 'nontaxable_amount', 'taxable_amount', 'vat_amount', 'round_off', 'total']),
+                ...$this->totalsFor($rows, ['subtotal', 'nontaxable_amount', 'export_amount', 'taxable_amount', 'vat_amount', 'round_off', 'total']),
                 'count' => $rows->count(),
             ],
             'from' => $from,
@@ -497,8 +497,14 @@ class SalesPurchaseReportController extends Controller
     {
         $sign = $entry === 'cancelled' ? -1 : 1;
         $taxable = $this->signed($sale->taxable_amount, $sign);
-        $nontaxable = $this->signed($sale->nontaxable_amount, $sign);
-        $subtotal = Money::of($taxable)->plus(Money::of($nontaxable))->toString();
+        $nontaxableGross = $this->signed($sale->nontaxable_amount, $sign);
+        $subtotal = Money::of($taxable)->plus(Money::of($nontaxableGross))->toString();
+
+        // An export sale is a zero-rated tax invoice whose whole amount sits in
+        // nontaxable_amount: show it under Export Sales, and keep the plain
+        // exempt/non-taxable column to what is left so the columns still add up.
+        $export = $sale->is_export ? $nontaxableGross : Money::zero()->toString();
+        $nontaxable = Money::of($nontaxableGross)->minus(Money::of($export))->toString();
 
         return [
             'kind' => 'sale',
@@ -512,6 +518,8 @@ class SalesPurchaseReportController extends Controller
             'buyer_pan' => $sale->buyer_pan ?? $sale->customer?->tpin,
             'subtotal' => $subtotal,
             'nontaxable_amount' => $nontaxable,
+            'export_amount' => $export,
+            'discount' => $this->signed((string) ($sale->discount_amount ?? '0'), $sign),
             'taxable_amount' => $taxable,
             'vat_amount' => $this->signed($sale->vat_amount, $sign),
             'capital_amount' => Money::zero()->toString(),
@@ -543,6 +551,8 @@ class SalesPurchaseReportController extends Controller
             'buyer_pan' => $sale->buyer_pan ?? $sale->customer?->tpin,
             'subtotal' => $subtotal,
             'nontaxable_amount' => $nontaxable,
+            'export_amount' => Money::zero()->toString(),
+            'discount' => Money::zero()->toString(),
             'taxable_amount' => $taxable,
             'vat_amount' => $this->signed($sale->vat_amount, $sign),
             'capital_amount' => $this->signed($sale->taxable_amount, $sign),
@@ -715,7 +725,7 @@ class SalesPurchaseReportController extends Controller
     private function salesReturnRegisterRows(string $from, string $to, ?int $storeId, BranchFilter $branchFilter): Collection
     {
         $issued = SalesReturn::query()
-            ->with(['sale:id,invoice_number,customer_id,buyer_name,buyer_pan', 'sale.customer:id,name,tpin'])
+            ->with(['sale:id,invoice_number,customer_id,buyer_name,buyer_pan,is_export', 'sale.customer:id,name,tpin'])
             ->whereIn('status', ['posted', 'cancelled'])
             ->whereDate('date', '>=', $from)
             ->whereDate('date', '<=', $to)
@@ -727,7 +737,7 @@ class SalesPurchaseReportController extends Controller
             ->map(fn (SalesReturn $return) => $this->withBranch($this->salesReturnRow($return, $return->date->toDateString(), 'issued'), $return, $branchFilter));
 
         $cancelled = $this->cancelledInPeriod(
-            SalesReturn::query()->with(['sale:id,invoice_number,customer_id,buyer_name,buyer_pan', 'sale.customer:id,name,tpin']),
+            SalesReturn::query()->with(['sale:id,invoice_number,customer_id,buyer_name,buyer_pan,is_export', 'sale.customer:id,name,tpin']),
             $from,
             $to,
         )
@@ -746,8 +756,15 @@ class SalesPurchaseReportController extends Controller
     {
         $sign = $entry === 'cancelled' ? -1 : 1;
         $taxable = $this->signed($return->taxable_amount, $sign);
-        $nontaxable = $this->signed($return->nontaxable_amount, $sign);
-        $subtotal = Money::of($taxable)->plus(Money::of($nontaxable))->toString();
+        $nontaxableGross = $this->signed($return->nontaxable_amount, $sign);
+        $subtotal = Money::of($taxable)->plus(Money::of($nontaxableGross))->toString();
+
+        // A return carries no is_export of its own: it follows its parent
+        // invoice. A credit note against an export sale reverses Export Sales
+        // (not Exempt), so invoice + full credit note nets Export to zero. An
+        // unlinked return has no parent sale and is never an export.
+        $export = $return->sale?->is_export ? $nontaxableGross : Money::zero()->toString();
+        $nontaxable = Money::of($nontaxableGross)->minus(Money::of($export))->toString();
 
         return [
             'kind' => 'sales_return',
@@ -761,6 +778,7 @@ class SalesPurchaseReportController extends Controller
             'buyer_pan' => $return->sale?->buyer_pan ?? $return->sale?->customer?->tpin,
             'subtotal' => $subtotal,
             'nontaxable_amount' => $nontaxable,
+            'export_amount' => $export,
             'taxable_amount' => $taxable,
             'vat_amount' => $this->signed($return->vat_amount, $sign),
             'tds_amount' => $this->signed($return->tds_amount, $sign),

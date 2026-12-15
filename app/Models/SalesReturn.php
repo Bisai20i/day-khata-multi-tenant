@@ -13,6 +13,7 @@ use App\Support\Billing\RoundOffPosting;
 use App\Support\Branches\BranchAccounts;
 use App\Support\Branches\BranchContext;
 use App\Support\Branches\DocumentBranch;
+use App\Support\Cbms\CbmsDispatcher;
 use App\Support\ClosedFiscalYearGuard;
 use App\Support\Inventory\PerpetualCosting;
 use App\Support\Inventory\PerpetualStockGuard;
@@ -500,6 +501,9 @@ class SalesReturn extends Model
             if ($post) {
                 $sale->loadMissing('customer');
                 static::postRefund($salesReturn, $sale->customer->account_id, $prepared['total']->minus($prepared['tds']), $date, $actor);
+
+                // IRD CBMS: queue the credit note's log; never throws, sends after commit.
+                app(CbmsDispatcher::class)->returnPosted($salesReturn);
             }
 
             return $salesReturn;
@@ -693,6 +697,10 @@ class SalesReturn extends Model
             }
 
             static::postRefund($salesReturn, $customer->account_id, $totals->total, $date, $actor);
+
+            // IRD CBMS: a no-op today (refused above in IRD mode); kept so a
+            // posted return is never missed if that rule changes.
+            app(CbmsDispatcher::class)->returnPosted($salesReturn);
 
             return $salesReturn;
         });
@@ -905,6 +913,9 @@ class SalesReturn extends Model
 
             $sale->loadMissing('customer');
             static::postRefund($salesReturn, $sale->customer->account_id, $prepared['total']->minus($prepared['tds']), $date, $actor, allowInactiveProject: true);
+
+            // IRD CBMS: queue the approved credit note's log; never throws, sends after commit.
+            app(CbmsDispatcher::class)->returnPosted($salesReturn);
 
             return $salesReturn->fresh();
         });

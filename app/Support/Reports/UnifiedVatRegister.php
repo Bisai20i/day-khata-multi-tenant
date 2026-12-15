@@ -26,8 +26,8 @@ use Illuminate\Support\Collection;
  *   meaningless. The totals are per side, with net VAT payable =
  *   net output - net input, the same figure the VAT Summary reports.
  *
- * @phpstan-type Row array{sn: int, kind: string, type: string, side: string, entry: string, date: string, issued_on: string, document_number: ?string, reference: ?string, party: ?string, party_pan: ?string, subtotal: string, nontaxable_amount: string, taxable_amount: string, vat_amount: string, total: string, branch?: ?string}
- * @phpstan-type SideTotals array{count: int, subtotal: string, nontaxable_amount: string, taxable_amount: string, vat_amount: string, total: string}
+ * @phpstan-type Row array{sn: int, kind: string, type: string, side: string, entry: string, date: string, issued_on: string, document_number: ?string, reference: ?string, party: ?string, party_pan: ?string, subtotal: string, nontaxable_amount: string, export_amount: string, taxable_amount: string, vat_amount: string, total: string, discount: string, branch?: ?string}
+ * @phpstan-type SideTotals array{count: int, subtotal: string, nontaxable_amount: string, export_amount: string, taxable_amount: string, vat_amount: string, total: string, discount: string}
  */
 final class UnifiedVatRegister
 {
@@ -52,7 +52,11 @@ final class UnifiedVatRegister
         'purchase_return' => ['side' => self::INPUT, 'label' => 'Purchase return', 'sign' => -1, 'number' => 'debit_note_number', 'reference' => 'bill_number', 'party' => 'supplier', 'pan' => 'supplier_pan'],
     ];
 
-    private const AMOUNT_KEYS = ['subtotal', 'nontaxable_amount', 'taxable_amount', 'vat_amount', 'total'];
+    /**
+     * Register amount columns, in display order: Total Before Tax, Exempt
+     * (net of export), Export Sales, Taxable, VAT, Total, Discount.
+     */
+    private const AMOUNT_KEYS = ['subtotal', 'nontaxable_amount', 'export_amount', 'taxable_amount', 'vat_amount', 'total', 'discount'];
 
     /**
      * @param  Collection<int, array<string, mixed>>  $sales  salesVatBookPayload()['rows']
@@ -108,6 +112,8 @@ final class UnifiedVatRegister
             'party_pan' => $book[$kind['pan']] ?? null,
         ];
 
+        $book = self::withExportSplit($book);
+
         foreach (self::AMOUNT_KEYS as $key) {
             $money = Money::of($book[$key] ?? '0');
             $row[$key] = ($kind['sign'] < 0 ? $money->negated() : $money)->toString();
@@ -118,6 +124,49 @@ final class UnifiedVatRegister
         }
 
         return $row;
+    }
+
+    /**
+     * Normalises a book row's export / exempt split so the register's Exempt
+     * column never includes export sales.
+     *
+     * Only a plain `sale` row, or a `sales_return` against an export sale (the
+     * book row derives it from the parent invoice), can carry an export
+     * (capital sales never do, and purchases / purchase returns carry none):
+     * every other kind gets `export_amount` 0.00. `export_amount` and
+     * `discount` arrive from the book already signed like the rest of the row
+     * (negative when the entry is a cancellation); the register then applies
+     * the kind's sign (-1 for a sales return) to every amount key alike, so
+     * the export part flips together with the rest of the row.
+     *
+     * An export's whole amount sits in `nontaxable_amount`. If the book row
+     * still has it there (its `subtotal` equals taxable + nontaxable), the
+     * export is taken out here; if the book already reports a net Exempt
+     * figure (`subtotal` = taxable + exempt + export), nothing is subtracted,
+     * so the two layers can never double-deduct. Exact Money comparison only.
+     *
+     * @param  array<string, mixed>  $book
+     * @return array<string, mixed>
+     */
+    private static function withExportSplit(array $book): array
+    {
+        $export = in_array($book['kind'], ['sale', 'sales_return'], true)
+            ? Money::of($book['export_amount'] ?? '0')
+            : Money::zero();
+
+        if (! $export->isZero()) {
+            $nontaxable = Money::of($book['nontaxable_amount'] ?? '0');
+            $taxable = Money::of($book['taxable_amount'] ?? '0');
+
+            if (Money::of($book['subtotal'] ?? '0')->isEqualTo($taxable->plus($nontaxable))) {
+                $book['nontaxable_amount'] = $nontaxable->minus($export)->toString();
+            }
+        }
+
+        $book['export_amount'] = $export->toString();
+        $book['discount'] = Money::of($book['discount'] ?? '0')->toString();
+
+        return $book;
     }
 
     /**

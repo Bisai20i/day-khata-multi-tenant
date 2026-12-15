@@ -28,7 +28,10 @@ use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
  */
 class UnifiedVatRegisterExport implements FromCollection, ShouldAutoSize, WithColumnFormatting, WithHeadings, WithStrictNullComparison, WithStyles
 {
-    private const AMOUNT_KEYS = ['subtotal', 'nontaxable_amount', 'taxable_amount', 'vat_amount', 'total'];
+    /**
+     * Amount columns in sheet order; must match the headings in headings().
+     */
+    private const AMOUNT_KEYS = ['subtotal', 'nontaxable_amount', 'export_amount', 'taxable_amount', 'vat_amount', 'total', 'discount'];
 
     /**
      * @param  list<array<string, mixed>>  $rows  UnifiedVatRegister::build()['rows']
@@ -75,7 +78,7 @@ class UnifiedVatRegisterExport implements FromCollection, ShouldAutoSize, WithCo
 
         $net = Money::of($this->totals['netVatPayable'] ?? '0.00');
         $amounts = array_fill(0, count(self::AMOUNT_KEYS), '');
-        $amounts[3] = $net->abs()->toFloat();
+        $amounts[array_search('vat_amount', self::AMOUNT_KEYS, true)] = $net->abs()->toFloat();
 
         $lines->push([
             $net->isNegative() ? 'Net VAT Refundable (Input - Output)' : 'Net VAT Payable (Output - Input)',
@@ -102,7 +105,7 @@ class UnifiedVatRegisterExport implements FromCollection, ShouldAutoSize, WithCo
         $rows[] = [
             'SN', 'Date', 'Type', 'Entry', 'Document No', 'Against', 'Party', 'PAN',
             ...($this->hasBranchColumn ? ['Branch'] : []),
-            'Total Before Tax', 'Exempt', 'Taxable', 'VAT', 'Total',
+            'Total Before Tax', 'Exempt', 'Export Sales', 'Taxable', 'VAT', 'Total', 'Discount',
         ];
 
         return $rows;

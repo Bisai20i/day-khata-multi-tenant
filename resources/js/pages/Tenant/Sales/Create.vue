@@ -11,6 +11,7 @@ import SaleCreateStagingRow from '@/components/sales/SaleCreateStagingRow.vue';
 import SaleCreateLinesTable from '@/components/sales/SaleCreateLinesTable.vue';
 import SaleCreatePaymentNotes from '@/components/sales/SaleCreatePaymentNotes.vue';
 import SaleCreateMoreOptions from '@/components/sales/SaleCreateMoreOptions.vue';
+import SaleCreateExportToggle from '@/components/sales/SaleCreateExportToggle.vue';
 import SaleCreateTotalsBar from '@/components/sales/SaleCreateTotalsBar.vue';
 import SaleCorrectionReason from '@/components/sales/SaleCorrectionReason.vue';
 import { useConfirm } from '@/composables/useConfirm';
@@ -133,7 +134,7 @@ function preferredInvoiceType() {
 
 function defaultFormData() {
     if (isEditing) {
-        const editData = saleEditFormData(props.editing);
+        const editData = { ...saleEditFormData(props.editing), is_export: props.editing.is_export === true };
 
         // The replacement is always dated today (the server forces it too).
         return isCorrecting ? { ...editData, date: todayInKathmandu(), reason: '' } : editData;
@@ -148,6 +149,7 @@ function defaultFormData() {
         customer_id: props.walkInCustomerId ?? null,
         invoice_type: invoiceTypeTogglable(walkInCustomer) ? preferredInvoiceType() : defaultInvoiceType(),
         store_id: props.invoiceSettings.default_store_id ?? null,
+        is_export: false,
         chalani_number: '',
         // Asia/Kathmandu, not UTC: between midnight and 05:45 local time a
         // toISOString() default dated the bill to the previous day.
@@ -229,6 +231,15 @@ function syncInvoiceType(customer) {
 
 watch(selectedCustomer, syncInvoiceType, { immediate: true });
 
+// Export (zero-rated) is a Full Tax-only option: leaving that type clears it.
+watch(
+    () => form.invoice_type,
+    (type) => {
+        if (type !== 'full') form.is_export = false;
+    },
+);
+const isExport = computed(() => form.is_export === true && form.invoice_type === 'full');
+
 // The cashier's own Full Tax / ABIT click: applied and remembered for the next bill.
 function chooseInvoiceType(type) {
     if (isEditing) return;
@@ -303,10 +314,10 @@ function buildPayload(data) {
 }
 
 const { isPanInvoice, effectiveVatRate, itemOptions, itemsById, selectLineUnit, selectLineItem, applyLineMrp } =
-    useSaleCreateItems(props, computed(() => form.invoice_type));
+    useSaleCreateItems(props, computed(() => form.invoice_type), isExport);
 
 const { totals, totalBeforeRoundOff, previewError, toggleHeaderDiscountType, showBankField, showPartialFields, partialBalanced, canSubmit } =
-    useSaleCreatePreview(form, { itemsById, isPanInvoice, effectiveVatRate, roundOffEnabled });
+    useSaleCreatePreview(form, { itemsById, isPanInvoice, effectiveVatRate, roundOffEnabled, isExport });
 const isAbitOverCeiling = computed(() => {
     return form.invoice_type === 'abbreviated' && totals.value && compareMoney(totals.value.total, '10000.00') > 0;
 });
@@ -513,6 +524,8 @@ function submit(print = false, copies = 1) {
 
         <SaleCreateCustomerCard :form="form" :customers="customerChoices" :date-locked="isCorrecting" @add-customer="openCustomerModal" />
 
+        <SaleCreateExportToggle v-if="form.invoice_type === 'full'" v-model="form.is_export" :error="form.errors.is_export" />
+
         <!-- Items: staging row + the bill's committed lines, merged into
              one section instead of two separate cards. -->
         <Card variant="panel" class="!p-4">
@@ -543,7 +556,7 @@ function submit(print = false, copies = 1) {
                 :item-options="itemOptions"
                 :items-by-id="itemsById"
                 :show-line-extras="showLineExtras"
-                :effective-vat-rate="effectiveVatRate"
+                :effective-vat-rate="isExport ? '0.00' : effectiveVatRate"
                 :totals="totals"
                 :select-item="selectLineItem"
                 :select-unit="selectLineUnit"

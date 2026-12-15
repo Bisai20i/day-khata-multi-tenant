@@ -5,6 +5,7 @@
 
     $panLabel = 'PAN No.';
     $descriptionLabel = 'Description of Goods';
+    $bankLabel = 'Bank/Digital';
     $signatureLabel = "(Seller's Signature)";
 @endphp
 <div class="invoice-page">
@@ -56,10 +57,11 @@
 
     <table class="footer-wrap">
         <tr>
-            <td style="width: 50%;"></td>
+            @include('pdf.ird._payment')
             <td style="width: 50%; padding: 0; border-left: 1.5px solid #000;">
                 <table class="totals">
-                    <tr><td>Discount</td><td>{{ $totalDiscount->format() }}</td></tr>
+                    <tr><td>Discount{{ ($discountPercent ?? null) !== null ? ' ('.Money::of($discountPercent)->toString().'%)' : '' }}</td><td>{{ $totalDiscount->format() }}</td></tr>
+                    <tr><td>Taxable Amount</td><td>{{ $taxable->format() }}</td></tr>
                     @if(! $roundOff->isZero())
                         <tr><td>Round Off</td><td>{{ $roundOffLabel }}</td></tr>
                     @endif

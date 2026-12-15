@@ -48,6 +48,20 @@
     $grossSubtotal = $taxable->plus($nontaxable)->plus($totalDiscount);
     $netPayable = $total->minus($tds);
 
+    // IRD Schedule 6 wants the discount percentage on the bill. A header
+    // percentage with no line discounts prints exactly what was typed;
+    // otherwise it is the whole printed Discount over the printed Sub Total,
+    // one HalfUp rounding to 2 dp via Money (no float). Null hides it.
+    $discountPercent = null;
+    if ($totalDiscount->isPositive() && $grossSubtotal->isPositive()) {
+        $discountPercent = ($sale->discount_type === 'percentage' && $lineDiscounts->isZero())
+            ? Money::of($sale->discount ?? '0')->toString()
+            : $totalDiscount->multipliedByFraction(100, $grossSubtotal)->toString();
+    }
+
+    // Zero-rated export sale (sales.is_export), marked on the full tax invoice.
+    $isExportSale = (bool) ($sale->is_export ?? false);
+
     // Whatever a partial sale left on account, so Credit is ticked for it.
     $dueOnAccount = $netPayable
         ->minus(Money::of($sale->cash_amount ?? '0'))

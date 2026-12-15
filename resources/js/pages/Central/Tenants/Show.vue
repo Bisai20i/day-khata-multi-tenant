@@ -7,6 +7,7 @@ import {
     CircleCheck,
     CirclePause,
     CirclePlay,
+    FileText,
     LogIn,
     Pencil,
     Plus,
@@ -291,6 +292,10 @@ function removeDomain(domain) {
             <Button :as="Link" :href="`/tenants/${tenant.id}/edit`" variant="secondary" tone="neutral">
                 <Pencil class="size-4" />
                 Edit
+            </Button>
+            <Button :as="Link" :href="`/tenants/${tenant.id}/cbms-logs`" variant="secondary" tone="neutral">
+                <FileText class="size-4" />
+                CBMS logs
             </Button>
             <Button :as="Link" :href="`/tenants/${tenant.id}/settings`" variant="primary" tone="purple">
                 <Settings class="size-4" />

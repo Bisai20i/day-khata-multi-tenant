@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Tenant\Reports;
 
 use App\Enums\FiscalYearStatus;
+use App\Exports\TdsReportExport;
 use App\Http\Controllers\Controller;
+use App\Models\CompanySetting;
 use App\Models\FiscalYear;
 use App\Models\Purchase;
 use App\Models\PurchaseReturn;
@@ -13,12 +15,16 @@ use App\Models\Store;
 use App\Support\Branches\BranchFilter;
 use App\Support\Branches\BranchStock;
 use App\Support\Money\Money;
+use App\Support\NepaliCalendar;
+use Barryvdh\DomPDF\Facade\Pdf;
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Inertia\Inertia;
 use Inertia\Response;
+use Maatwebsite\Excel\Facades\Excel;
 
 /**
  * TDS (Tax Deducted at Source) for a filing period: every rupee withheld on
@@ -66,6 +72,98 @@ class TdsReportController extends Controller
 {
     public function index(Request $request): Response
     {
+        $data = $this->reportPayload($request);
+        $branchFilter = $data['branchFilter'];
+
+        return Inertia::render('Tenant/Reports/TdsReport', [
+            'sales' => $data['sales'],
+            'purchases' => $data['purchases'],
+            'salesTotal' => $data['salesTotal'],
+            'purchasesTotal' => $data['purchasesTotal'],
+            // Legacy prop kept for existing consumers; not shown on the page.
+            'grandTotal' => Money::of($data['salesTotal'])->plus(Money::of($data['purchasesTotal']))->toString(),
+            // Kept apart on purpose, as the legacy report does: TDS this
+            // business deducted (purchases) must be deposited in full, while
+            // TDS customers deducted from it (sales) is an advance income-tax
+            // credit claimed on the annual return. Netting one against the
+            // other would understate the deposit due.
+            'tdsPayable' => $data['purchasesTotal'],
+            'tdsReceivable' => $data['salesTotal'],
+            'stores' => BranchStock::storeOptions($branchFilter, Store::where('is_active', true))->orderBy('name')->get(['id', 'name']),
+            'from' => $data['from'],
+            'to' => $data['to'],
+            'storeId' => $data['storeId'],
+            'branchReport' => $branchFilter->payload(),
+        ]);
+    }
+
+    /**
+     * The same filtered rows and totals as index(), streamed as a real .xlsx
+     * through the exact same builder so the file can never drift from the
+     * screen and always honours the applied from/to/store/branch filters.
+     */
+    public function export(Request $request)
+    {
+        $data = $this->reportPayload($request);
+        $branchFilter = $data['branchFilter'];
+
+        return Excel::download(
+            new TdsReportExport(
+                $data['sales'],
+                $data['purchases'],
+                $data['salesTotal'],
+                $data['purchasesTotal'],
+                $branchFilter->isActive(),
+                $branchFilter->isActive() ? $branchFilter->label() : null,
+                $this->storeLabel($data['storeId']),
+                $data['from'],
+                $data['to'],
+            ),
+            "tds-report-{$data['from']}-to-{$data['to']}.xlsx",
+        );
+    }
+
+    /**
+     * The same payload as index() on a branded A4 sheet (shared pdf.layout).
+     */
+    public function pdf(Request $request)
+    {
+        $data = $this->reportPayload($request);
+        $branchFilter = $data['branchFilter'];
+        $today = Carbon::today()->toDateString();
+
+        $pdf = Pdf::loadView('pdf.tds-report', [
+            'company' => CompanySetting::current(),
+            'documentNumber' => "TDS Report {$data['from']} to {$data['to']}",
+            'documentDate' => $today,
+            'dateAd' => $today,
+            'dateBs' => NepaliCalendar::formatBs($today),
+            'branchFilterLabel' => $branchFilter->isActive() ? $branchFilter->label() : null,
+            'storeLabel' => $this->storeLabel($data['storeId']),
+            'withBranch' => $branchFilter->isActive(),
+            'from' => $data['from'],
+            'to' => $data['to'],
+            'sales' => $data['sales']->all(),
+            'purchases' => $data['purchases']->all(),
+            'salesTotal' => $data['salesTotal'],
+            'purchasesTotal' => $data['purchasesTotal'],
+            'tdsPayable' => $data['purchasesTotal'],
+            'tdsReceivable' => $data['salesTotal'],
+        ]);
+
+        return $pdf->stream("tds-report-{$data['from']}-to-{$data['to']}.pdf");
+    }
+
+    /**
+     * The one builder behind the screen, the Excel file and the PDF, so the
+     * three can never disagree. Validates and resolves the from/to range
+     * (a malformed or half-supplied range is a 422), the store and the branch
+     * filter exactly as the page does.
+     *
+     * @return array{from: string, to: string, storeId: int|null, branchFilter: BranchFilter, sales: Collection<int, array<string, mixed>>, purchases: Collection<int, array<string, mixed>>, salesTotal: string, purchasesTotal: string}
+     */
+    private function reportPayload(Request $request): array
+    {
         [$from, $to] = $this->resolveDateRange($request);
         $storeId = $request->integer('store_id') ?: null;
         $branchFilter = BranchFilter::fromRequest($request);
@@ -73,29 +171,21 @@ class TdsReportController extends Controller
         $salesRows = $this->salesRows($from, $to, $storeId, $branchFilter);
         $purchaseRows = $this->purchaseRows($from, $to, $storeId, $branchFilter);
 
-        $salesTotal = $this->sumTds($salesRows);
-        $purchasesTotal = $this->sumTds($purchaseRows);
-
-        return Inertia::render('Tenant/Reports/TdsReport', [
-            'sales' => $salesRows,
-            'purchases' => $purchaseRows,
-            'salesTotal' => $salesTotal->toString(),
-            'purchasesTotal' => $purchasesTotal->toString(),
-            // Legacy prop kept for existing consumers; not shown on the page.
-            'grandTotal' => $salesTotal->plus($purchasesTotal)->toString(),
-            // Kept apart on purpose, as the legacy report does: TDS this
-            // business deducted (purchases) must be deposited in full, while
-            // TDS customers deducted from it (sales) is an advance income-tax
-            // credit claimed on the annual return. Netting one against the
-            // other would understate the deposit due.
-            'tdsPayable' => $purchasesTotal->toString(),
-            'tdsReceivable' => $salesTotal->toString(),
-            'stores' => BranchStock::storeOptions($branchFilter, Store::where('is_active', true))->orderBy('name')->get(['id', 'name']),
+        return [
             'from' => $from,
             'to' => $to,
             'storeId' => $storeId,
-            'branchReport' => $branchFilter->payload(),
-        ]);
+            'branchFilter' => $branchFilter,
+            'sales' => $salesRows,
+            'purchases' => $purchaseRows,
+            'salesTotal' => $this->sumTds($salesRows)->toString(),
+            'purchasesTotal' => $this->sumTds($purchaseRows)->toString(),
+        ];
+    }
+
+    private function storeLabel(?int $storeId): ?string
+    {
+        return $storeId === null ? null : Store::query()->whereKey($storeId)->value('name');
     }
 
     /**

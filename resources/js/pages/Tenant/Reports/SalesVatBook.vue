@@ -30,6 +30,8 @@ const props = defineProps({
         default: () => ({
             taxable_amount: '0.00',
             nontaxable_amount: '0.00',
+            export_amount: '0.00',
+            discount: '0.00',
             vat_amount: '0.00',
             capital_amount: '0.00',
             total: '0.00',
@@ -132,6 +134,8 @@ const baseColumns = [
     },
     { id: 'subtotal', header: 'Sub Total', numeric: true, cell: ({ row }) => formatMoney(row.original.subtotal) },
     { id: 'nontaxable_amount', header: 'Non-Taxable', numeric: true, cell: ({ row }) => formatMoney(row.original.nontaxable_amount) },
+    { id: 'export_amount', header: 'Export Sales', numeric: true, cell: ({ row }) => formatMoney(row.original.export_amount ?? '0.00') },
+    { id: 'discount', header: 'Discount', numeric: true, cell: ({ row }) => formatMoney(row.original.discount ?? '0.00') },
     { id: 'taxable_amount', header: 'Taxable amount', numeric: true, cell: ({ row }) => formatMoney(row.original.taxable_amount) },
     { id: 'vat_amount', header: 'VAT', numeric: true, cell: ({ row }) => formatMoney(row.original.vat_amount) },
     { id: 'capital_amount', header: 'Capital sales amount', numeric: true, cell: ({ row }) => formatMoney(row.original.capital_amount) },
@@ -208,6 +212,8 @@ const columns = computed(() => {
                 <div class="font-bold text-text-strong">Total</div>
                 <div><span class="text-text-muted">Sub Total:</span> <span class="font-semibold">{{ formatMoney(totals.subtotal) }}</span></div>
                 <div><span class="text-text-muted">Non-Taxable:</span> <span class="font-semibold">{{ formatMoney(totals.nontaxable_amount) }}</span></div>
+                <div><span class="text-text-muted">Export Sales:</span> <span class="font-semibold">{{ formatMoney(totals.export_amount ?? '0.00') }}</span></div>
+                <div><span class="text-text-muted">Discount:</span> <span class="font-semibold">{{ formatMoney(totals.discount ?? '0.00') }}</span></div>
                 <div><span class="text-text-muted">Taxable amount:</span> <span class="font-semibold">{{ formatMoney(totals.taxable_amount) }}</span></div>
                 <div><span class="text-text-muted">VAT:</span> <span class="font-semibold">{{ formatMoney(totals.vat_amount) }}</span></div>
                 <div><span class="text-text-muted">Capital sales:</span> <span class="font-semibold">{{ formatMoney(totals.capital_amount) }}</span></div>

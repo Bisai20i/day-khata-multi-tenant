@@ -10,14 +10,18 @@ import Button from '@/components/ui/Button.vue';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import DataTable from '@/components/ui/DataTable.vue';
 import Label from '@/components/ui/Label.vue';
+import { FileSpreadsheet, FileText } from '@lucide/vue';
 import { formatMoney } from '@/lib/money';
 import { formatBsDate } from '@/lib/format';
+import { usePermissions } from '@/composables/usePermissions';
 import { useBranchReportFilter } from '@/composables/useBranchReportFilter';
 import { useBranchLabel } from '@/composables/useBranchLabel';
 import BranchReportFilter from '@/components/branch/BranchReportFilter.vue';
 import BranchReportNotes from '@/components/branch/BranchReportNotes.vue';
 
 defineOptions({ layout: AppLayout });
+
+const { can } = usePermissions();
 
 const props = defineProps({
     sales: { type: Array, default: () => [] },
@@ -60,6 +64,21 @@ function applyFilter() {
         { preserveState: true, preserveScroll: true },
     );
 }
+
+// Built from the applied props (what the server rendered), never the unsaved
+// inputs, so the file always matches the tables on screen.
+function fileUrl(suffix) {
+    const params = new URLSearchParams({ from: props.from, to: props.to });
+    if (props.storeId) {
+        params.set('store_id', String(props.storeId));
+    }
+    branchFilter.appendTo(params);
+
+    return `/reports/tds/${suffix}?${params.toString()}`;
+}
+
+const exportUrl = computed(() => fileUrl('export'));
+const pdfUrl = computed(() => fileUrl('pdf'));
 
 const entryLabels = {
     invoice: 'Invoice',
@@ -128,6 +147,16 @@ const purchaseColumns = computed(() => columnsFor('Supplier', 'Bill #'));
                 hide-label
                 @change="applyFilter"
             />
+            <template v-if="can('tax_reports.export')">
+                <Button as="a" :href="exportUrl" variant="secondary" tone="purple">
+                    <FileSpreadsheet class="h-[14px] w-[14px]" aria-hidden="true" />
+                    Export to Excel
+                </Button>
+                <Button as="a" :href="pdfUrl" target="_blank" rel="noopener" variant="secondary" tone="purple">
+                    <FileText class="h-[14px] w-[14px]" aria-hidden="true" />
+                    Export to PDF
+                </Button>
+            </template>
         </PageHeader>
 
         <p class="mb-4 text-[12.5px] text-text-muted">

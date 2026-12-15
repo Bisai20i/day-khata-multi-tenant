@@ -11,8 +11,10 @@ import Select from '@/components/ui/Select.vue';
 import Button from '@/components/ui/Button.vue';
 import DataTable from '@/components/ui/DataTable.vue';
 import Label from '@/components/ui/Label.vue';
+import { FileSpreadsheet } from '@lucide/vue';
 import { formatMoney } from '@/lib/money';
 import { formatBsDate } from '@/lib/format';
+import { usePermissions } from '@/composables/usePermissions';
 import { useBranchReportFilter } from '@/composables/useBranchReportFilter';
 import { useBranchLabel } from '@/composables/useBranchLabel';
 import BranchReportFilter from '@/components/branch/BranchReportFilter.vue';
@@ -39,6 +41,8 @@ const props = defineProps({
 });
 
 useLayoutChrome('Sales Register');
+
+const { can } = usePermissions();
 
 const from = ref(props.from);
 const to = ref(props.to);
@@ -106,7 +110,28 @@ function applyFilter() {
     );
 }
 
-const invoiceTypeLabels = { full: 'Full', abbreviated: 'Abbreviated', pan: 'PAN' };
+// Built from the applied props (what the server rendered), never the unsaved
+// inputs, so the file always matches the table on screen.
+const exportUrl = computed(() => {
+    const params = new URLSearchParams({ from: props.from, to: props.to });
+    if (props.customerId) {
+        params.set('customer_id', String(props.customerId));
+    }
+    if (props.storeId) {
+        params.set('store_id', String(props.storeId));
+    }
+    if (props.paymentMode) {
+        params.set('payment_mode', props.paymentMode);
+    }
+    if (props.search) {
+        params.set('search', props.search);
+    }
+    branchFilter.appendTo(params);
+
+    return `/reports/sales-register/export?${params.toString()}`;
+});
+
+const invoiceTypeLabels ={ full: 'Full', abbreviated: 'Abbreviated', pan: 'PAN' };
 const paymentModeLabels = { cash: 'Cash', bank: 'Bank', partial: 'Partial', credit: 'Credit' };
 
 // A cancelled invoice is still listed here (audit trail), but it is not part
@@ -184,6 +209,10 @@ const columns = computed(() => {
                 hide-label
                 @change="applyFilter"
             />
+            <Button v-if="can('sales_reports.export')" as="a" :href="exportUrl" variant="secondary" tone="purple">
+                <FileSpreadsheet class="h-[14px] w-[14px]" aria-hidden="true" />
+                Export to Excel
+            </Button>
         </PageHeader>
 
         <p class="mb-4 text-[12.5px] text-text-muted">Showing report for {{ rangeLabel }}</p>

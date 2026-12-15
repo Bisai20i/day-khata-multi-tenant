@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Casts\Decimal;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Storage;
@@ -13,6 +14,10 @@ use Illuminate\Support\Facades\Storage;
  * should only ever be exactly one row. Always resolve it via current(),
  * never CompanySetting::find()/query() directly, so a fresh tenant that has
  * never visited /settings still gets a usable default row on first access.
+ *
+ * cbms_password is the tenant's IRD CBMS API secret. It is #[Hidden] so it never
+ * reaches toArray()/Inertia props, and ActivityLogObserver (which redacts every
+ * hidden attribute) never writes it to activity_logs.
  */
 #[Fillable([
     'company_name', 'address', 'phone', 'email', 'pan_vat_number', 'invoice_footer_note', 'print_paper_size',
@@ -23,7 +28,9 @@ use Illuminate\Support\Facades\Storage;
     'round_off_enabled', 'round_off_precision',
     'branch_label',
     'ird_mode_enabled',
+    'cbms_enabled', 'cbms_username', 'cbms_password', 'cbms_sync_mode',
 ])]
+#[Hidden(['cbms_password'])]
 class CompanySetting extends Model
 {
     /**
@@ -60,6 +67,9 @@ class CompanySetting extends Model
             'allow_negative_stock' => 'boolean',
             'round_off_enabled' => 'boolean',
             'ird_mode_enabled' => 'boolean',
+            'cbms_enabled' => 'boolean',
+            // Encrypted at rest with the app key (ciphertext in a text column).
+            'cbms_password' => 'encrypted',
         ];
     }
 
@@ -106,6 +116,15 @@ class CompanySetting extends Model
     public static function irdModeEnabled(): bool
     {
         return (bool) static::current()->ird_mode_enabled;
+    }
+
+    /**
+     * Whether a CBMS password is stored. Reads the raw column so it neither
+     * decrypts the secret nor fails when the app key has changed.
+     */
+    public function hasCbmsPassword(): bool
+    {
+        return trim((string) ($this->getAttributes()['cbms_password'] ?? '')) !== '';
     }
 
     /**

@@ -35,4 +35,15 @@ return [
         ],
     ],
 
+    /*
+    | IRD CBMS (Central Billing Monitoring System). `simulation` never touches
+    | the network; `live` posts to base_url (/api/bill, /api/billreturn).
+    | Per-company credentials live in the tenant DB, not here.
+    */
+    'cbms' => [
+        'mode' => env('CBMS_MODE', 'simulation'),
+        'base_url' => env('CBMS_BASE_URL', 'https://cbapi.ird.gov.np'),
+        'timeout' => (int) env('CBMS_TIMEOUT', 30),
+    ],
+
 ];

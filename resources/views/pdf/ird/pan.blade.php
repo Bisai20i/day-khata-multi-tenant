@@ -52,7 +52,7 @@
             <td style="width: 50%; padding: 0;">
                 <table class="totals">
                     <tr><td>Sub Total</td><td>{{ $grossSubtotal->format() }}</td></tr>
-                    <tr><td>Discount</td><td>{{ $totalDiscount->format() }}</td></tr>
+                    <tr><td>Discount{{ $discountPercent !== null ? ' ('.$discountPercent.'%)' : '' }}</td><td>{{ $totalDiscount->format() }}</td></tr>
                     @if(! $roundOff->isZero())
                         <tr><td>Round Off</td><td>{{ $roundOffLabel }}</td></tr>
                     @endif

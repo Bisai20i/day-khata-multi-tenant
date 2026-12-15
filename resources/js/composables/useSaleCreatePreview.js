@@ -7,7 +7,10 @@ import { normalizeRoundOff, roundOffLimitError, totalBeforeRoundOff as totalBefo
  * The single totals preview for Sales/Create.vue, mirroring the server step
  * for step (calculateDocument), plus the submit-gating state derived from it.
  */
-export function useSaleCreatePreview(form, { itemsById, isPanInvoice, effectiveVatRate, roundOffEnabled = computed(() => false) }) {
+export function useSaleCreatePreview(
+    form,
+    { itemsById, isPanInvoice, effectiveVatRate, roundOffEnabled = computed(() => false), isExport = computed(() => false) },
+) {
     const calculated = computed(() =>
         calculateDocument(
             form.lines.map((line) => {
@@ -28,7 +31,8 @@ export function useSaleCreatePreview(form, { itemsById, isPanInvoice, effectiveV
                 discount: form.discount,
                 discount_type: form.discount_type,
                 tds_amount: form.tds_amount,
-                force_non_taxable: isPanInvoice.value,
+                // PAN and export (zero-rated) bills carry no VAT, like the server.
+                force_non_taxable: isPanInvoice.value || isExport.value,
                 // Signed manual adjustment; ignored (blank) while the tenant
                 // has the feature off, matching the server which forces 0.
                 round_off: roundOffEnabled.value ? normalizeRoundOff(form.round_off) : '',

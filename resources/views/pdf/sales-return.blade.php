@@ -16,7 +16,10 @@
          off the return itself instead of off the sale. --}}
     @if($salesReturn->sale)
         <div><strong>Against Invoice:</strong> {{ $salesReturn->sale->invoice_number ?? '#'.$salesReturn->sale_id }}</div>
-        <div><strong>Invoice Date:</strong> {{ $salesReturn->sale->date->format('Y-m-d') }}</div>
+        {{-- BS first (the date the IRD reads), AD beside it; an out-of-range
+             date makes formatBs return '' and falls back to AD alone. --}}
+        @php($originalInvoiceBs = \App\Support\NepaliCalendar::formatBs($salesReturn->sale->date))
+        <div><strong>Invoice Date{{ $originalInvoiceBs !== '' ? ' (BS / AD)' : '' }}:</strong> {{ $originalInvoiceBs !== '' ? $originalInvoiceBs.' / ' : '' }}{{ $salesReturn->sale->date->format('Y-m-d') }}</div>
     @else
         <div><strong>Against Invoice:</strong> No original bill</div>
     @endif
@@ -28,6 +31,12 @@
 @endsection
 
 @section('content')
+    {{-- IRD 6(ज): a cancelled credit note stays on record and must read as
+         cancelled on paper. The partial is written for a sale but only reads
+         status, cancel_reason and cancelled_at, which SalesReturn carries
+         too. `@yield('content')` sits directly under <body> in the layout, so
+         the fixed stamp is still a direct body child and repeats per page. --}}
+    @include('pdf.partials.cancelled-watermark', ['sale' => $salesReturn])
     @php
         // Linked: the buyer snapshot frozen on the invoice (C7), falling back
         // to the live customer for rows issued before those columns existed.
@@ -149,8 +158,22 @@
     </table>
     <div class="clearfix"></div>
 
-    @if($salesReturn->reason)
-        <div class="narration"><strong>Reason:</strong> {{ $salesReturn->reason }}</div>
+    @php
+        $creditNoteKindLabel = match ($salesReturn->credit_note_kind) {
+            'correction' => 'Correction',
+            'cancellation' => 'Cancellation',
+            default => null,
+        };
+    @endphp
+    @if($salesReturn->reason || $creditNoteKindLabel)
+        <div class="narration">
+            @if($salesReturn->reason)
+                <strong>Reason:</strong> {{ $salesReturn->reason }}
+            @endif
+            @if($creditNoteKindLabel)
+                {{ $salesReturn->reason ? '|' : '' }} <strong>Type:</strong> {{ $creditNoteKindLabel }}
+            @endif
+        </div>
     @endif
 
     @if($salesReturn->status === 'rejected' && $salesReturn->rejection_reason)

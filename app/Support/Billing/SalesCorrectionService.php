@@ -170,7 +170,8 @@ final class SalesCorrectionService
      * Corrects an issued invoice: a full-value 'correction' credit note
      * against it, then a replacement invoice dated today under a brand-new
      * number from the normal series. Any `date`, `replaces_sale_id` or
-     * `edit_count` in $data is ignored.
+     * `edit_count` in $data is ignored. `is_export` is taken from $data when
+     * sent, else carried over from the original bill.
      *
      * @param  array<string, mixed>  $data  Same shape as Sale::post()'s $data.
      * @param  array<int, array<string, mixed>>  $lines  Same shape as Sale::post()'s $lines.
@@ -195,7 +196,14 @@ final class SalesCorrectionService
             $replacement = Sale::post(
                 array_merge(
                     array_diff_key($data, array_flip(['date', 'replaces_sale_id', 'edit_count'])),
-                    ['date' => now()->toDateString(), 'replaces_sale_id' => $original->id],
+                    [
+                        'date' => now()->toDateString(),
+                        'replaces_sale_id' => $original->id,
+                        // Export flag (IRD D5): the corrected form's value
+                        // when sent (a correction may fix a wrong flag),
+                        // else carried over from the original bill.
+                        'is_export' => $data['is_export'] ?? (bool) $original->is_export,
+                    ],
                 ),
                 $lines,
                 $actor,

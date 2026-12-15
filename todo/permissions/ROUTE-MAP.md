@@ -419,8 +419,14 @@ Decisions and justifications:
 |---|---|---|---|---|
 | tenant.reports.sales-register | GET /reports/sales-register | SalesPurchaseReportController@salesRegister | any auth | sales_reports.view |
 | tenant.reports.purchase-register | GET /reports/purchase-register | SalesPurchaseReportController@purchaseRegister | any auth | purchase_reports.view |
+| tenant.reports.sales-register.export | GET /reports/sales-register/export | SalesPurchaseRegisterExportController@salesRegisterExport | any auth | sales_reports.view + sales_reports.export |
+| tenant.reports.purchase-register.export | GET /reports/purchase-register/export | SalesPurchaseRegisterExportController@purchaseRegisterExport | any auth | purchase_reports.view + purchase_reports.export |
 | tenant.reports.sales-vat-book | GET /reports/sales-vat-book | SalesPurchaseReportController@salesVatBook | any auth | tax_reports.view |
 | tenant.reports.sales-vat-book.export | GET /reports/sales-vat-book/export | SalesPurchaseReportController@salesVatBookExport | any auth | tax_reports.export |
+| tenant.reports.schedule-5 | GET /reports/schedule-5 | Schedule5Controller@index | any auth | tax_reports.view |
+| tenant.reports.schedule-5.export | GET /reports/schedule-5/export | Schedule5Controller@export | any auth | tax_reports.view + tax_reports.export |
+| tenant.reports.schedule-5.pdf | GET /reports/schedule-5/pdf | Schedule5Controller@pdf | any auth | tax_reports.view + tax_reports.export |
+| tenant.reports.schedule-5.xml | GET /reports/schedule-5/xml | Schedule5Controller@xml | any auth | tax_reports.view + tax_reports.export |
 | tenant.reports.purchase-vat-book | GET /reports/purchase-vat-book | SalesPurchaseReportController@purchaseVatBook | any auth | tax_reports.view |
 | tenant.reports.purchase-vat-book.export | GET /reports/purchase-vat-book/export | SalesPurchaseReportController@purchaseVatBookExport | any auth | tax_reports.export |
 | tenant.reports.sales-return-register | GET /reports/sales-return-register | SalesPurchaseReportController@salesReturnRegister | any auth | sales_reports.view |
@@ -446,6 +452,8 @@ Decisions and justifications:
 |---|---|---|---|---|---|
 | tenant-reports-inventory | tenant.reports.stock-summary | GET /reports/stock-summary | InventoryReportController@stockSummary | any auth | stock_reports.view |
 | tenant-reports-tds | tenant.reports.tds | GET /reports/tds | TdsReportController@index | any auth | tax_reports.view |
+| tenant-reports-tds | tenant.reports.tds.export | GET /reports/tds/export | TdsReportController@export | any auth | tax_reports.view + tax_reports.export |
+| tenant-reports-tds | tenant.reports.tds.pdf | GET /reports/tds/pdf | TdsReportController@pdf | any auth | tax_reports.view + tax_reports.export |
 | tenant-reports-stock-valuation | tenant.reports.stock-valuation | GET /reports/stock-valuation | StockValuationReportController@index | any auth | stock_valuation.view |
 | tenant-reports-stock-ageing | tenant.reports.stock-ageing | GET /reports/stock-ageing | StockAgeingReportController@index | any auth | stock_ageing.view |
 | tenant-reports-item-wise-sales | tenant.reports.item-wise-sales | GET /reports/item-wise-sales | ItemWiseSalesReportController@index | any auth | sales_reports.view |

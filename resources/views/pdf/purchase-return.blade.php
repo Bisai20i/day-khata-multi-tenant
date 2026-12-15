@@ -8,9 +8,20 @@
         <div><strong>{{ $branchLabel ?? 'Branch' }}:</strong> {{ $branchName }}</div>
     @endif
     @if($purchaseReturn->purchase_id)
-        <div><strong>Against Purchase #:</strong> {{ $purchaseReturn->purchase_id }}</div>
-        @if($purchaseReturn->purchase->bill_number)
-            <div><strong>Supplier Bill #:</strong> {{ $purchaseReturn->purchase->bill_number }}</div>
+        @php
+            $againstPurchase = $purchaseReturn->purchase;
+            $againstPurchaseBs = \App\Support\NepaliCalendar::formatBs($againstPurchase?->date);
+        @endphp
+        {{-- The purchase's printed number; a legacy row posted before
+             purchase_number was stored falls back to the internal id. --}}
+        <div><strong>Against Purchase #:</strong> {{ $againstPurchase?->purchase_number ?: '#'.$purchaseReturn->purchase_id }}</div>
+        @if($againstPurchase?->bill_number)
+            <div><strong>Supplier Bill #:</strong> {{ $againstPurchase->bill_number }}</div>
+        @endif
+        {{-- A purchase stores one date: the supplier bill's own date as it
+             was entered (there is no separate bill_date column). --}}
+        @if($againstPurchase?->date)
+            <div><strong>Purchase / Bill Date{{ $againstPurchaseBs !== '' ? ' (BS / AD)' : '' }}:</strong> {{ $againstPurchaseBs !== '' ? $againstPurchaseBs.' / ' : '' }}{{ $againstPurchase->date->format('Y-m-d') }}</div>
         @endif
     @else
         <div><strong>Unlinked return</strong> (no purchase on file - opening stock or before go-live)</div>
@@ -21,6 +32,12 @@
 @endsection
 
 @section('content')
+    {{-- IRD 6(ज): cancelled debit notes stay on record and must read as
+         cancelled on paper. PurchaseReturn has its own status, cancel_reason
+         and cancelled_at, which is all the partial reads; it is written for
+         `$sale`, so the return is passed under that name. The layout yields
+         this section directly under <body>, so the fixed stamp repeats per page. --}}
+    @include('pdf.partials.cancelled-watermark', ['sale' => $purchaseReturn])
     @php($supplier = $purchaseReturn->documentSupplier())
     <table class="party-table">
         <tr>
@@ -144,5 +161,9 @@
 
     @if($purchaseReturn->reason)
         <div class="narration"><strong>Reason:</strong> {{ $purchaseReturn->reason }}</div>
+    @endif
+
+    @if($purchaseReturn->status === 'cancelled' && $purchaseReturn->cancel_reason)
+        <div class="narration"><strong>Cancelled because:</strong> {{ $purchaseReturn->cancel_reason }}</div>
     @endif
 @endsection

@@ -4,6 +4,7 @@ import { AlertCircle, CreditCard, FileText, History, Lock, MapPin, Pencil, Phone
 import Modal from '@/components/ui/Modal.vue';
 import Button from '@/components/ui/Button.vue';
 import Badge from '@/components/ui/Badge.vue';
+import CbmsSyncBadge from '@/components/sales/CbmsSyncBadge.vue';
 import { formatMoney, formatQuantity, formatRate, isZeroMoney, parseQuantity } from '@/lib/money';
 import { formatBsDate, formatKathmanduDateTime } from '@/lib/format';
 import { usePermissions } from '@/composables/usePermissions';
@@ -163,10 +164,11 @@ function close() {
                     <Badge :variant="bill.status === 'cancelled' ? 'danger' : 'success'">
                         {{ bill.status === 'cancelled' ? 'Cancelled' : 'Posted' }}
                     </Badge>
-                    <Badge v-if="irdLocked" variant="neutral" title="Printed - cannot be edited">
+                    <Badge v-if="irdLocked" variant="neutral" title="Printed or sent to IRD - cannot be edited">
                         <Lock class="h-2.5 w-2.5" />
                         Printed
                     </Badge>
+                    <CbmsSyncBadge :status="bill.cbms_status" />
                     <Badge variant="neutral">
                         {{ invoiceTypeLabels[bill.invoice_type] ?? bill.invoice_type }}
                     </Badge>
@@ -198,6 +200,11 @@ function close() {
                 <p v-if="bill.cancelled_at" class="mt-0.5 text-text-muted">
                     Cancelled at: {{ bill.cancelled_at }}
                 </p>
+            </div>
+
+            <!-- IRD CBMS sync needs attention (read-only: central admins retry) -->
+            <div v-if="bill.cbms_needs_attention" class="rounded border border-border-soft bg-warning-bg p-3 text-xs text-warning-text">
+                <p class="font-semibold">IRD sync needs attention - contact your administrator.</p>
             </div>
 
             <!-- IRD credit-note / replacement links -->
