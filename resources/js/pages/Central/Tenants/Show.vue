@@ -31,6 +31,7 @@ import InfoTip from '@/components/ui/InfoTip.vue';
 import Label from '@/components/ui/Label.vue';
 import { useToast } from '@/composables/useToast';
 import { useConfirm } from '@/composables/useConfirm';
+import { todayInKathmandu } from '@/lib/format';
 import EditDomainModal from './EditDomainModal.vue';
 import ModuleSelector from './ModuleSelector.vue';
 import OwnerSection from './OwnerSection.vue';
@@ -89,6 +90,30 @@ const statusLabel = computed(() => {
     const status = String(props.tenant.status ?? '');
 
     return status ? status.charAt(0).toUpperCase() + status.slice(1) : 'Unknown';
+});
+
+// Nothing is shown for an active subscription: only grace and expiry need attention.
+const subscriptionBadge = computed(() => {
+    const { state, days_left: daysLeft } = props.tenant.subscription ?? {};
+
+    if (state === 'grace') {
+        return { variant: 'warning', label: `In grace · ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left` };
+    }
+
+    return state === 'expired' ? { variant: 'danger', label: 'Expired · read-only' } : null;
+});
+
+const subscriptionKindLabel = computed(() => (props.tenant.subscription?.kind === 'license' ? 'license' : 'trial'));
+
+// The stored date only counts when it is later than the default grace end.
+const isGraceExtended = computed(() => {
+    const subscription = props.tenant.subscription;
+
+    return (
+        Boolean(props.tenant.grace_extended_until) &&
+        subscription?.grace_ends_on === props.tenant.grace_extended_until &&
+        subscription?.grace_ends_on !== subscription?.default_grace_ends_on
+    );
 });
 
 const summaryTiles = computed(() => [
@@ -224,6 +249,68 @@ function updateLicense() {
     licenseForm.put(`/tenants/${props.tenant.id}/license`, { preserveScroll: true });
 }
 
+const graceForm = useForm({ grace_extended_until: props.tenant.grace_extended_until ?? '', reason: '' });
+const removingGrace = ref(false);
+
+// A trial or license save can clear the extension while this form stays
+// mounted; the old date must not remain ready to be saved again.
+watch(
+    () => props.tenant.grace_extended_until,
+    (value) => {
+        graceForm.defaults('grace_extended_until', value ?? '');
+        graceForm.grace_extended_until = value ?? '';
+    },
+);
+
+// An extension must be later than the default grace end and not in the past.
+const minGraceDate = computed(() => {
+    const today = todayInKathmandu();
+    const defaultEnd = props.tenant.subscription?.default_grace_ends_on;
+
+    if (!defaultEnd) {
+        return today;
+    }
+
+    // Built and read back in UTC, so the calendar date cannot shift.
+    const dayAfter = new Date(`${defaultEnd}T00:00:00Z`);
+    dayAfter.setUTCDate(dayAfter.getUTCDate() + 1);
+    const earliest = dayAfter.toISOString().slice(0, 10);
+
+    return earliest > today ? earliest : today;
+});
+
+// A blank date removes the stored extension.
+function submitGrace(remove = false) {
+    removingGrace.value = remove;
+
+    graceForm
+        .transform((data) => (remove ? { ...data, grace_extended_until: '' } : data))
+        .put(`/tenants/${props.tenant.id}/grace`, {
+            preserveScroll: true,
+            onSuccess: () => {
+                graceForm.defaults({ grace_extended_until: props.tenant.grace_extended_until ?? '', reason: '' });
+                graceForm.reset();
+            },
+        });
+}
+
+async function removeGraceExtension() {
+    const defaultEnd = props.tenant.subscription?.default_grace_ends_on;
+    const effect = defaultEnd
+        ? ` The grace period goes back to ending on ${defaultEnd}. If that date has passed, the account becomes read-only at once.`
+        : '';
+    const confirmed = await confirm({
+        title: 'Remove grace extension',
+        message: `Remove the grace extension for ${props.tenant.company_name}?${effect}`,
+        tone: 'danger',
+        confirmLabel: 'Remove extension',
+    });
+
+    if (confirmed) {
+        submitGrace(true);
+    }
+}
+
 const modulesForm = useForm({ enabled_modules: [...(props.tenant.enabled_modules ?? [])] });
 
 // Per-item errors (enabled_modules.2) are folded into one line under the list.
@@ -276,9 +363,7 @@ function removeDomain(domain) {
         <PageHeader :title="tenant.company_name" back-href="/tenants" back-label="All tenants">
             <template #meta>
                 <Badge :variant="statusBadgeVariant[tenant.status] ?? 'neutral'" pill>{{ statusLabel }}</Badge>
-                <Badge v-if="tenant.past_grace_period" variant="danger" pill>Past grace period</Badge>
-                <Badge v-else-if="tenant.trial_expired" variant="warning" pill>Trial expired</Badge>
-                <Badge v-if="tenant.license_expired" variant="warning" pill>License expired</Badge>
+                <Badge v-if="subscriptionBadge" :variant="subscriptionBadge.variant" pill>{{ subscriptionBadge.label }}</Badge>
             </template>
 
             <Button v-if="tenant.status === 'active'" variant="secondary" tone="blue" :loading="impersonating" @click="impersonate">
@@ -345,8 +430,16 @@ function removeDomain(domain) {
                         <template v-else-if="tenant.status === 'suspended'">This tenant is suspended. Its users cannot sign in, but no data has been deleted. Resume it to restore access.</template>
                         <template v-else-if="tenant.status === 'provisioning'">This tenant is still being set up (creating its database and first admin user) and is not usable yet.</template>
                         <template v-else>Current status: {{ tenant.status }}.</template>
-                        <template v-if="tenant.trial_expired"> The free trial has ended.</template>
-                        <template v-if="tenant.past_grace_period"> The grace period after the trial has also ended, so access is restricted until the trial end date is extended.</template>
+                        <template v-if="tenant.subscription?.state === 'grace'">
+                            The {{ subscriptionKindLabel }} ended on {{ tenant.subscription.access_ends_on }}.
+                            <template v-if="tenant.status === 'active'">Users keep full access until {{ tenant.subscription.grace_ends_on }}, after which the account becomes read-only.</template>
+                            <template v-else>The grace period runs until {{ tenant.subscription.grace_ends_on }}.</template>
+                        </template>
+                        <template v-else-if="tenant.subscription?.state === 'expired'">
+                            The {{ subscriptionKindLabel }} ended on {{ tenant.subscription.access_ends_on }} and the grace period ended on {{ tenant.subscription.grace_ends_on }}.
+                            {{ tenant.status === 'active' ? 'The account is' : 'Once users can sign in, the account will be' }} read-only (view, print and export only) until the
+                            {{ tenant.subscription.kind === 'license' ? 'license or grace period' : 'trial end date, license or grace period' }} is extended.
+                        </template>
                     </p>
                     <dl class="mt-3 text-sm">
                         <div v-if="tenant.suspended_at" class="flex items-center justify-between gap-3 border-t border-border-soft py-2.5">
@@ -364,6 +457,19 @@ function removeDomain(domain) {
                         <div class="flex items-center justify-between gap-3 border-t border-border-soft py-2.5">
                             <dt class="shrink-0 text-text-muted">License ends</dt>
                             <dd class="min-w-0 text-right text-text-strong">{{ tenant.license_ends_at || 'Not set' }}</dd>
+                        </div>
+                        <div class="flex items-center justify-between gap-3 border-t border-border-soft py-2.5">
+                            <dt class="shrink-0 text-text-muted">Access ends</dt>
+                            <dd class="min-w-0 text-right text-text-strong">
+                                {{ tenant.subscription?.access_ends_on ? `${tenant.subscription.access_ends_on} (${subscriptionKindLabel})` : 'No expiry' }}
+                            </dd>
+                        </div>
+                        <div class="flex items-center justify-between gap-3 border-t border-border-soft py-2.5">
+                            <dt class="shrink-0 text-text-muted">Grace ends</dt>
+                            <dd class="min-w-0 text-right text-text-strong">
+                                {{ tenant.subscription?.grace_ends_on || 'Not applicable' }}
+                                <template v-if="isGraceExtended">(extended)</template>
+                            </dd>
                         </div>
                     </dl>
                 </Card>
@@ -448,7 +554,7 @@ function removeDomain(domain) {
                         <div>
                             <div class="mb-1.5 flex items-center gap-1">
                                 <Label for="license_ends_at">License ends on</Label>
-                                <InfoTip text="Leave blank to remove the license expiry. Must be on or after the start date." />
+                                <InfoTip text="Leave blank for no license end date; the trial end date, if set, then applies. Must be on or after the start date." />
                             </div>
                             <Input
                                 id="license_ends_at"
@@ -457,12 +563,61 @@ function removeDomain(domain) {
                                 :aria-describedby="licenseForm.errors.license_ends_at ? 'license_ends_at-error' : 'license_ends_at-help'"
                             />
                             <p v-if="licenseForm.errors.license_ends_at" id="license_ends_at-error" class="mt-1.5 text-sm text-danger" role="alert">{{ licenseForm.errors.license_ends_at }}</p>
-                            <p v-else id="license_ends_at-help" class="sr-only">Leave blank to remove the license expiry. Must be on or after the start date.</p>
+                            <p v-else id="license_ends_at-help" class="sr-only">Leave blank for no license end date; the trial end date, if set, then applies. Must be on or after the start date.</p>
                         </div>
                         <Button type="submit" class="self-start" variant="secondary" tone="blue" :loading="licenseForm.processing">
                             <Check class="size-4" />
                             Save license
                         </Button>
+                    </form>
+                </Card>
+
+                <Card v-if="isOwner" variant="panel" title="Extend grace" class="bg-bg-surface p-4 sm:p-5">
+                    <p v-if="!tenant.subscription?.access_ends_on" class="text-sm text-text-muted">
+                        This tenant has no trial or license end date, so it never expires and there is no grace period to extend.
+                    </p>
+
+                    <form v-else class="flex flex-col gap-4" @submit.prevent="submitGrace()">
+                        <p class="text-sm text-text-muted">
+                            The default grace period ends on {{ tenant.subscription.default_grace_ends_on }}. An extension keeps full access until a later date. Changing the trial or license end date clears it.
+                        </p>
+                        <div>
+                            <div class="mb-1.5 flex items-center gap-1">
+                                <Label for="grace_extended_until">Extend grace until</Label>
+                                <InfoTip text="Must be after the default grace end and not in the past." />
+                            </div>
+                            <Input
+                                id="grace_extended_until"
+                                v-model="graceForm.grace_extended_until"
+                                type="date"
+                                :min="minGraceDate"
+                                required
+                                :aria-describedby="graceForm.errors.grace_extended_until ? 'grace_extended_until-error' : undefined"
+                            />
+                            <p v-if="graceForm.errors.grace_extended_until" id="grace_extended_until-error" class="mt-1.5 text-sm text-danger" role="alert">{{ graceForm.errors.grace_extended_until }}</p>
+                        </div>
+                        <div>
+                            <Label for="grace_reason" class="mb-1.5">Reason</Label>
+                            <Input
+                                id="grace_reason"
+                                v-model="graceForm.reason"
+                                type="text"
+                                maxlength="500"
+                                required
+                                :aria-describedby="graceForm.errors.reason ? 'grace_reason-error' : undefined"
+                            />
+                            <p v-if="graceForm.errors.reason" id="grace_reason-error" class="mt-1.5 text-sm text-danger" role="alert">{{ graceForm.errors.reason }}</p>
+                        </div>
+                        <div class="flex flex-wrap gap-2">
+                            <Button type="submit" variant="secondary" tone="blue" :loading="graceForm.processing && !removingGrace" :disabled="graceForm.processing">
+                                <Check class="size-4" />
+                                Save extension
+                            </Button>
+                            <Button v-if="tenant.grace_extended_until" variant="secondary" tone="danger" :loading="graceForm.processing && removingGrace" :disabled="graceForm.processing" @click="removeGraceExtension">
+                                <X class="size-4" />
+                                Remove extension
+                            </Button>
+                        </div>
                     </form>
                 </Card>
 

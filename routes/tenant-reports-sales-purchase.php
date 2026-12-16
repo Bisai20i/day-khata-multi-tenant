@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Http\Controllers\Tenant\Reports\AbbreviatedSalesSummaryController;
 use App\Http\Controllers\Tenant\Reports\RegisterDownloadController;
 use App\Http\Controllers\Tenant\Reports\SalesPurchaseRegisterExportController;
 use App\Http\Controllers\Tenant\Reports\SalesPurchaseReportController;
@@ -28,6 +29,9 @@ Route::name('tenant.reports.')->prefix('reports')->group(function () {
     Route::get('/purchase-register/export', [SalesPurchaseRegisterExportController::class, 'purchaseRegisterExport'])->middleware(['can:purchase_reports.view', 'can:purchase_reports.export'])->name('purchase-register.export');
     Route::get('/sales-vat-book', [SalesPurchaseReportController::class, 'salesVatBook'])->middleware('can:tax_reports.view')->name('sales-vat-book');
     Route::get('/sales-vat-book/export', [SalesPurchaseReportController::class, 'salesVatBookExport'])->middleware(['can:tax_reports.view', 'can:tax_reports.export'])->name('sales-vat-book.export');
+    Route::get('/abbreviated-sales-summary', [AbbreviatedSalesSummaryController::class, 'index'])->middleware('can:tax_reports.view')->name('abbreviated-sales-summary');
+    Route::get('/abbreviated-sales-summary/export', [AbbreviatedSalesSummaryController::class, 'export'])->middleware(['can:tax_reports.view', 'can:tax_reports.export'])->name('abbreviated-sales-summary.export');
+    Route::get('/abbreviated-sales-summary/pdf', [AbbreviatedSalesSummaryController::class, 'pdf'])->middleware(['can:tax_reports.view', 'can:tax_reports.export'])->name('abbreviated-sales-summary.pdf');
     Route::get('/schedule-5', [Schedule5Controller::class, 'index'])->middleware('can:tax_reports.view')->name('schedule-5');
     Route::get('/schedule-5/export', [Schedule5Controller::class, 'export'])->middleware(['can:tax_reports.view', 'can:tax_reports.export'])->name('schedule-5.export');
     Route::get('/schedule-5/pdf', [Schedule5Controller::class, 'pdf'])->middleware(['can:tax_reports.view', 'can:tax_reports.export'])->name('schedule-5.pdf');

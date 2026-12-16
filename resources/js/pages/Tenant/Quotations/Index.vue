@@ -21,6 +21,7 @@ import { usePermissions } from '@/composables/usePermissions';
 import { useBranchListColumn } from '@/composables/useBranchListColumn';
 import { formatMoney } from '@/lib/money';
 import { formatBsDate } from '@/lib/format';
+import { getRememberedInvoiceType } from '@/lib/invoiceTypePreference';
 import Create from './Create.vue';
 
 defineOptions({ layout: AppLayout });
@@ -196,7 +197,9 @@ async function convertToSale(quotation) {
     converting.value = quotation.id;
     router.post(
         `/quotations/${quotation.id}/convert-to-sale`,
-        {},
+        // The last picked Full Tax / ABIT type; the server applies it only
+        // where this customer and total allow a choice.
+        { preferred_invoice_type: getRememberedInvoiceType() },
         { preserveScroll: true, onFinish: () => (converting.value = null) },
     );
 }

@@ -2,13 +2,17 @@
 
 namespace App\Http\Middleware;
 
+use App\Enums\SubscriptionState;
 use App\Models\CompanySetting;
 use App\Models\FiscalYear;
+use App\Models\PlatformSetting;
+use App\Models\Tenant;
 use App\Models\User;
 use App\Support\Branches\ActiveBranchSelection;
 use App\Support\LiveDataVersion;
 use App\Support\ReversalNotice;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Inertia\Middleware;
 
 class HandleInertiaRequests extends Middleware
@@ -89,6 +93,11 @@ class HandleInertiaRequests extends Middleware
                     // pages swap Edit/Cancel for the credit-note path and hide
                     // unlinked returns. The server still enforces every rule.
                     'ird_mode' => CompanySetting::irdModeEnabled(),
+                    // Null while Active; drives the grace / read-only banner.
+                    // EnsureSubscriptionWritable is what refuses the writes.
+                    // Signed-in users only, so the login page does not
+                    // publish the company's subscription state.
+                    'subscription' => $request->user('web') ? $this->subscriptionNotice() : null,
                 ]
                 : null,
             // Top-bar branch switcher (plan 12, section 5.10). Lazy: nothing
@@ -114,6 +123,31 @@ class HandleInertiaRequests extends Middleware
                 // (audit P0-6).
                 'created' => fn (): ?array => $request->session()->get('created'),
             ],
+        ];
+    }
+
+    /**
+     * The current tenant's grace or expiry notice.
+     *
+     * @return array{state: string, kind: ?string, grace_ends_on: ?string, days_left: int, support_email: ?string}|null
+     */
+    private function subscriptionNotice(): ?array
+    {
+        $tenant = tenant();
+
+        if (! $tenant instanceof Tenant) {
+            return null;
+        }
+
+        $subscription = $tenant->subscription();
+
+        if ($subscription->state() === SubscriptionState::Active) {
+            return null;
+        }
+
+        return [
+            ...Arr::only($subscription->toArray(), ['state', 'kind', 'grace_ends_on', 'days_left']),
+            'support_email' => PlatformSetting::current()->support_email,
         ];
     }
 }

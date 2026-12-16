@@ -425,6 +425,9 @@ Decisions and justifications:
 | tenant.reports.purchase-register.export | GET /reports/purchase-register/export | SalesPurchaseRegisterExportController@purchaseRegisterExport | any auth | purchase_reports.view + purchase_reports.export |
 | tenant.reports.sales-vat-book | GET /reports/sales-vat-book | SalesPurchaseReportController@salesVatBook | any auth | tax_reports.view |
 | tenant.reports.sales-vat-book.export | GET /reports/sales-vat-book/export | SalesPurchaseReportController@salesVatBookExport | any auth | tax_reports.export |
+| tenant.reports.abbreviated-sales-summary | GET /reports/abbreviated-sales-summary | AbbreviatedSalesSummaryController@index | any auth | tax_reports.view |
+| tenant.reports.abbreviated-sales-summary.export | GET /reports/abbreviated-sales-summary/export | AbbreviatedSalesSummaryController@export | any auth | tax_reports.view + tax_reports.export |
+| tenant.reports.abbreviated-sales-summary.pdf | GET /reports/abbreviated-sales-summary/pdf | AbbreviatedSalesSummaryController@pdf | any auth | tax_reports.view + tax_reports.export |
 | tenant.reports.schedule-5 | GET /reports/schedule-5 | Schedule5Controller@index | any auth | tax_reports.view |
 | tenant.reports.schedule-5.export | GET /reports/schedule-5/export | Schedule5Controller@export | any auth | tax_reports.view + tax_reports.export |
 | tenant.reports.schedule-5.pdf | GET /reports/schedule-5/pdf | Schedule5Controller@pdf | any auth | tax_reports.view + tax_reports.export |

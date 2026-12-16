@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Central\Tenants;
 
+use App\Enums\SubscriptionState;
 use App\Enums\TenantStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Central\UpdateTenantModulesRequest;
@@ -13,12 +14,14 @@ use App\Models\Tenant;
 use App\Models\User;
 use App\Support\Permissions\PermissionCatalog;
 use App\Support\PlatformMailer;
+use App\Support\Subscription\Subscription;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\URL;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 use Stancl\JobPipeline\JobPipeline;
@@ -41,14 +44,23 @@ class TenantController extends Controller
 
     /**
      * Display a listing of the tenants, each with its domain. Searchable by
-     * company name, contact email, or domain, and filterable by status;
-     * paginated - fine to load everything unpaginated at today's tenant
-     * count, but that breaks down as it grows.
+     * company name, contact email, or domain, and filterable by status and by
+     * subscription state (in grace, expired); paginated - fine to load
+     * everything unpaginated at today's tenant count, but that breaks down as
+     * it grows.
      */
     public function index(Request $request): Response
     {
         $search = $request->filled('search') ? trim($request->string('search')->toString()) : null;
         $status = $request->filled('status') ? TenantStatus::tryFrom($request->string('status')->toString()) : null;
+        $subscriptionQuery = $request->query('subscription');
+        $subscription = is_string($subscriptionQuery) ? SubscriptionState::tryFrom($subscriptionQuery) : null;
+
+        // "Active" is not offered as a filter, so it is ignored like any other
+        // unknown value.
+        if ($subscription === SubscriptionState::Active) {
+            $subscription = null;
+        }
 
         $tenants = Tenant::query()
             ->with('domains')
@@ -60,11 +72,11 @@ class TenantController extends Controller
                 });
             })
             ->when($status, fn ($query, TenantStatus $status) => $query->where('status', $status))
+            ->when($subscription === SubscriptionState::Grace, fn ($query) => $query->inGrace())
+            ->when($subscription === SubscriptionState::Expired, fn ($query) => $query->expired())
             ->latest()
             ->paginate(25)
             ->withQueryString();
-
-        $gracePeriodDays = PlatformSetting::current()->default_grace_period_days;
 
         $tenants->through(fn (Tenant $tenant): array => [
             'id' => $tenant->id,
@@ -72,9 +84,9 @@ class TenantController extends Controller
             'domain' => $tenant->domains->pluck('domain')->join(', '),
             'status' => $tenant->status->value,
             'created_at' => $tenant->created_at?->toDateString(),
-            'past_grace_period' => $tenant->isPastGracePeriod($gracePeriodDays),
             'trial_expired' => $tenant->isTrialExpired(),
             'license_expired' => $tenant->isLicenseExpired(),
+            'subscription' => $tenant->subscription()->toArray(),
         ]);
 
         return Inertia::render('Central/Tenants/Index', [
@@ -82,10 +94,15 @@ class TenantController extends Controller
             'filters' => [
                 'search' => $search,
                 'status' => $status?->value,
+                'subscription' => $subscription?->value,
             ],
             'statusOptions' => collect(TenantStatus::cases())
                 ->map(fn (TenantStatus $status): array => ['value' => $status->value, 'label' => ucfirst($status->value)])
                 ->values(),
+            'subscriptionOptions' => [
+                ['value' => SubscriptionState::Grace->value, 'label' => 'In grace'],
+                ['value' => SubscriptionState::Expired->value, 'label' => 'Expired'],
+            ],
         ]);
     }
 
@@ -258,7 +275,7 @@ class TenantController extends Controller
     public function show(Tenant $tenant): Response
     {
         $tenant->load('domains');
-        $gracePeriodDays = PlatformSetting::current()->default_grace_period_days;
+        $subscription = $tenant->subscription();
 
         // Tie-broken by id, not just created_at: platform_admin_activity_logs.
         // created_at has no fractional-second precision, so two entries
@@ -289,7 +306,13 @@ class TenantController extends Controller
                 'contact_email' => $tenant->contact_email,
                 'created_at' => $tenant->created_at?->toDateString(),
                 'suspended_at' => $tenant->suspended_at?->toDateString(),
-                'past_grace_period' => $tenant->isPastGracePeriod($gracePeriodDays),
+                'subscription' => [
+                    ...$subscription->toArray(),
+                    'default_grace_ends_on' => $subscription->accessEndsOn === null
+                        ? null
+                        : Subscription::defaultGraceEnd($subscription->accessEndsOn, PlatformSetting::graceDays()),
+                ],
+                'grace_extended_until' => $tenant->grace_extended_until?->toDateString(),
                 'trial_ends_at' => $tenant->trial_ends_at?->toDateString(),
                 'trial_expired' => $tenant->isTrialExpired(),
                 'license_starts_at' => $tenant->license_starts_at?->toDateString(),
@@ -537,6 +560,11 @@ class TenantController extends Controller
      * trial-expiry management to be owner-only, and splitting the action was
      * the only way to give that its own gate without also restricting the
      * unrelated fields support already edits today.
+     *
+     * The date is enforced: with no license end date set, it is the tenant's
+     * access end, after which the grace period runs and then the tenant
+     * becomes read-only (see App\Support\Subscription\Subscription). Changing the
+     * access end clears a grace extension.
      */
     public function updateTrial(Request $request, Tenant $tenant): RedirectResponse
     {
@@ -544,24 +572,23 @@ class TenantController extends Controller
             'trial_ends_at' => ['nullable', 'date'],
         ]);
 
-        $tenant->update(['trial_ends_at' => $validated['trial_ends_at']]);
-
-        PlatformAdminActivityLog::record('tenant.update_trial', $tenant, [
-            'trial_ends_at' => $validated['trial_ends_at'],
-        ]);
-
-        return redirect()
-            ->route('central.tenants.show', $tenant)
-            ->with('status', 'Trial expiry updated.');
+        return $this->saveSubscriptionDates(
+            $tenant,
+            ['trial_ends_at' => $validated['trial_ends_at']],
+            'tenant.update_trial',
+            'Trial expiry updated.',
+        );
     }
 
     /**
      * Update a tenant's license period (start and end dates). Its own
      * action/route for the same reason as updateTrial(): gated platform-owner
      * (see routes/central-tenants.php), separate from the company_name /
-     * contact_email edits any platform admin can make. Informational only -
-     * the period is stored and shown, never enforced against the tenant.
-     * Either date may be cleared by submitting it blank.
+     * contact_email edits any platform admin can make. The end date is
+     * enforced: it takes precedence over the trial date as the tenant's access
+     * end, after which the grace period runs and then the tenant becomes
+     * read-only (see App\Support\Subscription\Subscription). The start date is
+     * informational only. Either date may be cleared by submitting it blank.
      */
     public function updateLicense(Request $request, Tenant $tenant): RedirectResponse
     {
@@ -570,22 +597,82 @@ class TenantController extends Controller
             'license_ends_at' => ['nullable', 'date', 'after_or_equal:license_starts_at'],
         ]);
 
-        $licenseStartsAt = $validated['license_starts_at'] ?? null;
-        $licenseEndsAt = $validated['license_ends_at'] ?? null;
+        return $this->saveSubscriptionDates(
+            $tenant,
+            [
+                'license_starts_at' => $validated['license_starts_at'] ?? null,
+                'license_ends_at' => $validated['license_ends_at'] ?? null,
+            ],
+            'tenant.update_license',
+            'License period updated.',
+        );
+    }
 
-        $tenant->update([
-            'license_starts_at' => $licenseStartsAt,
-            'license_ends_at' => $licenseEndsAt,
-        ]);
+    /**
+     * Save and log new trial or license dates, saying so when the change
+     * cleared a grace extension (see Tenant::syncSubscriptionDates()).
+     *
+     * @param  array<string, ?string>  $dates
+     */
+    private function saveSubscriptionDates(Tenant $tenant, array $dates, string $action, string $status): RedirectResponse
+    {
+        $extension = $tenant->grace_extended_until?->toDateString();
 
-        PlatformAdminActivityLog::record('tenant.update_license', $tenant, [
-            'license_starts_at' => $licenseStartsAt,
-            'license_ends_at' => $licenseEndsAt,
+        $tenant->update($dates);
+
+        $cleared = $extension !== null && $tenant->grace_extended_until === null;
+
+        PlatformAdminActivityLog::record($action, $tenant, [
+            ...$dates,
+            ...($cleared ? ['cleared_grace_extension' => $extension] : []),
         ]);
 
         return redirect()
             ->route('central.tenants.show', $tenant)
-            ->with('status', 'License period updated.');
+            ->with('status', $cleared ? "{$status} The grace extension until {$extension} was cleared." : $status);
+    }
+
+    /**
+     * Extend a tenant's grace period past the default (access end + the
+     * platform's grace days), or remove an extension by submitting the date
+     * blank. Gated platform-owner (see routes/central-tenants.php), like the
+     * trial and license dates it builds on. The extension must be later than
+     * the default grace end, so it can never shorten what every tenant gets,
+     * and needs a reason, which is kept in the activity log.
+     */
+    public function updateGrace(Request $request, Tenant $tenant): RedirectResponse
+    {
+        $accessEndsOn = $tenant->subscription()->accessEndsOn;
+
+        if ($accessEndsOn === null) {
+            throw ValidationException::withMessages([
+                'grace_extended_until' => 'This tenant has no trial or license end date, so there is no grace period to extend.',
+            ]);
+        }
+
+        $defaultGraceEndsOn = Subscription::defaultGraceEnd($accessEndsOn, PlatformSetting::graceDays());
+
+        $validated = $request->validate([
+            'grace_extended_until' => ['nullable', 'date_format:Y-m-d', "after:{$defaultGraceEndsOn}", 'after_or_equal:today'],
+            'reason' => ['nullable', 'required_with:grace_extended_until', 'string', 'max:500'],
+        ], [
+            'grace_extended_until.after' => "The grace end date must be after the default grace end ({$defaultGraceEndsOn}).",
+            'grace_extended_until.after_or_equal' => 'The grace end date cannot be in the past.',
+            'reason.required_with' => 'Give a reason for extending the grace period.',
+        ]);
+
+        $extendedUntil = $validated['grace_extended_until'] ?? null;
+
+        $tenant->update(['grace_extended_until' => $extendedUntil]);
+
+        PlatformAdminActivityLog::record('tenant.update_grace', $tenant, [
+            'grace_extended_until' => $extendedUntil,
+            'reason' => $validated['reason'] ?? null,
+        ]);
+
+        return redirect()
+            ->route('central.tenants.show', $tenant)
+            ->with('status', $extendedUntil === null ? 'Grace period extension removed.' : 'Grace period extended.');
     }
 
     /**

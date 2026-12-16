@@ -19,7 +19,7 @@ namespace App\Support\Help;
 class ManualContent
 {
     /** Shown on the PDF and the page so a printed copy can be matched to a release. */
-    public const REVISION = '2026-12-15';
+    public const REVISION = '2026-12-16';
 
     /**
      * The manual, in reading order. `points` are the practical steps or
@@ -127,6 +127,7 @@ class ManualContent
                 'intro' => 'The tax reports are under Reports > VAT & Tax. Choose a period and press Generate report.',
                 'points' => [
                     'Sales VAT Book and Purchase VAT Book: the statutory VAT books, including the Export Sales and Discount columns.',
+                    'ABIT Day-wise Summary: the abbreviated tax invoices added up day by day, with the first and last bill number and the number of bills issued and cancelled.',
                     'Sales Return Register (credit notes) and Purchase Return Register (debit notes).',
                     'Unified VAT Register, Sales Register and Purchase Register.',
                     'Schedule 5 Master Bills: every issued invoice and credit note with its print status and IRD sync status.',

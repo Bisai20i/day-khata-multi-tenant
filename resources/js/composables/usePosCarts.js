@@ -55,7 +55,7 @@ export function usePosCarts({ props, searchQuery, confirm, toast, closeMergeModa
     // cart's customer, so a held/restored cart can't keep a stale type. The
     // company-level 'both' (ABIT + Full Tax) is never a cart's own type: the
     // cashier picks 'full' or 'abbreviated' per sale, so it starts on 'full'.
-    function resolveCartInvoiceType(value, customerId = null) {
+    function resolveCartInvoiceType(value, customerId = null, picked = null) {
         const companyType = props.invoiceSettings?.active_invoice_type;
         if (companyType === 'pan') return 'pan';
 
@@ -65,11 +65,12 @@ export function usePosCarts({ props, searchQuery, confirm, toast, closeMergeModa
         const fallback = companyType && companyType !== 'both' ? companyType : 'full';
         const mayChoose = mode === 'both' || companyType === 'both';
 
-        // A cart with no type of its own (a brand-new one) starts on the type
-        // the cashier last picked, not always on Full Tax.
-        const own = value === 'full' || value === 'abbreviated' ? value : getRememberedInvoiceType();
+        // A tab the cashier clicked a type on keeps it. Any other tab, with items
+        // or not, follows their latest pick, even one made after it was opened.
+        const own = value === 'full' || value === 'abbreviated' ? value : null;
+        const chosen = picked ?? getRememberedInvoiceType() ?? own;
 
-        return mayChoose && own ? own : fallback;
+        return mayChoose && chosen ? chosen : fallback;
     }
 
     function freshCartData() {
@@ -96,6 +97,9 @@ export function usePosCarts({ props, searchQuery, confirm, toast, closeMergeModa
             round_off: '',
             narration: '',
             invoice_type: resolveCartInvoiceType(null, props.walkInCustomerId ?? null),
+            // The Full Tax / ABIT clicked on this tab's bill. Not a
+            // CART_FORM_FIELDS entry: it stays off `form`, so it is never posted.
+            picked_invoice_type: null,
             lines: [],
         };
     }
@@ -147,10 +151,26 @@ export function usePosCarts({ props, searchQuery, confirm, toast, closeMergeModa
         }
         // A cart held in localStorage before Round Off existed has no field.
         form.round_off = cart.round_off ?? '';
-        form.invoice_type = resolveCartInvoiceType(cart.invoice_type, cart.customer_id);
+        form.invoice_type = resolveCartInvoiceType(cart.invoice_type, cart.customer_id, cart.picked_invoice_type);
         cart.invoice_type = form.invoice_type;
         cartLoadToken.value += 1;
         form.clearErrors();
+    }
+
+    function pickedInvoiceType() {
+        return carts.value[activeCartIndex.value]?.picked_invoice_type ?? null;
+    }
+
+    function setPickedInvoiceType(type) {
+        const cart = carts.value[activeCartIndex.value];
+        if (cart) cart.picked_invoice_type = type;
+    }
+
+    /** The active tab's type once its bill is posted: the hand pick ends with that bill. */
+    function nextBillInvoiceType(customerId) {
+        setPickedInvoiceType(null);
+
+        return resolveCartInvoiceType(null, customerId);
     }
 
     function cartCustomerId(cart, index) {
@@ -246,6 +266,13 @@ export function usePosCarts({ props, searchQuery, confirm, toast, closeMergeModa
             }
         }
 
+        // A type clicked on the merged-in bill carries over, unless the active
+        // tab has a pick of its own.
+        if (source.lines.length > 0 && source.picked_invoice_type && !pickedInvoiceType()) {
+            setPickedInvoiceType(source.picked_invoice_type);
+            form.invoice_type = resolveCartInvoiceType(form.invoice_type, form.customer_id, source.picked_invoice_type);
+        }
+
         carts.value.splice(sourceIndex, 1);
         if (sourceIndex < activeCartIndex.value) {
             activeCartIndex.value -= 1;
@@ -294,7 +321,10 @@ export function usePosCarts({ props, searchQuery, confirm, toast, closeMergeModa
             if (!Array.isArray(parsed.carts) || parsed.carts.length === 0 || !cartsHaveContent(parsed.carts)) return false;
 
             nextCartId = Math.max(...parsed.carts.map((c) => c.id ?? 0)) + 1;
-            carts.value = parsed.carts.map((cart) => ({ ...cart, invoice_type: resolveCartInvoiceType(cart.invoice_type, cart.customer_id) }));
+            carts.value = parsed.carts.map((cart) => ({
+                ...cart,
+                invoice_type: resolveCartInvoiceType(cart.invoice_type, cart.customer_id, cart.picked_invoice_type),
+            }));
             activeCartIndex.value = Math.min(Math.max(parsed.activeCartIndex ?? 0, 0), carts.value.length - 1);
             loadCartIntoForm(carts.value[activeCartIndex.value]);
             return true;
@@ -329,6 +359,8 @@ export function usePosCarts({ props, searchQuery, confirm, toast, closeMergeModa
         restoreCartsFromStorage,
         holdCarts,
         cartLoadToken,
-        resolveCartInvoiceType,
+        pickedInvoiceType,
+        setPickedInvoiceType,
+        nextBillInvoiceType,
     };
 }

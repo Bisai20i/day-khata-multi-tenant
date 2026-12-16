@@ -9,15 +9,30 @@ function dismiss(id) {
     toasts.value = toasts.value.filter((item) => item.id !== id);
 }
 
-function toast({ message, variant = 'default', duration = DEFAULT_DURATION }) {
-    const id = ++nextId;
-    toasts.value.push({ id, message, variant });
+function scheduleDismiss(item) {
+    clearTimeout(item.timer);
 
-    if (duration > 0) {
-        setTimeout(() => dismiss(id), duration);
+    if (item.duration > 0) {
+        item.timer = setTimeout(() => dismiss(item.id), item.duration);
+    }
+}
+
+function toast({ message, variant = 'default', duration = DEFAULT_DURATION }) {
+    // A global handler and a page's own handler can report the same failure:
+    // an error already on screen stays up longer instead of stacking.
+    const shown = variant === 'danger' && toasts.value.find((item) => item.variant === variant && item.message === message);
+
+    if (shown) {
+        scheduleDismiss(shown);
+
+        return shown.id;
     }
 
-    return id;
+    const item = { id: ++nextId, message, variant, duration };
+    toasts.value.push(item);
+    scheduleDismiss(item);
+
+    return item.id;
 }
 
 export function useToast() {

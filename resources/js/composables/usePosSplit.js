@@ -5,9 +5,10 @@ import { compareQuantity, subtractQuantity } from '@/lib/quantity';
 /**
  * Split a cart line into a new cart tab (mirrors legacy's per-row split icon):
  * peel off part of a line's quantity into a brand-new draft cart (same
- * customer/store/invoice type), leaving the remainder on the original line.
+ * customer/store/invoice type, including a type clicked on this tab), leaving
+ * the remainder on the original line.
  */
-export function usePosSplit({ form, carts, makeCart, toast }) {
+export function usePosSplit({ form, carts, activeCartIndex, makeCart, toast }) {
     const splitModalOpen = ref(false);
     const splitLineIndex = ref(null);
     const splitQuantity = ref('');
@@ -48,6 +49,7 @@ export function usePosSplit({ form, carts, makeCart, toast }) {
         newCart.customer_id = form.customer_id;
         newCart.store_id = form.store_id;
         newCart.invoice_type = form.invoice_type;
+        newCart.picked_invoice_type = carts.value[activeCartIndex.value]?.picked_invoice_type ?? null;
         // The free units stay with the line they were entered on: splitting a
         // paid quantity in two must not hand the customer twice the bonus stock,
         // and splitting bonus units proportionally would need a division nobody

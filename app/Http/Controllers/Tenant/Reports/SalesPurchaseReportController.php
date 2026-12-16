@@ -411,11 +411,16 @@ class SalesPurchaseReportController extends Controller
      * adopted the filter) adds no predicate and no key: the rows are then
      * what BranchAccessScope alone lets the user see, exactly as before.
      *
+     * $saleInvoiceType narrows the book to the sales of one invoice type
+     * (capital sales are then left out), so a caller wanting only those rows
+     * does not load the rest; `sn` and the totals cover just those rows.
+     * Null is the whole book.
+     *
      * @return array{rows: Collection<int, array<string, mixed>>, totals: array<string, string>, from: string, to: string, storeId: int|null}
      */
-    public function salesVatBookPayload(string $from, string $to, ?int $storeId, ?BranchFilter $branchFilter = null): array
+    public function salesVatBookPayload(string $from, string $to, ?int $storeId, ?BranchFilter $branchFilter = null, ?string $saleInvoiceType = null): array
     {
-        $rows = $this->salesVatBookRows($from, $to, $storeId, $branchFilter ?? BranchFilter::inactive());
+        $rows = $this->salesVatBookRows($from, $to, $storeId, $branchFilter ?? BranchFilter::inactive(), $saleInvoiceType);
 
         return [
             'rows' => $rows,
@@ -496,13 +501,14 @@ class SalesPurchaseReportController extends Controller
     /**
      * @return Collection<int, array<string, mixed>>
      */
-    private function salesVatBookRows(string $from, string $to, ?int $storeId, BranchFilter $branchFilter): Collection
+    private function salesVatBookRows(string $from, string $to, ?int $storeId, BranchFilter $branchFilter, ?string $saleInvoiceType = null): Collection
     {
         $issued = Sale::query()
             ->with(['customer:id,name,tpin'])
             ->whereIn('status', ['posted', 'cancelled'])
             ->whereDate('date', '>=', $from)
             ->whereDate('date', '<=', $to)
+            ->when($saleInvoiceType !== null, fn (Builder $query) => $query->where('invoice_type', $saleInvoiceType))
             ->when($storeId, fn (Builder $query) => $query->where('store_id', $storeId))
             ->tap(fn (Builder $query) => $branchFilter->applyToDocuments($query, 'sales.branch_id'))
             ->orderBy('date')
@@ -511,10 +517,15 @@ class SalesPurchaseReportController extends Controller
             ->map(fn (Sale $sale) => $this->withBranch($this->saleVatRow($sale, $sale->date->toDateString(), 'issued'), $sale, $branchFilter));
 
         $cancelled = $this->cancelledInPeriod(Sale::query()->with(['customer:id,name,tpin']), $from, $to)
+            ->when($saleInvoiceType !== null, fn (Builder $query) => $query->where('invoice_type', $saleInvoiceType))
             ->when($storeId, fn (Builder $query) => $query->where('store_id', $storeId))
             ->tap(fn (Builder $query) => $branchFilter->applyToDocuments($query, 'sales.branch_id'))
             ->get()
             ->map(fn (Sale $sale) => $this->withBranch($this->saleVatRow($sale, $this->cancelDate($sale), 'cancelled'), $sale, $branchFilter));
+
+        if ($saleInvoiceType !== null) {
+            return $this->numbered($issued->concat($cancelled));
+        }
 
         $capitalIssued = CapitalSale::query()
             ->with(['customer:id,name,tpin'])

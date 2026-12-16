@@ -3,10 +3,8 @@
 use App\Enums\TenantStatus;
 use App\Models\PlatformAdmin;
 use App\Models\PlatformAdminActivityLog;
-use App\Models\PlatformSetting;
 use App\Models\Tenant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Queue;
 
 uses(RefreshDatabase::class);
@@ -52,32 +50,6 @@ test('the dashboard surfaces tenant counts by status', function () {
             ->where('stats.active', 2)
             ->where('stats.provisioning', 1)
             ->where('stats.suspended', 1));
-});
-
-test('the dashboard flags suspended tenants past their grace period', function () {
-    $admin = PlatformAdmin::factory()->create();
-    PlatformSetting::current()->update(['default_grace_period_days' => 30]);
-
-    Carbon::setTestNow('2026-01-01 00:00:00');
-    $tenant = makeDashboardTestTenant('Overdue Co', TenantStatus::Suspended);
-    $tenant->update(['suspended_at' => now()]);
-
-    Carbon::setTestNow('2026-01-20 00:00:00');
-
-    // Still within its grace period (16 days old, 30-day grace) at the
-    // moment the dashboard is checked below - must not show up.
-    $withinGrace = makeDashboardTestTenant('Within Grace Co', TenantStatus::Suspended);
-    $withinGrace->update(['suspended_at' => now()]);
-
-    Carbon::setTestNow('2026-02-05 00:00:00');
-
-    $this->actingAs($admin, 'platform')
-        ->get(route('central.dashboard'))
-        ->assertInertia(fn ($page) => $page
-            ->has('tenantsPastGracePeriod', 1)
-            ->where('tenantsPastGracePeriod.0.company_name', 'Overdue Co'));
-
-    Carbon::setTestNow();
 });
 
 test('the dashboard surfaces trials expiring within 7 days, excluding already-expired ones', function () {

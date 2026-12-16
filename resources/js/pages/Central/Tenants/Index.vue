@@ -28,9 +28,10 @@ const props = defineProps({
     },
     filters: {
         type: Object,
-        default: () => ({ search: null, status: null }),
+        default: () => ({ search: null, status: null, subscription: null }),
     },
     statusOptions: { type: Array, default: () => [] },
+    subscriptionOptions: { type: Array, default: () => [] },
 });
 
 const page = usePage();
@@ -46,20 +47,21 @@ onMounted(() => {
 
 const search = ref(props.filters.search ?? '');
 const status = ref(props.filters.status ?? null);
+const subscription = ref(props.filters.subscription ?? null);
 const searching = ref(false);
 
-const hasFilters = computed(() => Boolean(props.filters.search || props.filters.status));
+const hasFilters = computed(() => Boolean(props.filters.search || props.filters.status || props.filters.subscription));
 
 function applyFilters() {
     router.get(
         window.location.pathname,
-        { search: search.value || undefined, status: status.value || undefined },
+        { search: search.value || undefined, status: status.value || undefined, subscription: subscription.value || undefined },
         { preserveState: true, preserveScroll: true, onStart: () => (searching.value = true), onFinish: () => (searching.value = false) },
     );
 }
 
-watch(status, (value) => {
-    if ((value || null) !== (props.filters.status || null)) {
+watch([status, subscription], ([statusValue, subscriptionValue]) => {
+    if ((statusValue || null) !== (props.filters.status || null) || (subscriptionValue || null) !== (props.filters.subscription || null)) {
         applyFilters();
     }
 });
@@ -67,6 +69,7 @@ watch(status, (value) => {
 function clearFilters() {
     search.value = '';
     status.value = null;
+    subscription.value = null;
     router.get(
         window.location.pathname,
         {},
@@ -127,6 +130,15 @@ const statusLabel = {
     suspended: 'Suspended',
 };
 
+// Nothing is shown for an active subscription: only grace and expiry need attention.
+function subscriptionBadge({ state, days_left: daysLeft } = {}) {
+    if (state === 'grace') {
+        return { variant: 'warning', label: `In grace · ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left` };
+    }
+
+    return state === 'expired' ? { variant: 'danger', label: 'Expired · read-only' } : null;
+}
+
 /**
  * The state-changing row actions shown under the "More" button. Which ones
  * apply depends on the tenant's status; an action in flight is disabled.
@@ -175,19 +187,14 @@ const columns = [
         accessorKey: 'status',
         header: 'Status',
         numeric: false,
-        cell: ({ row }) =>
-            h('div', { class: 'flex flex-wrap items-center gap-1.5' }, [
+        cell: ({ row }) => {
+            const badge = subscriptionBadge(row.original.subscription);
+
+            return h('div', { class: 'flex flex-wrap items-center gap-1.5' }, [
                 h(Badge, { variant: statusBadgeVariant[row.original.status] ?? 'neutral', pill: true }, () => statusLabel[row.original.status] ?? row.original.status),
-                row.original.past_grace_period
-                    ? h(Badge, { variant: 'danger', pill: true }, () => 'Past grace period')
-                    : null,
-                row.original.trial_expired
-                    ? h(Badge, { variant: 'warning', pill: true }, () => 'Trial expired')
-                    : null,
-                row.original.license_expired
-                    ? h(Badge, { variant: 'warning', pill: true }, () => 'License expired')
-                    : null,
-            ]),
+                badge ? h(Badge, { variant: badge.variant, pill: true }, () => badge.label) : null,
+            ]);
+        },
     },
     { accessorKey: 'created_at', header: 'Created' },
     {
@@ -248,8 +255,8 @@ const columns = [
         </PageHeader>
 
         <Card variant="panel" class="bg-bg-surface p-0">
-            <div class="flex flex-col gap-3 border-b border-border p-4 md:flex-row md:items-end">
-                <div class="min-w-0 md:flex-1">
+            <div class="flex flex-col gap-3 border-b border-border p-4 md:flex-row md:flex-wrap md:items-end">
+                <div class="min-w-0 md:min-w-60 md:flex-1">
                     <Label for="tenant-search" class="mb-1.5">Search</Label>
                     <Input
                         id="tenant-search"
@@ -263,6 +270,10 @@ const columns = [
                 <div class="md:w-52">
                     <Label class="mb-1.5">Status</Label>
                     <Select v-model="status" :options="statusOptions" placeholder="All statuses" />
+                </div>
+                <div class="md:w-52">
+                    <Label class="mb-1.5">Subscription</Label>
+                    <Select v-model="subscription" :options="subscriptionOptions" placeholder="All subscriptions" />
                 </div>
                 <div class="flex gap-2 [&>*]:flex-1 md:[&>*]:flex-none">
                     <Button variant="primary" tone="purple" :loading="searching" @click="applyFilters">
@@ -282,7 +293,7 @@ const columns = [
                         {{ hasFilters ? 'No tenants match your filters' : 'No tenants yet' }}
                     </p>
                     <p class="text-sm text-text-muted">
-                        {{ hasFilters ? 'Try a different search or status.' : 'Create your first tenant to get started.' }}
+                        {{ hasFilters ? 'Try a different search or filter.' : 'Create your first tenant to get started.' }}
                     </p>
                     <Button v-if="hasFilters" variant="secondary" tone="purple" @click="clearFilters">
                         <X class="size-4" />
@@ -315,9 +326,9 @@ const columns = [
                             </div>
                             <div class="flex flex-wrap gap-1.5">
                                 <Badge :variant="statusBadgeVariant[tenant.status] ?? 'neutral'" pill>{{ statusLabel[tenant.status] ?? tenant.status }}</Badge>
-                                <Badge v-if="tenant.past_grace_period" variant="danger" pill>Past grace period</Badge>
-                                <Badge v-if="tenant.trial_expired" variant="warning" pill>Trial expired</Badge>
-                                <Badge v-if="tenant.license_expired" variant="warning" pill>License expired</Badge>
+                                <Badge v-if="subscriptionBadge(tenant.subscription)" :variant="subscriptionBadge(tenant.subscription).variant" pill>
+                                    {{ subscriptionBadge(tenant.subscription).label }}
+                                </Badge>
                             </div>
                             <div class="flex gap-2 [&>*]:min-w-0 [&>*]:flex-1 [&>*]:px-2">
                                 <Button :as="Link" :href="`/tenants/${tenant.id}`" variant="secondary" tone="neutral" :aria-label="`View ${tenant.company_name}`">

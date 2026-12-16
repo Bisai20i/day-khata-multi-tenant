@@ -76,7 +76,7 @@ class Sale extends Model
     use GuardsAgainstDeletion;
 
     /** An abbreviated tax invoice may not be issued above this value (IRD rule). */
-    private const ABBREVIATED_INVOICE_CEILING = '10000.00';
+    public const ABBREVIATED_INVOICE_CEILING = '10000.00';
 
     /**
      * An issued sale invoice is never hard-deleted (IRD e-billing rule

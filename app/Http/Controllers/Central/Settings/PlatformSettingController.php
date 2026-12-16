@@ -10,6 +10,7 @@ use App\Support\PlatformMailer;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -59,7 +60,9 @@ class PlatformSettingController extends Controller
             unset($data['mail_password']);
         }
 
-        PlatformSetting::current()->update($data);
+        // One transaction: a change of grace days also rewrites every tenant's
+        // grace end (see PlatformSetting::booted()).
+        DB::transaction(fn () => PlatformSetting::current()->update($data));
 
         PlatformAdminActivityLog::record('settings.update');
 

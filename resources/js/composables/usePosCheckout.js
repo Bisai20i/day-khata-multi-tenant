@@ -69,7 +69,7 @@ export function usePosCheckout({
     // usePosBranch().withBranch: adds the terminal's branch_id only for a
     // multi-branch user with a picker, so other payloads stay unchanged.
     withBranch = (data) => data,
-    // usePosCarts().resolveCartInvoiceType for the reset cart; null keeps form.reset()'s type.
+    // usePosCarts().nextBillInvoiceType for the reset cart; null keeps form.reset()'s type.
     freshInvoiceType = null,
 }) {
     const page = usePage();

@@ -201,9 +201,10 @@ function invoiceTypeTogglable(customer) {
 
 const canToggleInvoiceType = computed(() => !isEditing && invoiceTypeTogglable(selectedCustomer.value));
 
-// True while form.invoice_type was forced by a customer's fixed mode rather
-// than picked by the cashier, so it is not carried over as a "choice".
-let invoiceTypeForcedByCustomer = false;
+// True while form.invoice_type was set by the customer (a fixed mode, or no
+// choice allowed so the company default) rather than picked by the cashier, so
+// it is not carried over as a "choice".
+let invoiceTypeImposedByCustomer = false;
 
 function syncInvoiceType(customer) {
     // An issued bill's type is locked: neither the customer nor the stored
@@ -216,16 +217,16 @@ function syncInvoiceType(customer) {
     const mode = customer?.invoicing_mode ?? null;
     if (mode === 'full' || mode === 'abbreviated') {
         form.invoice_type = mode;
-        invoiceTypeForcedByCustomer = true;
+        invoiceTypeImposedByCustomer = true;
     } else if (invoiceTypeTogglable(customer)) {
         const isChoice = form.invoice_type === 'full' || form.invoice_type === 'abbreviated';
-        if (!isChoice || invoiceTypeForcedByCustomer) {
+        if (!isChoice || invoiceTypeImposedByCustomer) {
             form.invoice_type = preferredInvoiceType();
         }
-        invoiceTypeForcedByCustomer = false;
+        invoiceTypeImposedByCustomer = false;
     } else {
         form.invoice_type = defaultInvoiceType();
-        invoiceTypeForcedByCustomer = false;
+        invoiceTypeImposedByCustomer = true;
     }
 }
 

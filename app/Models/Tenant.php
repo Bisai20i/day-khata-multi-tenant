@@ -4,13 +4,16 @@ namespace App\Models;
 
 use App\Enums\TenantStatus;
 use App\Support\Permissions\PermissionCatalog;
+use App\Support\Subscription\Subscription;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Stancl\Tenancy\Contracts\TenantWithDatabase;
 use Stancl\Tenancy\Database\Concerns\HasDatabase;
 use Stancl\Tenancy\Database\Concerns\HasDomains;
 use Stancl\Tenancy\Database\Models\Tenant as BaseTenant;
 
-#[Fillable(['company_name', 'status', 'suspended_at', 'trial_ends_at', 'license_starts_at', 'license_ends_at', 'contact_email', 'enabled_modules'])]
+#[Fillable(['company_name', 'status', 'suspended_at', 'trial_ends_at', 'license_starts_at', 'license_ends_at', 'grace_extended_until', 'contact_email', 'enabled_modules'])]
 class Tenant extends BaseTenant implements TenantWithDatabase
 {
     use HasDatabase, HasDomains;
@@ -28,6 +31,9 @@ class Tenant extends BaseTenant implements TenantWithDatabase
             'trial_ends_at' => 'datetime',
             'license_starts_at' => 'date',
             'license_ends_at' => 'date',
+            'grace_extended_until' => 'date',
+            'access_ends_on' => 'date',
+            'grace_ends_on' => 'date',
             'enabled_modules' => 'array',
         ];
     }
@@ -46,6 +52,10 @@ class Tenant extends BaseTenant implements TenantWithDatabase
             if (! array_key_exists('enabled_modules', $tenant->getAttributes())) {
                 $tenant->enabled_modules = config('permissions.default_modules', []);
             }
+        });
+
+        static::saving(function (Tenant $tenant): void {
+            $tenant->syncSubscriptionDates();
         });
     }
 
@@ -82,35 +92,27 @@ class Tenant extends BaseTenant implements TenantWithDatabase
     }
 
     /**
-     * Whether this tenant has been suspended longer than the given grace
-     * period. Computed at read time from suspended_at + the grace-period
-     * days setting rather than stored, so it can never drift out of sync
-     * with a later change to platform_settings.default_grace_period_days.
-     * Surfaced only (tenant list/show, dashboard) - never auto-deletes.
-     */
-    public function isPastGracePeriod(int $gracePeriodDays): bool
-    {
-        if ($this->suspended_at === null) {
-            return false;
-        }
-
-        return now()->greaterThan($this->suspended_at->clone()->addDays($gracePeriodDays));
-    }
-
-    /**
-     * Whether this tenant's trial period is over. Surfaced only (tenant
-     * list/show) - never auto-suspends, same posture as the grace period.
+     * Whether this tenant's trial period is over. The end date is inclusive:
+     * the trial runs for the whole of trial_ends_at's calendar day and is over
+     * from the next one (app timezone, Asia/Kathmandu). Says nothing about
+     * access on its own - a license end date takes precedence, and the grace
+     * period follows; use subscription() for that.
      */
     public function isTrialExpired(): bool
     {
-        return $this->trial_ends_at !== null && now()->greaterThan($this->trial_ends_at);
+        if ($this->trial_ends_at === null) {
+            return false;
+        }
+
+        return now()->startOfDay()->greaterThan($this->trial_ends_at->copy()->startOfDay());
     }
 
     /**
      * Whether this tenant's license period is over. The end date is
      * inclusive: the license is still valid for the whole of license_ends_at
      * and expires from the next calendar day (app timezone, Asia/Kathmandu).
-     * Informational only (tenant show) - never blocks or suspends a tenant.
+     * When set, license_ends_at is the access end that starts the grace
+     * period; see subscription().
      */
     public function isLicenseExpired(): bool
     {
@@ -119,6 +121,80 @@ class Tenant extends BaseTenant implements TenantWithDatabase
         }
 
         return now()->startOfDay()->greaterThan($this->license_ends_at->copy()->startOfDay());
+    }
+
+    public function subscription(): Subscription
+    {
+        return Subscription::of($this);
+    }
+
+    /**
+     * Tenants past their access end but still inside the grace period.
+     *
+     * @param  Builder<Tenant>  $query
+     * @return Builder<Tenant>
+     */
+    public function scopeInGrace(Builder $query): Builder
+    {
+        $today = now()->toDateString();
+
+        return $query->where('access_ends_on', '<', $today)->where('grace_ends_on', '>=', $today);
+    }
+
+    /**
+     * Tenants past their grace period, so read-only.
+     *
+     * @param  Builder<Tenant>  $query
+     * @return Builder<Tenant>
+     */
+    public function scopeExpired(Builder $query): Builder
+    {
+        return $query->where('grace_ends_on', '<', now()->toDateString());
+    }
+
+    /**
+     * Recalculates the stored dates of every tenant, after the default grace
+     * days change.
+     */
+    public static function recalculateSubscriptionDates(): void
+    {
+        $graceDays = PlatformSetting::graceDays();
+
+        // Locked, so a date saved meanwhile is not overwritten with the old one.
+        static::query()->lockForUpdate()->chunkById(200, function (Collection $tenants) use ($graceDays): void {
+            foreach ($tenants as $tenant) {
+                static::query()->whereKey($tenant->getKey())->toBase()
+                    ->update(Subscription::storedDatesFor($tenant, $graceDays));
+            }
+        });
+    }
+
+    /**
+     * Keeps access_ends_on and grace_ends_on in step with the dates they come
+     * from. A change of access end starts a new period, so an extension of the
+     * old one is cleared unless the same save sets a new one.
+     */
+    private function syncSubscriptionDates(): void
+    {
+        $stale = ! $this->exists
+            || $this->isDirty(['trial_ends_at', 'license_ends_at', 'grace_extended_until'])
+            || ($this->access_ends_on === null && Subscription::accessEndFor($this) !== null);
+
+        if (! $stale) {
+            return;
+        }
+
+        if ($this->exists
+            && ! $this->isDirty('grace_extended_until')
+            && $this->access_ends_on?->toDateString() !== Subscription::accessEndFor($this)) {
+            $this->grace_extended_until = null;
+        }
+
+        // Written past the date cast, which would store a time of day on SQLite
+        // and break the plain date comparisons made on these columns.
+        foreach (Subscription::storedDatesFor($this) as $column => $date) {
+            $this->attributes[$column] = $date;
+        }
     }
 
     /**
@@ -152,6 +228,9 @@ class Tenant extends BaseTenant implements TenantWithDatabase
             'trial_ends_at',
             'license_starts_at',
             'license_ends_at',
+            'grace_extended_until',
+            'access_ends_on',
+            'grace_ends_on',
             'contact_email',
             'enabled_modules',
         ];

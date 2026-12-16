@@ -22,7 +22,8 @@ const props = defineProps({
             created_this_month: 0,
         }),
     },
-    tenantsPastGracePeriod: { type: Array, default: () => [] },
+    tenantsInGrace: { type: Array, default: () => [] },
+    tenantsExpired: { type: Array, default: () => [] },
     trialsExpiringSoon: { type: Array, default: () => [] },
     recentActivity: { type: Array, default: () => [] },
 });
@@ -85,28 +86,43 @@ function humanizeAction(action) {
         <h3 class="mb-3 text-sm font-bold text-text-strong">Attention needed</h3>
 
         <Card
-            v-if="tenantsPastGracePeriod.length === 0 && trialsExpiringSoon.length === 0"
+            v-if="tenantsExpired.length === 0 && tenantsInGrace.length === 0 && trialsExpiringSoon.length === 0"
             variant="panel"
             class="mb-8 bg-bg-surface p-4 sm:p-5"
         >
             <div class="flex items-center gap-3 text-sm text-text-muted">
                 <CheckCircle2 class="size-5 shrink-0 text-success" aria-hidden="true" />
-                <span>All clear. No suspended tenants past their grace period and no trials expiring in the next 7 days.</span>
+                <span>All clear. No tenants in grace or read-only, and nothing expiring in the next 7 days.</span>
             </div>
         </Card>
 
         <div v-else class="mb-8 grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <Card v-if="tenantsPastGracePeriod.length > 0" variant="panel" class="bg-bg-surface p-4 sm:p-5">
+            <Card v-if="tenantsExpired.length > 0" variant="panel" class="bg-bg-surface p-4 sm:p-5">
                 <div class="mb-3 flex items-center gap-2">
                     <AlertTriangle class="size-4 text-danger" aria-hidden="true" />
-                    <p class="text-sm font-bold text-text-strong">Suspended tenants past grace period</p>
+                    <p class="text-sm font-bold text-text-strong">Expired (read-only)</p>
                 </div>
                 <ul class="divide-y divide-border-soft">
-                    <li v-for="tenant in tenantsPastGracePeriod" :key="tenant.id" class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5 text-sm">
+                    <li v-for="tenant in tenantsExpired" :key="tenant.id" class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5 text-sm">
                         <Link :href="`/tenants/${tenant.id}`" class="min-w-0 font-semibold break-words text-primary hover:underline">
                             {{ tenant.company_name }}
                         </Link>
-                        <Badge variant="danger" pill>Suspended {{ tenant.suspended_at }}</Badge>
+                        <Badge variant="danger" pill>Grace ended {{ tenant.grace_ends_on }}</Badge>
+                    </li>
+                </ul>
+            </Card>
+
+            <Card v-if="tenantsInGrace.length > 0" variant="panel" class="bg-bg-surface p-4 sm:p-5">
+                <div class="mb-3 flex items-center gap-2">
+                    <Hourglass class="size-4 text-warning-text" aria-hidden="true" />
+                    <p class="text-sm font-bold text-text-strong">In grace period</p>
+                </div>
+                <ul class="divide-y divide-border-soft">
+                    <li v-for="tenant in tenantsInGrace" :key="tenant.id" class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5 text-sm">
+                        <Link :href="`/tenants/${tenant.id}`" class="min-w-0 font-semibold break-words text-primary hover:underline">
+                            {{ tenant.company_name }}
+                        </Link>
+                        <Badge variant="warning" pill>{{ tenant.days_left }} {{ tenant.days_left === 1 ? 'day' : 'days' }} left, until {{ tenant.grace_ends_on }}</Badge>
                     </li>
                 </ul>
             </Card>
@@ -114,14 +130,14 @@ function humanizeAction(action) {
             <Card v-if="trialsExpiringSoon.length > 0" variant="panel" class="bg-bg-surface p-4 sm:p-5">
                 <div class="mb-3 flex items-center gap-2">
                     <Clock class="size-4 text-warning-text" aria-hidden="true" />
-                    <p class="text-sm font-bold text-text-strong">Trials expiring within 7 days</p>
+                    <p class="text-sm font-bold text-text-strong">Trials and licenses ending within 7 days</p>
                 </div>
                 <ul class="divide-y divide-border-soft">
                     <li v-for="tenant in trialsExpiringSoon" :key="tenant.id" class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5 text-sm">
                         <Link :href="`/tenants/${tenant.id}`" class="min-w-0 font-semibold break-words text-primary hover:underline">
                             {{ tenant.company_name }}
                         </Link>
-                        <Badge variant="warning" pill>Expires {{ tenant.trial_ends_at }}</Badge>
+                        <Badge variant="warning" pill>{{ tenant.kind === 'license' ? 'License' : 'Trial' }} ends {{ tenant.ends_on }}</Badge>
                     </li>
                 </ul>
             </Card>

@@ -189,7 +189,9 @@ class Quotation extends Model
      * A quotation never captures a genuine payment method (matches legacy's
      * own reasoning - the field is agreed with the customer only once the
      * goods actually change hands), so the resulting sale always settles as
-     * credit with a "full" tax invoice.
+     * credit. A customer locked to full or abbreviated invoices gets that
+     * type; otherwise Sale::post() picks it, unless the cashier's preferred
+     * type applies (see applicablePreferredInvoiceType()).
      *
      * The row is re-read with lockForUpdate() and re-checked inside the
      * transaction: the status used to be checked before the transaction
@@ -203,9 +205,9 @@ class Quotation extends Model
      * flag or the quotation's own rows changed after the quote was issued, in
      * which case the quote has to be re-made rather than silently rebilled.
      */
-    public function convertToSale(User $actor): Sale
+    public function convertToSale(User $actor, ?string $preferredInvoiceType = null): Sale
     {
-        return DB::transaction(function () use ($actor) {
+        return DB::transaction(function () use ($actor, $preferredInvoiceType) {
             /** @var self $quotation */
             $quotation = static::query()->whereKey($this->getKey())->lockForUpdate()->firstOrFail();
 
@@ -223,7 +225,7 @@ class Quotation extends Model
             $invoiceType = match ($quotation->customer?->invoicing_mode) {
                 'abbreviated' => 'abbreviated',
                 'full' => 'full',
-                default => null,
+                default => $quotation->applicablePreferredInvoiceType($preferredInvoiceType),
             };
 
             $sale = Sale::post(
@@ -269,6 +271,37 @@ class Quotation extends Model
 
             return $sale;
         });
+    }
+
+    /**
+     * The cashier's remembered Full Tax / ABIT pick, only where the sale form
+     * would let them choose: never for a PAN company, and only when the
+     * customer accepts both or the company type is 'both'. Callers handle
+     * customers locked to one type first. An abbreviated pick above the
+     * ceiling is dropped, so a preference never blocks a conversion.
+     * Null leaves the type to Sale::post().
+     */
+    private function applicablePreferredInvoiceType(?string $preferred): ?string
+    {
+        if (! in_array($preferred, ['full', 'abbreviated'], true)) {
+            return null;
+        }
+
+        $companyType = CompanySetting::current()->active_invoice_type ?? 'full';
+        $canChoose = $companyType !== 'pan'
+            && ($this->customer?->invoicing_mode === 'both' || $companyType === 'both');
+
+        if (! $canChoose) {
+            return null;
+        }
+
+        // The posted total must equal the quoted one, so the quote's total is
+        // what the ceiling is checked against.
+        if ($preferred === 'abbreviated' && Money::of($this->total)->isGreaterThan(Money::of(Sale::ABBREVIATED_INVOICE_CEILING))) {
+            return null;
+        }
+
+        return $preferred;
     }
 
     /**

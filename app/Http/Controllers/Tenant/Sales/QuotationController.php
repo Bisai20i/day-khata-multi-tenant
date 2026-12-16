@@ -172,8 +172,14 @@ class QuotationController extends Controller
     {
         abort_unless($request->user()?->can('sales.create'), 403);
 
+        // The cashier's remembered Full Tax / ABIT pick. Only a preference:
+        // the model decides whether it applies to this customer and total.
+        $data = $request->validate([
+            'preferred_invoice_type' => ['nullable', 'string', 'in:full,abbreviated'],
+        ]);
+
         try {
-            $quotation->convertToSale($request->user());
+            $quotation->convertToSale($request->user(), $data['preferred_invoice_type'] ?? null);
         } catch (InvalidArgumentException $e) {
             // A sale is always billed at the company's current VAT rate. A
             // quotation saved at another rate (the rate changed since) can

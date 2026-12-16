@@ -3,6 +3,17 @@
 Living state doc. Read this before starting work, update it before stopping. See `goal.md` for
 direction/roadmap - this file is "what exists and why," not "what's next."
 
+**2026-12-16 entry (Trial / license end, grace period, read-only expiry). Spec: `plans/13-trial-grace-period.md`.**
+- All date rules live in `App\Support\Subscription\Subscription` (`$tenant->subscription()`). `tenants.access_ends_on` / `grace_ends_on` are stored, calculated by the `Tenant` saving hook; `grace_extended_until` is the owner's input. State (Active/Grace/Expired) depends on today and is not stored; no cron, no new `TenantStatus`. Access end = `license_ends_at` else `trial_ends_at`; grace end = later of (end + `default_grace_period_days`) and the extension. Whole days, inclusive.
+- A change of access end clears the extension. A change of default grace days rewrites every tenant (`PlatformSetting::booted`). Query-builder updates skip the hook. No backfill.
+- Expired = read-only: `EnsureSubscriptionWritable` on the `auth:web` group refuses every non-GET except logout, password change, backup creation and active-branch switch. **A new tenant route that is non-GET but changes no business data must be added to its allow-list.**
+- `useOpenFiscalYear().hasOpenFiscalYear` is also false when expired (hides posting buttons); use `fiscalYearIsOpen` for the raw flag.
+- "Grace period" no longer means days since suspension: `isPastGracePeriod()` and its test are gone. `PlatformSetting` now uses `CentralConnection` because tenant requests read it.
+- Central: owner-only `PUT /tenants/{tenant}/grace` (reason logged), badges, list filter, dashboard lists.
+- Gotcha: a watcher on `page.props.errors` does not re-fire for a repeated identical error (Inertia keeps the old object when the new one is deep-equal). The refusal toast therefore listens to router events (`resources/js/lib/readOnlyRefusal.js`). `useToast` keeps one copy of an identical `danger` toast.
+- No email reminders. Estimate and merge previews are refused when expired (user has not decided otherwise).
+- Not run yet (no tests, migration or build); no new tests by the user's standing instruction.
+
 **2026-11-18 entry (Bank Account Selection in Sales & POS: Filtering & Validation).**
 - **Bank Account Isolation in Sales & POS:**
   - Resolved user issue where selecting a bank account in Sales / POS presented all general ledger accounts (Profit & Loss, Stock in hand, Raw Materials, VAT, TDS, Salary Payable, etc.) instead of genuine bank accounts.

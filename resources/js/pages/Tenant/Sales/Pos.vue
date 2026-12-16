@@ -65,7 +65,7 @@ import { addQuantity, compareQuantity, stepQuantity } from '@/lib/quantity';
  */
 defineOptions({ layout: AppLayout });
 
-const { hasOpenFiscalYear } = useOpenFiscalYear();
+const { hasOpenFiscalYear, isReadOnly } = useOpenFiscalYear();
 // pos.view only opens the till; posting goes through POST /sales (sales.create).
 const { can } = usePermissions();
 
@@ -143,12 +143,20 @@ const {
     restoreCartsFromStorage,
     holdCarts,
     cartLoadToken,
-    resolveCartInvoiceType,
+    pickedInvoiceType,
+    setPickedInvoiceType,
+    nextBillInvoiceType,
 } = usePosCarts({ props, searchQuery, confirm, toast, closeMergeModal });
 
 // Which of Full Tax / ABIT / PAN the active cart is sold as, and whether the
 // cashier may toggle it (company 'both' is a setting, never a cart's own type).
-const { activeInvoiceType, canToggleInvoiceType, setInvoiceType } = usePosInvoiceType({ props, form, cartLoadToken });
+const { activeInvoiceType, canToggleInvoiceType, setInvoiceType } = usePosInvoiceType({
+    props,
+    form,
+    cartLoadToken,
+    pickedInvoiceType,
+    setPickedInvoiceType,
+});
 
 // One branch per terminal; held carts' stores are re-checked against it.
 const { branchId, withBranch, storeOptions, revalidateAndTell, stockBlocksSale } = usePosBranch({ props, form, carts, activeCartIndex, toast });
@@ -410,6 +418,7 @@ function toggleHeaderDiscountType() {
 const { splitModalOpen, splitLineIndex, splitQuantity, openSplitModal, closeSplitModal, confirmSplit } = usePosSplit({
     form,
     carts,
+    activeCartIndex,
     makeCart,
     toast,
 });
@@ -446,7 +455,7 @@ const { receiptOpen, receipt, completeSale, applyPendingReceipt, closeReceipt } 
     withBranch,
     // After a sale the next bill starts on the cashier's remembered type, not
     // the one the page loaded with (form.reset() restores page-load defaults).
-    freshInvoiceType: () => resolveCartInvoiceType(null, form.customer_id),
+    freshInvoiceType: () => nextBillInvoiceType(form.customer_id),
 });
 
 // --- Estimate: the bill this cart would become, previewed without posting ---
@@ -461,6 +470,8 @@ const { estimateOpen, estimateUrl, estimateLoading, openEstimate, closeEstimate 
 
 /** Plain-words reason Complete sale is disabled, or '' when it can proceed. */
 const submitBlockedReason = computed(() => {
+    // Read-only outranks everything else: no change to the cart can lift it.
+    if (isReadOnly.value) return 'This account is read-only, so sales cannot be completed. Contact support to renew.';
     if (activeInvoiceType.value === 'abbreviated' && totals.value && compareMoney(totals.value.total, '10000.00') > 0) {
         return 'ABIT bills cannot exceed NPR 10,000.00 per IRD regulations. Please switch to TAX invoice.';
     }

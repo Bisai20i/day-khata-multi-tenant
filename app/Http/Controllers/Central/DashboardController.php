@@ -5,7 +5,6 @@ namespace App\Http\Controllers\Central;
 use App\Enums\TenantStatus;
 use App\Http\Controllers\Controller;
 use App\Models\PlatformAdminActivityLog;
-use App\Models\PlatformSetting;
 use App\Models\Tenant;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -28,21 +27,15 @@ class DashboardController extends Controller
             ->groupBy('status')
             ->pluck('count', 'status');
 
-        $gracePeriodDays = PlatformSetting::current()->default_grace_period_days;
+        $tenantsInGrace = Tenant::query()->inGrace()->orderBy('grace_ends_on')->get();
 
-        // Small dataset at platform scale - filtered in PHP via the same
-        // isPastGracePeriod() the tenant list/show pages already use, rather
-        // than duplicating its date math in SQL.
-        $tenantsPastGracePeriod = Tenant::query()
-            ->whereNotNull('suspended_at')
-            ->get()
-            ->filter(fn (Tenant $tenant): bool => $tenant->isPastGracePeriod($gracePeriodDays))
-            ->values();
+        // Most recently expired first.
+        $tenantsExpired = Tenant::query()->expired()->orderByDesc('grace_ends_on')->get();
 
+        // Trials and licenses alike. The prop keeps its trial-only name.
         $trialsExpiringSoon = Tenant::query()
-            ->whereNotNull('trial_ends_at')
-            ->whereBetween('trial_ends_at', [now(), now()->addDays(7)])
-            ->orderBy('trial_ends_at')
+            ->whereBetween('access_ends_on', [now()->toDateString(), now()->addDays(7)->toDateString()])
+            ->orderBy('access_ends_on')
             ->get();
 
         $recentActivity = PlatformAdminActivityLog::query()
@@ -61,15 +54,22 @@ class DashboardController extends Controller
                 'created_this_week' => Tenant::where('created_at', '>=', now()->startOfWeek())->count(),
                 'created_this_month' => Tenant::where('created_at', '>=', now()->startOfMonth())->count(),
             ],
-            'tenantsPastGracePeriod' => $tenantsPastGracePeriod->map(fn (Tenant $tenant): array => [
+            'tenantsInGrace' => $tenantsInGrace->map(fn (Tenant $tenant): array => [
                 'id' => $tenant->id,
                 'company_name' => $tenant->company_name,
-                'suspended_at' => $tenant->suspended_at?->toDateString(),
+                'grace_ends_on' => $tenant->subscription()->graceEndsOn,
+                'days_left' => $tenant->subscription()->daysLeft(),
+            ])->values(),
+            'tenantsExpired' => $tenantsExpired->map(fn (Tenant $tenant): array => [
+                'id' => $tenant->id,
+                'company_name' => $tenant->company_name,
+                'grace_ends_on' => $tenant->subscription()->graceEndsOn,
             ])->values(),
             'trialsExpiringSoon' => $trialsExpiringSoon->map(fn (Tenant $tenant): array => [
                 'id' => $tenant->id,
                 'company_name' => $tenant->company_name,
-                'trial_ends_at' => $tenant->trial_ends_at?->toDateString(),
+                'ends_on' => $tenant->subscription()->accessEndsOn,
+                'kind' => $tenant->subscription()->kind,
             ])->values(),
             'recentActivity' => $recentActivity->map(fn (PlatformAdminActivityLog $log): array => [
                 'id' => $log->id,

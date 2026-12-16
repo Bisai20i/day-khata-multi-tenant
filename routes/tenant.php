@@ -8,6 +8,7 @@ use App\Http\Controllers\Tenant\LiveDataVersionController;
 use App\Http\Controllers\Tenant\Reports\ReportIndexController;
 use App\Http\Middleware\AbortIfTenantSuspended;
 use App\Http\Middleware\BumpLiveDataVersion;
+use App\Http\Middleware\EnsureSubscriptionWritable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Stancl\Tenancy\Middleware\InitializeTenancyByDomain;
@@ -54,7 +55,8 @@ Route::middleware([
 
     require base_path('routes/tenant-impersonation.php');
 
-    Route::middleware('auth:web')->group(function () {
+    // Read-only once the trial or license and its grace period are over.
+    Route::middleware(['auth:web', EnsureSubscriptionWritable::class])->group(function () {
         Route::post('/logout', [AuthenticatedSessionController::class, 'destroy'])
             ->name('tenant.logout');
 

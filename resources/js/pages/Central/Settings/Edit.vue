@@ -93,12 +93,12 @@ function sendTestEmail() {
                 </div>
             </FormSection>
 
-            <FormSection title="Tenant lifecycle defaults" description="Applied to every new tenant. Existing tenants keep their own dates, which you can change on each tenant's page.">
+            <FormSection title="Tenant lifecycle defaults" description="The trial length applies to new tenants; existing tenants keep their own dates. The grace period applies to every tenant, and you can extend it on a tenant's page.">
                 <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <FormField v-slot="{ describedBy }" label="Free trial length (days)" for="default_trial_days" required help="How long a new tenant can use the platform free before it must subscribe." :error="form.errors.default_trial_days">
                         <Input id="default_trial_days" v-model="form.default_trial_days" type="number" min="0" max="365" inputmode="numeric" required :aria-describedby="describedBy" />
                     </FormField>
-                    <FormField v-slot="{ describedBy }" label="Grace period after expiry (days)" for="default_grace_period_days" required help="Days a tenant keeps access after its plan expires before being suspended." :error="form.errors.default_grace_period_days">
+                    <FormField v-slot="{ describedBy }" label="Grace period after expiry (days)" for="default_grace_period_days" required help="Days a tenant keeps full access after its trial or license ends before the account becomes read-only." :error="form.errors.default_grace_period_days">
                         <Input id="default_grace_period_days" v-model="form.default_grace_period_days" type="number" min="0" max="365" inputmode="numeric" required :aria-describedby="describedBy" />
                     </FormField>
                 </div>

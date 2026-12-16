@@ -15,6 +15,7 @@ import { navGroups, centralNavItems } from '@/lib/nav-items';
 import { filterNavByPermission } from '@/lib/filterNavByPermission';
 import { reportCategories } from '@/lib/report-catalog';
 import { createPermissionChecker } from '@/lib/permissions';
+import { formatBsDate } from '@/lib/format';
 import { QUICK_CREATE_ACTIONS, POS_PERMISSIONS, allowedActions, holdsAll } from '@/lib/quickActions';
 import { useLayoutChrome } from '@/composables/useLayoutChrome';
 import { useOpenFiscalYear } from '@/composables/useOpenFiscalYear';
@@ -31,9 +32,28 @@ useLiveDataRefresh();
 // ledger pages send `from` / `to` through GET filters with no form to show a
 // field error, so a rejected date range ("2025-07-16 00:00:00", to before
 // from) is surfaced the same way instead of silently doing nothing.
-const { hasOpenFiscalYear } = useOpenFiscalYear();
-const showFiscalYearBanner = computed(() => !hasOpenFiscalYear.value && !page.url.startsWith('/fiscal-years'));
+const { fiscalYearIsOpen, isReadOnly, subscription } = useOpenFiscalYear();
+// A read-only company cannot set up a fiscal year either, so only the
+// subscription banner shows then.
+const showFiscalYearBanner = computed(() => !fiscalYearIsOpen.value && !isReadOnly.value && !page.url.startsWith('/fiscal-years'));
 const { toast } = useToast();
+
+// Grace / expired banner, for tenant users only: central tenant pages receive a
+// `tenant` prop too, but that is the record being viewed.
+const subscriptionNotice = computed(() => {
+    if (!page.props.auth?.user || !subscription.value) return null;
+
+    const { state, kind, grace_ends_on: graceEndsOn, days_left: daysLeft, support_email: supportEmail } = subscription.value;
+
+    return {
+        expired: state === 'expired',
+        ended: kind === 'license' ? 'Your license has ended.' : 'Your free trial has ended.',
+        daysLeft: daysLeft === 1 ? '1 day' : `${daysLeft} days`,
+        until: formatBsDate(graceEndsOn) ? `${formatBsDate(graceEndsOn)} BS` : graceEndsOn,
+        supportEmail,
+    };
+});
+
 watch(
     () => page.props.errors?.fiscal_year ?? page.props.errors?.from ?? page.props.errors?.to,
     (message) => {
@@ -441,7 +461,30 @@ function selectActiveCommand() {
                 </div>
             </header>
 
-            <main :class="['min-h-0 flex-1 overflow-y-auto bg-bg-page', !chrome.padded ? 'p-0' : chrome.fullscreen ? 'p-4' : 'p-4 sm:p-6']">
+            <!-- Unpadded pages (POS) fill the viewport: as a flex column they
+                 give a banner its height instead of being pushed below the fold. -->
+            <main :class="['min-h-0 flex-1 overflow-y-auto bg-bg-page', !chrome.padded ? 'flex flex-col p-0' : chrome.fullscreen ? 'p-4' : 'p-4 sm:p-6']">
+                <div
+                    v-if="subscriptionNotice"
+                    class="mb-4 border-[1.5px] border-warning-text bg-warning-bg px-3 py-3 text-sm text-warning-text"
+                    role="alert"
+                >
+                    <p>
+                        <span class="font-semibold">{{ subscriptionNotice.ended }}</span>
+                        <template v-if="subscriptionNotice.expired">
+                            This account is read-only: you can view, print and export, but not create or change anything.
+                        </template>
+                        <template v-else>
+                            You have {{ subscriptionNotice.daysLeft }} left (until {{ subscriptionNotice.until }}) before this account becomes read-only.
+                        </template>
+                        <template v-if="subscriptionNotice.supportEmail">
+                            Contact
+                            <a :href="`mailto:${subscriptionNotice.supportEmail}`" class="font-semibold underline hover:no-underline focus-visible:outline-2 focus-visible:outline-primary">{{ subscriptionNotice.supportEmail }}</a>
+                            to renew.
+                        </template>
+                        <template v-else>Contact support to renew.</template>
+                    </p>
+                </div>
                 <div
                     v-if="showFiscalYearBanner"
                     class="mb-4 flex flex-wrap items-center justify-between gap-3 border-[1.5px] border-warning-text bg-warning-bg px-3 py-3 text-sm text-warning-text"

@@ -53,8 +53,14 @@ Route::middleware('auth:platform')->prefix('tenants')->name('central.tenants.')-
         ->middleware('can:platform-owner')
         ->name('update-trial');
 
+    // Owner-only: how long a tenant keeps full access after its trial or
+    // license ends, before the account turns read-only.
+    Route::put('/{tenant}/grace', [TenantController::class, 'updateGrace'])
+        ->middleware('can:platform-owner')
+        ->name('update-grace');
+
     // Owner-only, same as trial: the license period (start/end) is set per
-    // tenant from the tenant page. Informational, like the trial expiry.
+    // tenant from the tenant page.
     Route::put('/{tenant}/license', [TenantController::class, 'updateLicense'])
         ->middleware('can:platform-owner')
         ->name('update-license');

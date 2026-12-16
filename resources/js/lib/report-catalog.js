@@ -90,6 +90,7 @@ export function reportCategories({ branchLabel = 'Branch', isMultiBranch = true 
                 { label: 'VAT Summary', description: 'Output and input VAT for the period.', href: '/reports/vat-summary', permission: 'tax_reports.view' },
                 { label: 'Unified VAT Register', description: 'Sales, purchases and their returns in one list.', href: '/reports/vat-register', permission: 'tax_reports.view' },
                 { label: 'Sales VAT Book', description: 'Sales invoices in the statutory VAT format.', href: '/reports/sales-vat-book', permission: 'tax_reports.view' },
+                { label: 'ABIT Day-wise Summary', description: 'Abbreviated tax invoices added up day by day, with the bill number range.', href: '/reports/abbreviated-sales-summary', permission: 'tax_reports.view' },
                 { label: 'Schedule 5 Master Bills', description: 'Every issued invoice and credit note with print and IRD sync status.', href: '/reports/schedule-5', permission: 'tax_reports.view' },
                 { label: 'Purchase VAT Book', description: 'Purchase bills in the statutory VAT format.', href: '/reports/purchase-vat-book', permission: 'tax_reports.view' },
                 { label: 'Sales Return Register', description: 'Credit notes issued to customers.', href: '/reports/sales-return-register', permission: 'sales_reports.view' },
