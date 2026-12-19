@@ -1,7 +1,7 @@
 <script setup>
 import { computed, h, ref, watch } from 'vue';
 import { useForm, usePage } from '@inertiajs/vue3';
-import { Ban, Download, FileText, HandCoins, Plus, Printer } from '@lucide/vue';
+import { Ban, Download, Eye, FileText, HandCoins, Plus, Printer } from '@lucide/vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useLayoutChrome } from '@/composables/useLayoutChrome';
 import Card from '@/components/ui/Card.vue';
@@ -19,6 +19,7 @@ import { useToast } from '@/composables/useToast';
 import { formatMoney } from '@/lib/money';
 import { formatBsDate } from '@/lib/format';
 import CapitalPurchaseSettleModal from '@/components/purchases/CapitalPurchaseSettleModal.vue';
+import CapitalPurchaseViewModal from '@/components/purchases/CapitalPurchaseViewModal.vue';
 import Create from './Create.vue';
 import { useOpenFiscalYear } from '@/composables/useOpenFiscalYear';
 import { usePermissions } from '@/composables/usePermissions';
@@ -109,6 +110,8 @@ const paymentModeLabels = {
     partial: 'Partial',
     credit: 'Credit',
 };
+
+const viewing = ref(null);
 
 const cancelling = ref(null);
 const reasonForm = useForm({ reason: '' });
@@ -228,11 +231,19 @@ const columns = [
         cell: ({ row }) => {
             const moreActions = moreActionsFor(row.original);
 
-            if (!canPrintCapitalPurchase.value && moreActions.length === 0) {
-                return null;
-            }
-
             return h('div', { class: 'flex items-center gap-2' }, [
+                h(Tooltip, { label: 'View purchase' }, () =>
+                    h(
+                        'button',
+                        {
+                            type: 'button',
+                            class: 'flex h-[26px] w-[26px] items-center justify-center bg-bg-subtle text-text-faint transition-colors duration-150 hover:bg-primary-tint hover:text-primary',
+                            'aria-label': 'View purchase',
+                            onClick: () => (viewing.value = row.original),
+                        },
+                        [h(Eye, { class: 'h-[13px] w-[13px]' })],
+                    ),
+                ),
                 canPrintCapitalPurchase.value
                     ? h(Tooltip, { label: 'Print this bill' }, () =>
                           h(
@@ -387,6 +398,8 @@ function moreActionsFor(purchase) {
                 </div>
             </Card>
         </template>
+
+        <CapitalPurchaseViewModal :capital-purchase="viewing" :accounts="bankAccounts" @close="viewing = null" />
 
         <CapitalPurchaseSettleModal
             :capital-purchase="settling"
