@@ -30,6 +30,8 @@ class SecurityHeaders
             "img-src 'self' data:",
             "font-src 'self'",
             "connect-src 'self'",
+            // The estimate preview frames the PDF as an object URL.
+            "frame-src 'self' blob:",
             "frame-ancestors 'none'",
             "base-uri 'self'",
             "form-action 'self'",

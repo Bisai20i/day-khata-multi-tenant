@@ -28,6 +28,7 @@ use Illuminate\Support\Facades\Storage;
     'round_off_enabled', 'round_off_precision',
     'branch_label',
     'ird_mode_enabled',
+    'nepali_sales_bill_enabled',
     'cbms_enabled', 'cbms_username', 'cbms_password', 'cbms_sync_mode',
 ])]
 #[Hidden(['cbms_password'])]
@@ -67,6 +68,7 @@ class CompanySetting extends Model
             'allow_negative_stock' => 'boolean',
             'round_off_enabled' => 'boolean',
             'ird_mode_enabled' => 'boolean',
+            'nepali_sales_bill_enabled' => 'boolean',
             'cbms_enabled' => 'boolean',
             // Encrypted at rest with the app key (ciphertext in a text column).
             'cbms_password' => 'encrypted',

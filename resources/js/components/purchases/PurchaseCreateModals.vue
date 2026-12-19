@@ -35,7 +35,7 @@ defineEmits(['close-supplier', 'submit-supplier', 'close-item', 'submit-item']);
                     <p v-if="supplierForm.errors.mobile_no" class="mt-1 text-sm text-danger">{{ supplierForm.errors.mobile_no }}</p>
                 </div>
                 <div>
-                    <Label class="mb-1">TPIN</Label>
+                    <Label class="mb-1">TPIN (PAN/VAT No)</Label>
                     <Input v-model="supplierForm.tpin" type="text" maxlength="50" placeholder="Optional" />
                     <p v-if="supplierForm.errors.tpin" class="mt-1 text-sm text-danger">{{ supplierForm.errors.tpin }}</p>
                 </div>

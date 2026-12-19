@@ -29,6 +29,7 @@ import { usePosRefresh } from '@/composables/usePosRefresh';
 import { useStockScopeLabel } from '@/composables/useStockScopeLabel';
 import { compareMoney, formatQuantity } from '@/lib/money';
 import { addQuantity, compareQuantity, stepQuantity } from '@/lib/quantity';
+import { useSalesEntryLabels, useNepaliEntryTypography } from '@/composables/useSalesEntryLabels';
 
 /**
  * POS / walk-in quick-sale screen. Purely a different UI over the existing
@@ -68,6 +69,8 @@ defineOptions({ layout: AppLayout });
 const { hasOpenFiscalYear, isReadOnly } = useOpenFiscalYear();
 // pos.view only opens the till; posting goes through POST /sales (sales.create).
 const { can } = usePermissions();
+const t = useSalesEntryLabels();
+useNepaliEntryTypography();
 
 const props = defineProps({
     customers: { type: Array, default: () => [] },
@@ -111,7 +114,7 @@ const customerOptions = computed(() =>
         value: c.id,
         label: c.name,
         searchValue: `${c.name} ${c.mobile_no ?? ''}`.trim(),
-        meta: c.is_combined ? 'Both' : undefined,
+        meta: c.is_combined ? t('Both') : undefined,
         metaClass: 'text-primary',
     })),
 );
@@ -172,10 +175,15 @@ async function clearCart() {
     if (form.lines.length === 0) return;
 
     const ok = await confirm({
-        title: 'Clear the cart?',
-        message: `This removes all ${form.lines.length} item${form.lines.length === 1 ? '' : 's'} from this sale. It cannot be undone.`,
+        title: t('Clear the cart?'),
+        message: t(
+            form.lines.length === 1
+                ? 'This removes all {count} item from this sale. It cannot be undone.'
+                : 'This removes all {count} items from this sale. It cannot be undone.',
+            { count: form.lines.length },
+        ),
         tone: 'danger',
-        confirmLabel: 'Clear cart',
+        confirmLabel: t('Clear cart'),
     });
     if (!ok) return;
 
@@ -267,7 +275,12 @@ function warnIfOverstock(itemId) {
     const total = totalQuantityAcrossCarts(itemId);
     if (compareQuantity(total, item.current_stock) > 0) {
         toast({
-            message: `Warning: ${item.name} quantity across carts (${formatQuantity(total)}) exceeds available stock (${formatQuantity(item.current_stock)})${stockScopeSuffix.value}.`,
+            message: t('Warning: {item} quantity across carts ({total}) exceeds available stock ({stock}){scope}.', {
+                item: item.name,
+                total: formatQuantity(total),
+                stock: formatQuantity(item.current_stock),
+                scope: stockScopeSuffix.value,
+            }),
             variant: 'danger',
         });
     }
@@ -296,7 +309,7 @@ function onBarcodeSubmit() {
     if (match) {
         addToCart(match);
     } else {
-        toast({ message: `No item found for barcode "${barcodeQuery.value.trim()}".`, variant: 'danger' });
+        toast({ message: t('No item found for barcode "{code}".', { code: barcodeQuery.value.trim() }), variant: 'danger' });
     }
     barcodeQuery.value = '';
 }
@@ -304,7 +317,7 @@ function onBarcodeSubmit() {
 // --- Cart (form.lines) ---------------------------------------------------
 function addToCart(item) {
     if (stockBlocksSale.value && isOutOfStock(item)) {
-        toast({ message: `${item.name} is out of stock.`, variant: 'danger' });
+        toast({ message: t('{item} is out of stock.', { item: item.name }), variant: 'danger' });
         return;
     }
 
@@ -459,7 +472,7 @@ const { receiptOpen, receipt, completeSale, applyPendingReceipt, closeReceipt } 
 });
 
 // --- Estimate: the bill this cart would become, previewed without posting ---
-const { estimateOpen, estimateUrl, estimateLoading, openEstimate, closeEstimate } = usePosEstimate({
+const { estimateOpen, estimateUrl, estimateHtml, estimateLoading, openEstimate, closeEstimate } = usePosEstimate({
     form,
     totals,
     previewError,
@@ -471,21 +484,21 @@ const { estimateOpen, estimateUrl, estimateLoading, openEstimate, closeEstimate 
 /** Plain-words reason Complete sale is disabled, or '' when it can proceed. */
 const submitBlockedReason = computed(() => {
     // Read-only outranks everything else: no change to the cart can lift it.
-    if (isReadOnly.value) return 'This account is read-only, so sales cannot be completed. Contact support to renew.';
+    if (isReadOnly.value) return t('This account is read-only, so sales cannot be completed. Contact support to renew.');
     if (activeInvoiceType.value === 'abbreviated' && totals.value && compareMoney(totals.value.total, '10000.00') > 0) {
-        return 'ABIT bills cannot exceed NPR 10,000.00 per IRD regulations. Please switch to TAX invoice.';
+        return t('ABIT bills cannot exceed NPR 10,000.00 per IRD regulations. Please switch to TAX invoice.');
     }
     if (form.processing) return '';
-    if (!hasOpenFiscalYear.value) return 'No open fiscal year. Set up a fiscal year before completing sales.';
-    if (!can('sales.create')) return 'Your role cannot post sales. Ask the owner for the Create sales permission.';
-    if (form.lines.length === 0) return 'Add at least one item to the cart to complete the sale.';
-    if (!form.customer_id) return 'Select a customer to complete the sale.';
-    if (!form.date) return 'Choose a sale date in the top bar.';
-    if (!totals.value) return previewError.value ?? 'Fix the highlighted line details to see the total.';
+    if (!hasOpenFiscalYear.value) return t('No open fiscal year. Set up a fiscal year before completing sales.');
+    if (!can('sales.create')) return t('Your role cannot post sales. Ask the owner for the Create sales permission.');
+    if (form.lines.length === 0) return t('Add at least one item to the cart to complete the sale.');
+    if (!form.customer_id) return t('Select a customer to complete the sale.');
+    if (!form.date) return t('Choose a sale date in the top bar.');
+    if (!totals.value) return previewError.value ?? t('Fix the highlighted line details to see the total.');
 
     const mode = resolvedPaymentMode.value;
-    if ((mode === 'bank' || mode === 'partial') && !form.bank_account_id) return 'Select a bank account for the bank payment.';
-    if (mode === 'partial' && !paymentBalanced.value) return 'Cash plus bank must equal the total due exactly.';
+    if ((mode === 'bank' || mode === 'partial') && !form.bank_account_id) return t('Select a bank account for the bank payment.');
+    if (mode === 'partial' && !paymentBalanced.value) return t('Cash plus bank must equal the total due exactly.');
 
     return '';
 });
@@ -691,7 +704,7 @@ onUnmounted(() => {
 
         <PosReceiptModal :open="receiptOpen" :receipt="receipt" @close="closeReceipt" />
 
-        <PosEstimateModal :open="estimateOpen" :url="estimateUrl" :loading="estimateLoading" @close="closeEstimate" />
+        <PosEstimateModal :open="estimateOpen" :url="estimateUrl" :html="estimateHtml" :loading="estimateLoading" @close="closeEstimate" />
 
         <PosShortcutsModal v-model:open="shortcutsOpen" :shortcut-list="shortcutList" />
     </div>

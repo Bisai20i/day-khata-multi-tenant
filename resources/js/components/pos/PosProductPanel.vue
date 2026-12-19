@@ -6,7 +6,9 @@ import Input from '@/components/ui/Input.vue';
 import { formatQuantity, formatRate, parseQuantity } from '@/lib/money';
 import { compareQuantity, toScaledQuantity } from '@/lib/quantity';
 import { useStockScopeLabel } from '@/composables/useStockScopeLabel';
+import { useSalesEntryLabels } from '@/composables/useSalesEntryLabels';
 
+const t = useSalesEntryLabels();
 /**
  * POS left panel: product search + barcode inputs, category chips and the item
  * tile grid. Filtering and add-to-cart logic stay in Sales/Pos.vue; this
@@ -64,8 +66,8 @@ function hasQuantityInCart(itemId) {
                 <Input
                     :model-value="searchQuery"
                     type="text"
-                    placeholder="Search products… (F2)"
-                    aria-label="Search products (F2)"
+                    :placeholder="t('Search products… (F2)')"
+                    :aria-label="t('Search products (F2)')"
                     :icon="ScanBarcode"
                     class="pr-9"
                     @update:model-value="(v) => emit('update:searchQuery', v)"
@@ -77,8 +79,8 @@ function hasQuantityInCart(itemId) {
                 <Input
                     :model-value="barcodeQuery"
                     type="text"
-                    placeholder="Barcode… (F7)"
-                    aria-label="Scan a barcode (F7)"
+                    :placeholder="t('Barcode… (F7)')"
+                    :aria-label="t('Scan a barcode (F7)')"
                     class="pr-9"
                     @update:model-value="(v) => emit('update:barcodeQuery', v)"
                     @keydown.enter.prevent="emit('barcode-submit')"
@@ -99,7 +101,7 @@ function hasQuantityInCart(itemId) {
                 "
                 @click="emit('select-category', null)"
             >
-                All
+                {{ t('All') }}
             </button>
             <button
                 v-for="category in categories"
@@ -130,7 +132,7 @@ function hasQuantityInCart(itemId) {
                 @click="emit('add-item', item)"
             >
                 <Badge :variant="item.is_vatable ? 'tax' : 'free'" class="absolute top-1.5 right-1.5 z-10">
-                    {{ item.is_vatable ? 'TAX' : 'VAT-FREE' }}
+                    {{ t(item.is_vatable ? 'TAX' : 'VAT-FREE') }}
                 </Badge>
                 <div class="relative mb-2">
                     <img
@@ -148,7 +150,7 @@ function hasQuantityInCart(itemId) {
                     <span
                         v-if="hasQuantityInCart(item.id)"
                         class="absolute right-1 bottom-1 flex h-5 min-w-5 items-center justify-center bg-primary px-1 text-[11px] font-bold text-white"
-                        :title="`${formatQuantity(quantityInCart(item.id))} in cart`"
+                        :title="t('{quantity} in cart', { quantity: formatQuantity(quantityInCart(item.id)) })"
                     >
                         {{ formatQuantity(quantityInCart(item.id)) }}
                     </span>
@@ -157,22 +159,22 @@ function hasQuantityInCart(itemId) {
                 <p v-if="item.sale_rate != null" class="mt-1 text-sm font-bold text-primary tabular-nums">
                     {{ formatRate(item.sale_rate) }}
                 </p>
-                <p v-else class="mt-1 inline-block bg-warning-bg px-1.5 py-0.5 text-[11px] font-bold text-warning-text">No price set</p>
-                <p v-if="isOutOfStock(item)" class="mt-1 text-[10px] font-bold text-danger uppercase">Out of stock</p>
+                <p v-else class="mt-1 inline-block bg-warning-bg px-1.5 py-0.5 text-[11px] font-bold text-warning-text">{{ t('No price set') }}</p>
+                <p v-if="isOutOfStock(item)" class="mt-1 text-[10px] font-bold text-danger uppercase">{{ t('Out of stock') }}</p>
                 <p v-else-if="item.is_stockable" class="mt-1 text-[10px] text-text-faint">
-                    {{ withStockScope('Stock') }}: {{ formatQuantity(item.current_stock) }}
+                    {{ withStockScope(t('Stock')) }}: {{ formatQuantity(item.current_stock) }}
                 </p>
             </Card>
             <div v-if="filteredItems.length === 0" class="col-span-full flex flex-col items-center gap-1 py-8 text-center">
                 <Package class="h-8 w-8 text-text-faint" />
                 <p class="text-sm font-semibold text-text-base">
-                    {{ searchQuery.trim() ? `No items match “${searchQuery.trim()}”` : 'No items in this category' }}
+                    {{ searchQuery.trim() ? t('No items match “{query}”', { query: searchQuery.trim() }) : t('No items in this category') }}
                 </p>
-                <p class="text-xs text-text-faint">Check the spelling or barcode, or clear the search and category filter.</p>
+                <p class="text-xs text-text-faint">{{ t('Check the spelling or barcode, or clear the search and category filter.') }}</p>
             </div>
         </div>
         <p v-if="filteredItems.length > tileCap" class="shrink-0 text-xs text-text-faint">
-            Showing {{ visibleItems.length }} of {{ filteredItems.length }} items - refine your search to see more.
+            {{ t('Showing {shown} of {total} items - refine your search to see more.', { shown: visibleItems.length, total: filteredItems.length }) }}
         </p>
     </div>
 </template>

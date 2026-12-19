@@ -6,6 +6,7 @@ import InfoTip from '@/components/ui/InfoTip.vue';
 import Label from '@/components/ui/Label.vue';
 import { formatMoney, parseMoney } from '@/lib/money';
 import { normalizeRoundOff, suggestRoundOff } from '@/lib/roundOff';
+import { fillLabel } from '@/lib/salesEntryLabels';
 
 /**
  * The signed Round Off box shared by the sale and purchase create screens:
@@ -18,6 +19,8 @@ import { normalizeRoundOff, suggestRoundOff } from '@/lib/roundOff';
  * totalled yet, which hides the suggestion.
  */
 const props = defineProps({
+    // Translator for the fixed wording; the sales entry screens pass theirs.
+    tr: { type: Function, default: fillLabel },
     modelValue: { type: [String, Number], default: '' },
     totalBeforeRoundOff: { type: String, default: null },
     precision: { type: String, default: '1' },
@@ -61,8 +64,8 @@ function signed(value) {
 <template>
     <div class="flex flex-col">
         <div v-if="!compact" class="mb-1 flex items-center gap-1">
-            <Label :for="id">Round off</Label>
-            <InfoTip text="A small + or - amount that rounds the bill total. + adds to the bill, - reduces it." />
+            <Label :for="id">{{ tr('Round off') }}</Label>
+            <InfoTip :text="tr('A small + or - amount that rounds the bill total. + adds to the bill, - reduces it.')" />
         </div>
         <!-- Compact: a fixed-size icon button beside the input, always
              rendered (disabled when there is nothing to apply) so applying
@@ -75,7 +78,7 @@ function signed(value) {
                 inputmode="decimal"
                 autocomplete="off"
                 placeholder="0.00"
-                aria-label="Round off"
+                :aria-label="tr('Round off')"
                 class="h-7 w-24 px-2 text-sm font-bold"
                 @update:model-value="(v) => emit('update:modelValue', v)"
             />
@@ -83,8 +86,8 @@ function signed(value) {
                 type="button"
                 class="flex size-7 shrink-0 items-center justify-center border-[1.5px] border-border text-primary hover:bg-primary-tint disabled:cursor-not-allowed disabled:text-text-muted disabled:opacity-50 disabled:hover:bg-transparent"
                 :disabled="!showSuggestion"
-                :title="showSuggestion ? `Auto round off: ${signed(suggestion)} (nearest ${precision})` : 'Already rounded'"
-                :aria-label="showSuggestion ? `Auto round off ${signed(suggestion)}` : 'Auto round off (already rounded)'"
+                :title="showSuggestion ? tr('Auto round off: {amount} (nearest {step})', { amount: signed(suggestion), step: precision }) : tr('Already rounded')"
+                :aria-label="showSuggestion ? tr('Auto round off {amount}', { amount: signed(suggestion) }) : tr('Auto round off (already rounded)')"
                 @click="emit('update:modelValue', suggestion)"
             >
                 <WandSparkles class="size-3.5" />
@@ -104,10 +107,10 @@ function signed(value) {
                 v-if="showSuggestion"
                 type="button"
                 class="mt-1 self-start text-xs font-semibold text-primary hover:underline"
-                :title="`Round the bill to the nearest ${precision}`"
+                :title="tr('Round the bill to the nearest {step}', { step: precision })"
                 @click="emit('update:modelValue', suggestion)"
             >
-                Suggested {{ signed(suggestion) }} &middot; Apply
+                {{ tr('Suggested') }} {{ signed(suggestion) }} &middot; {{ tr('Apply') }}
             </button>
         </template>
         <p
@@ -119,8 +122,8 @@ function signed(value) {
             <button
                 type="button"
                 class="flex size-4 shrink-0 items-center justify-center hover:bg-danger/10"
-                aria-label="Dismiss round off error"
-                title="Dismiss"
+                :aria-label="tr('Dismiss round off error')"
+                :title="tr('Dismiss')"
                 @click="errorDismissed = true"
             >
                 <X class="size-3" />

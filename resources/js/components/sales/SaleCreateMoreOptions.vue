@@ -4,7 +4,9 @@ import Input from '@/components/ui/Input.vue';
 import InfoTip from '@/components/ui/InfoTip.vue';
 import Combobox from '@/components/ui/Combobox.vue';
 import Label from '@/components/ui/Label.vue';
+import { useSalesEntryLabels } from '@/composables/useSalesEntryLabels';
 
+const t = useSalesEntryLabels();
 // Rare fields (Store, header discount, TDS, agent) behind progressive
 // disclosure; toggled from the sticky bar in SaleCreateTotalsBar.
 const props = defineProps({
@@ -27,19 +29,19 @@ const agentOptions = computed(() => props.agents.map((a) => ({ value: a.id, labe
     <div class="flex flex-col gap-4 border-[1.5px] border-border bg-bg-subtle p-4">
         <div class="grid grid-cols-2 gap-4">
             <div v-if="storeOptions.length > 1">
-                <Label class="mb-1">Store (stock is taken from here)</Label>
+                <Label class="mb-1">{{ t('Store (stock is taken from here)') }}</Label>
                 <Combobox
                     :model-value="form.store_id"
                     :options="storeOptions"
-                    placeholder="Default store"
+                    :placeholder="t('Default store')"
                     @update:model-value="(v) => (form.store_id = v)"
                 />
                 <p v-if="form.errors.store_id" class="mt-1 text-sm text-danger">{{ form.errors.store_id }}</p>
             </div>
             <div>
                 <div class="mb-1 flex items-center gap-1">
-                    <Label>Discount on whole bill</Label>
-                    <InfoTip text="Applied to the subtotal. Use % or Rs with the button." />
+                    <Label>{{ t('Discount on whole bill') }}</Label>
+                    <InfoTip :text="t('Applied to the subtotal. Use % or Rs with the button.')" />
                 </div>
                 <Input
                     v-model="form.discount"
@@ -53,8 +55,8 @@ const agentOptions = computed(() => props.agents.map((a) => ({ value: a.id, labe
                         <button
                             type="button"
                             class="flex h-9 w-9 shrink-0 items-center justify-center text-[10px] font-bold text-text-muted hover:text-primary"
-                            title="Click to switch between % and Rs discount"
-                            aria-label="Bill discount type: switch between percent and rupees"
+                            :title="t('Click to switch between % and Rs discount')"
+                            :aria-label="t('Bill discount type: switch between percent and rupees')"
                             @click="$emit('toggle-discount-type')"
                         >
                             {{ form.discount_type === 'percentage' ? '%' : 'Rs' }}
@@ -67,19 +69,19 @@ const agentOptions = computed(() => props.agents.map((a) => ({ value: a.id, labe
         <div class="grid grid-cols-2 gap-4">
             <div>
                 <div class="mb-1 flex items-center gap-1">
-                    <Label>TDS account (optional)</Label>
-                    <InfoTip text="TDS = tax the customer deducts at source and pays to the government." />
+                    <Label>{{ t('TDS account (optional)') }}</Label>
+                    <InfoTip :text="t('TDS = tax the customer deducts at source and pays to the government.')" />
                 </div>
                 <Combobox
                     :model-value="form.tds_account_id"
                     :options="tdsAccountOptions"
-                    placeholder="Select TDS account"
+                    :placeholder="t('Select TDS account')"
                     @update:model-value="(v) => (form.tds_account_id = v)"
                 />
                 <p v-if="form.errors.tds_account_id" class="mt-1 text-sm text-danger">{{ form.errors.tds_account_id }}</p>
             </div>
             <div>
-                <Label class="mb-1">TDS amount</Label>
+                <Label class="mb-1">{{ t('TDS amount') }}</Label>
                 <Input v-model="form.tds_amount" type="number" min="0" step="0.01" placeholder="0.00" />
                 <p v-if="form.errors.tds_amount" class="mt-1 text-sm text-danger">{{ form.errors.tds_amount }}</p>
             </div>
@@ -88,19 +90,19 @@ const agentOptions = computed(() => props.agents.map((a) => ({ value: a.id, labe
         <div class="grid grid-cols-2 gap-4">
             <div>
                 <div class="mb-1 flex items-center gap-1">
-                    <Label>Sales agent (optional)</Label>
-                    <InfoTip text="Agent who brought this sale; earns the commission below." />
+                    <Label>{{ t('Sales agent (optional)') }}</Label>
+                    <InfoTip :text="t('Agent who brought this sale; earns the commission below.')" />
                 </div>
                 <Combobox
                     :model-value="form.agent_id"
                     :options="agentOptions"
-                    placeholder="Select agent"
+                    :placeholder="t('Select agent')"
                     @update:model-value="(v) => $emit('select-agent', v)"
                 />
                 <p v-if="form.errors.agent_id" class="mt-1 text-sm text-danger">{{ form.errors.agent_id }}</p>
             </div>
             <div>
-                <Label class="mb-1">Commission amount</Label>
+                <Label class="mb-1">{{ t('Commission amount') }}</Label>
                 <Input v-model="form.commission_amount" type="number" min="0" step="0.01" placeholder="0.00" :disabled="!form.agent_id" />
                 <p v-if="form.errors.commission_amount" class="mt-1 text-sm text-danger">{{ form.errors.commission_amount }}</p>
             </div>

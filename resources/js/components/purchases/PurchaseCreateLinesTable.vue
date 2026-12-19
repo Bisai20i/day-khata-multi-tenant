@@ -32,7 +32,7 @@ const props = defineProps({
 defineEmits(['remove', 'toggle-discount-type', 'rate-focus', 'rate-blur']);
 
 const lineGridColumns = computed(() =>
-    props.showLineExtras ? '1fr 80px 90px 80px 100px 120px 96px 28px' : '1fr 80px 90px 100px 120px 96px 28px',
+    props.showLineExtras ? 'minmax(0,1fr) 80px 100px 80px 120px 130px 140px 28px' : 'minmax(0,1fr) 80px 100px 120px 130px 140px 28px',
 );
 
 /** A line's own total, or null while the bill can't be previewed yet. */
@@ -196,7 +196,7 @@ function onLineEnter(index, field) {
                         </template>
                     </Input>
                 </div>
-                <span class="block pt-2 text-right text-[13px] font-semibold text-text-strong">
+                <span class="block min-w-0 break-all pt-2 text-right text-[13px] font-semibold text-text-strong">
                     {{ lineTotal(index) === null ? '-' : formatMoney(lineTotal(index)) }}
                 </span>
                 <button

@@ -2,6 +2,7 @@ import { computed, watch } from 'vue';
 import { usePage } from '@inertiajs/vue3';
 import { useBranchField } from '@/composables/useBranchField';
 import { useBranchLabel } from '@/composables/useBranchLabel';
+import { useSalesEntryLabels } from '@/composables/useSalesEntryLabels';
 
 /**
  * The branch of a POS terminal (plan 12, sections 5.10 and BR12).
@@ -34,6 +35,7 @@ import { useBranchLabel } from '@/composables/useBranchLabel';
  */
 export function usePosBranch({ props, form, carts, activeCartIndex, toast }) {
     const page = usePage();
+    const t = useSalesEntryLabels();
     const { label } = useBranchLabel();
     const { branchId, showPicker, withBranch, storesForBranch } = useBranchField(
         () => props.branchOptions,
@@ -74,7 +76,7 @@ export function usePosBranch({ props, form, carts, activeCartIndex, toast }) {
     function revalidateAndTell() {
         if (revalidateCarts() > 0) {
             toast({
-                message: `Held sales now use the default store of this ${label('lower')}.`,
+                message: t('Held sales now use the default store of this {branch}.', { branch: label('lower') }),
                 variant: 'default',
             });
         }

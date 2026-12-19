@@ -1,6 +1,7 @@
 import { computed, watch } from 'vue';
 import { addMoney, calculateDocument, compareMoney, moneyEquals, parseMoney, subtractMoney } from '@/lib/money';
 import { normalizeRoundOff, roundOffLimitError, totalBeforeRoundOff as totalBeforeRoundOffOf } from '@/lib/roundOff';
+import { useSalesEntryLabels } from '@/composables/useSalesEntryLabels';
 
 /**
  * POS totals: one preview, identical to the server's calculator.
@@ -19,6 +20,7 @@ import { normalizeRoundOff, roundOffLimitError, totalBeforeRoundOff as totalBefo
  * @param {import('vue').ComputedRef<Record<number, object>>} options.itemsById
  */
 export function usePosTotals({ props, form, itemsById, activeInvoiceType = null }) {
+    const t = useSalesEntryLabels();
     const isPanInvoice = computed(() => {
         if (activeInvoiceType && activeInvoiceType.value) {
             return activeInvoiceType.value === 'pan';
@@ -84,9 +86,9 @@ export function usePosTotals({ props, form, itemsById, activeInvoiceType = null 
 
         const unpriced = form.lines.filter(isRateMissing);
         if (unpriced.length > 0) {
-            const names = unpriced.map((line) => itemsById.value[line.item_id]?.name ?? 'an item');
+            const names = unpriced.map((line) => itemsById.value[line.item_id]?.name ?? t('an item'));
 
-            return `Enter a rate for ${names.join(', ')} to see the total.`;
+            return t('Enter a rate for {items} to see the total.', { items: names.join(', ') });
         }
 
         return preview.value.message;

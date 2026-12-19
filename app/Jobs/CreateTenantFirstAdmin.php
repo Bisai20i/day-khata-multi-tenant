@@ -6,6 +6,7 @@ namespace App\Jobs;
 
 use App\Enums\TenantStatus;
 use App\Mail\TenantWelcomeMail;
+use App\Models\CompanySetting;
 use App\Models\Role;
 use App\Models\User;
 use App\Support\PlatformMailer;
@@ -69,6 +70,11 @@ class CreateTenantFirstAdmin implements ShouldQueue
                     'role_id' => $role->id,
                 ]);
                 $user->forceFill(['is_owner' => true])->save();
+
+                // Off is the column default, so only an explicit opt-in writes.
+                if ($pendingAdmin['nepali_sales_bill_enabled'] ?? false) {
+                    CompanySetting::current()->update(['nepali_sales_bill_enabled' => true]);
+                }
             });
 
             $this->sendWelcomeMail($tenant, $pendingAdmin);
@@ -83,7 +89,7 @@ class CreateTenantFirstAdmin implements ShouldQueue
      * Best-effort: a mail failure never blocks provisioning itself, since
      * the admin user has already been created successfully by this point.
      *
-     * @param  array{name: string, email: string, password: string, domain: string}  $pendingAdmin
+     * @param  array{name: string, email: string, password: string, domain: string, nepali_sales_bill_enabled?: bool}  $pendingAdmin
      */
     private function sendWelcomeMail(TenantWithDatabase $tenant, array $pendingAdmin): void
     {

@@ -1,8 +1,12 @@
 <!DOCTYPE html>
 <html>
 <head>
+@php
+    // English unless SaleController passes the Nepali translator.
+    $tr ??= fn (string $label): string => $label;
+@endphp
 <meta charset="utf-8">
-<title>{{ ($isEstimate ?? false) ? 'Estimate' : (['abbreviated' => 'Abbreviated Tax Invoice', 'pan' => 'PAN Invoice'][$sale->invoice_type] ?? 'Tax Invoice').' '.$documentNumber }}</title>
+<title>{{ ($isEstimate ?? false) ? $tr('Estimate') : $tr(['abbreviated' => 'Abbreviated Tax Invoice', 'pan' => 'PAN Invoice'][$sale->invoice_type] ?? 'Tax Invoice').' '.$documentNumber }}</title>
 @include('pdf.ird._styles')
 </head>
 <body>
@@ -87,7 +91,7 @@
     $isEstimate = $isEstimate ?? false;
 
     // BS first, AD beside it: the Bikram Sambat date is the one the IRD reads.
-    $dateLabel = $printDateBs !== '' ? "{$printDateBs} (AD {$printDateAd})" : $printDateAd;
+    $dateLabel = $printDateBs !== '' ? "{$printDateBs} ({$tr('AD')} {$printDateAd})" : $printDateAd;
 @endphp
 @include('pdf.ird.'.$format)
 </body>

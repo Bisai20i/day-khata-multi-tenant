@@ -7,7 +7,9 @@ import Input from '@/components/ui/Input.vue';
 import Combobox from '@/components/ui/Combobox.vue';
 import Tooltip from '@/components/ui/Tooltip.vue';
 import { usePermissions } from '@/composables/usePermissions';
+import { useSalesEntryLabels } from '@/composables/useSalesEntryLabels';
 
+const t = useSalesEntryLabels();
 /**
  * Cart column, top half of the POS right-hand side: customer picker plus the
  * cart lines list. Presentational only - `Sales/Pos.vue` owns the cart state
@@ -52,12 +54,12 @@ const { can } = usePermissions();
                     <Combobox
                         :model-value="form.customer_id"
                         :options="customerOptions"
-                        placeholder="Select customer… (F4)"
+                        :placeholder="t('Select customer… (F4)')"
                         @update:model-value="(v) => (form.customer_id = v)"
                     />
                 </div>
-                <Button v-if="can('customers.create')" variant="secondary" tone="purple" type="button" class="h-9 cursor-pointer" aria-label="Add a new customer" @click="emit('new-customer')">
-                    <Plus class="h-3.5 w-3.5" /> New
+                <Button v-if="can('customers.create')" variant="secondary" tone="purple" type="button" class="h-9 cursor-pointer" :aria-label="t('Add a new customer')" @click="emit('new-customer')">
+                    <Plus class="h-3.5 w-3.5" /> {{ t('New') }}
                 </Button>
             </div>
             <p v-if="form.errors.customer_id" class="mt-1 text-sm text-danger">{{ form.errors.customer_id }}</p>
@@ -68,55 +70,55 @@ const { can } = usePermissions();
             class="shrink !border-b-0 lg:min-h-[240px] lg:flex-1 lg:overflow-y-auto lg:overflow-x-hidden"
         >
             <div class="mb-2 flex items-center justify-between">
-                <p class="text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">Cart</p>
+                <p class="text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">{{ t('Cart') }}</p>
                 <div v-if="form.lines.length > 0" class="flex items-center">
                     <button
                         type="button"
                         class="flex h-7 cursor-pointer items-center gap-1 px-2 text-xs font-semibold text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                        title="Preview and print an estimate of this bill - nothing is saved"
+                        :title="t('Preview and print an estimate of this bill - nothing is saved')"
                         @click="emit('estimate')"
                     >
-                        <FileText class="h-3.5 w-3.5" /> Estimate
+                        <FileText class="h-3.5 w-3.5" /> {{ t('Estimate') }}
                     </button>
                     <button
                         type="button"
                         class="h-7 cursor-pointer px-2 text-xs font-semibold text-text-muted hover:text-danger focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                         @click="emit('clear-cart')"
                     >
-                        Clear cart
+                        {{ t('Clear cart') }}
                     </button>
                 </div>
             </div>
             <div v-if="form.lines.length === 0" class="flex flex-col items-center gap-1 py-6 text-center">
                 <ScanBarcode class="h-8 w-8 text-text-faint" />
-                <p class="text-sm font-semibold text-text-base">Scan or search an item to start a sale</p>
-                <p class="text-xs text-text-faint">Tap an item tile, press <kbd class="font-mono">F2</kbd> to search or <kbd class="font-mono">F7</kbd> to scan a barcode.</p>
+                <p class="text-sm font-semibold text-text-base">{{ t('Scan or search an item to start a sale') }}</p>
+                <p class="text-xs text-text-faint">{{ t('Tap an item tile, press') }} <kbd class="font-mono">F2</kbd> {{ t('to search or') }} <kbd class="font-mono">F7</kbd> {{ t('to scan a barcode.') }}</p>
             </div>
             <div v-for="(line, index) in form.lines" :key="index" class="mb-1.5 flex flex-col gap-1.5 border-[1.5px] border-border bg-white p-2 last:mb-0">
                 <div class="flex items-center gap-2">
                     <div class="flex min-w-0 flex-1 items-center gap-2">
                         <p class="min-w-0 truncate text-sm font-semibold text-text-strong">
-                            {{ itemsById[line.item_id]?.name ?? 'Item' }}
+                            {{ itemsById[line.item_id]?.name ?? t('Item') }}
                         </p>
                         <Badge :variant="itemsById[line.item_id]?.is_vatable ? 'tax' : 'free'" class="shrink-0">
-                            {{ itemsById[line.item_id]?.is_vatable ? 'TAX' : 'VAT-FREE' }}
+                            {{ t(itemsById[line.item_id]?.is_vatable ? 'TAX' : 'VAT-FREE') }}
                         </Badge>
                     </div>
-                    <Tooltip label="Split to new cart">
+                    <Tooltip :label="t('Split to new cart')">
                         <button
                             type="button"
                             class="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center text-text-muted hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"
-                            aria-label="Split this item to a new cart"
+                            :aria-label="t('Split this item to a new cart')"
                             @click="emit('split-line', index)"
                         >
                             <SplitSquareHorizontal class="h-4 w-4" />
                         </button>
                     </Tooltip>
-                    <Tooltip label="Remove this item">
+                    <Tooltip :label="t('Remove this item')">
                         <button
                             type="button"
                             class="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center text-text-muted hover:text-danger focus-visible:outline-2 focus-visible:outline-primary"
-                            aria-label="Remove this item from the cart"
+                            :aria-label="t('Remove this item from the cart')"
                             @click="emit('remove-line', index)"
                         >
                             <X class="h-4 w-4" />
@@ -128,13 +130,13 @@ const { can } = usePermissions();
                 </p>
                 <div class="pos-line-inputs flex items-end gap-1.5">
                     <div class="min-w-0 flex-[1.5]">
-                        <span class="mb-0.5 block truncate text-[10px] leading-3 font-semibold text-text-muted">Qty</span>
+                        <span class="mb-0.5 block truncate text-[10px] leading-3 font-semibold text-text-muted">{{ t('Qty') }}</span>
                         <div class="flex items-stretch border-[1.5px] border-border bg-white focus-within:border-primary">
                             <button
                                 type="button"
                                 class="flex h-8 w-7 shrink-0 cursor-pointer items-center justify-center bg-bg-subtle text-text-muted hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"
-                                aria-label="Decrease quantity"
-                                title="Decrease quantity"
+                                :aria-label="t('Decrease quantity')"
+                                :title="t('Decrease quantity')"
                                 @click="emit('decrement-qty', index)"
                             >
                                 <Minus class="h-4 w-4" />
@@ -145,15 +147,15 @@ const { can } = usePermissions();
                                 min="0"
                                 step="0.0001"
                                 placeholder="0"
-                                aria-label="Quantity"
+                                :aria-label="t('Quantity')"
                                 class="!h-8 min-w-0 flex-1 !border-0 !bg-white px-1 text-center text-xs tabular-nums !shadow-none !outline-none"
                                 @blur="emit('warn-overstock', line.item_id)"
                             />
                             <button
                                 type="button"
                                 class="flex h-8 w-7 shrink-0 cursor-pointer items-center justify-center bg-bg-subtle text-text-muted hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"
-                                aria-label="Increase quantity"
-                                title="Increase quantity"
+                                :aria-label="t('Increase quantity')"
+                                :title="t('Increase quantity')"
                                 @click="emit('increment-qty', index)"
                             >
                                 <Plus class="h-4 w-4" />
@@ -161,19 +163,19 @@ const { can } = usePermissions();
                         </div>
                     </div>
                     <div class="min-w-0 flex-1" :data-rate-index="index">
-                        <span class="mb-0.5 block truncate text-[10px] leading-3 font-semibold text-text-muted">Rate</span>
+                        <span class="mb-0.5 block truncate text-[10px] leading-3 font-semibold text-text-muted">{{ t('Rate') }}</span>
                         <Input
                             v-model="line.rate"
                             type="number"
                             min="0"
                             step="0.0001"
                             placeholder="0.00"
-                            aria-label="Rate"
+                            :aria-label="t('Rate')"
                             :class="isRateMissing(line) ? '!h-8 !border-danger px-1 text-center text-xs tabular-nums' : '!h-8 px-1 text-center text-xs tabular-nums'"
                         />
                     </div>
                     <div class="min-w-0 flex-[1.3]">
-                        <span class="mb-0.5 block truncate text-[10px] leading-3 font-semibold text-text-muted">Discount</span>
+                        <span class="mb-0.5 block truncate text-[10px] leading-3 font-semibold text-text-muted">{{ t('Discount') }}</span>
                         <div class="flex items-stretch border-[1.5px] border-border bg-white focus-within:border-primary">
                             <Input
                                 v-model="line.discount"
@@ -181,14 +183,14 @@ const { can } = usePermissions();
                                 min="0"
                                 :max="line.discountType === 'percent' ? 100 : undefined"
                                 placeholder="0"
-                                aria-label="Line discount"
+                                :aria-label="t('Line discount')"
                                 class="!h-8 min-w-0 flex-1 !border-0 !bg-white px-1 text-center text-xs tabular-nums !shadow-none !outline-none"
                             />
                             <button
                                 type="button"
                                 class="flex h-8 w-7 shrink-0 cursor-pointer items-center justify-center bg-bg-subtle text-xs font-bold text-text-muted hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"
-                                title="Click to switch between % and Rs discount"
-                                :aria-label="`Discount type: ${line.discountType === 'percent' ? 'percent' : 'rupees'}. Click to switch`"
+                                :title="t('Click to switch between % and Rs discount')"
+                                :aria-label="t(line.discountType === 'percent' ? 'Discount type: percent. Click to switch' : 'Discount type: rupees. Click to switch')"
                                 @click="emit('toggle-discount-type', index)"
                             >
                                 {{ line.discountType === 'percent' ? '%' : 'Rs' }}
@@ -198,15 +200,15 @@ const { can } = usePermissions();
                     <!-- Bonus units move stock and are never billed, so
                          the bill total ignores them. -->
                     <div class="min-w-0 flex-1">
-                        <span class="mb-0.5 block truncate text-[10px] leading-3 font-semibold text-text-muted">Free qty</span>
+                        <span class="mb-0.5 block truncate text-[10px] leading-3 font-semibold text-text-muted">{{ t('Free qty') }}</span>
                         <Input
                             v-model="line.bonus_quantity"
                             type="number"
                             min="0"
                             step="0.0001"
                             placeholder="0"
-                            aria-label="Free quantity"
-                            title="Free quantity given with this line (units, not an amount) - moves stock, never billed"
+                            :aria-label="t('Free quantity')"
+                            :title="t('Free quantity given with this line (units, not an amount) - moves stock, never billed')"
                             class="!h-8 px-1 text-center text-xs tabular-nums"
                             @blur="emit('warn-overstock', line.item_id)"
                         />

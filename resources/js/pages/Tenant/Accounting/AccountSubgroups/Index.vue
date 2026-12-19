@@ -18,6 +18,8 @@ import { useToast } from '@/composables/useToast';
 import { useConfirm } from '@/composables/useConfirm';
 import { usePermissions } from '@/composables/usePermissions';
 import ChartOfAccountsTabs from '@/components/accounting/ChartOfAccountsTabs.vue';
+import SimilarNameWarning from '@/components/accounting/SimilarNameWarning.vue';
+import { chartNameEntries } from '@/lib/similarNames';
 
 defineOptions({ layout: AppLayout });
 
@@ -30,7 +32,14 @@ const props = defineProps({
         type: Array,
         default: () => [],
     },
+    // Names only, for the similar-name warning.
+    accounts: {
+        type: Array,
+        default: () => [],
+    },
 });
+
+const nameEntries = computed(() => chartNameEntries(props));
 
 const page = usePage();
 const { can } = usePermissions();
@@ -204,6 +213,11 @@ const columns = [
                 <div>
                     <Label for="name" class="mb-1">Name <span class="text-danger">*</span></Label>
                     <Input id="name" v-model="form.name" type="text" placeholder="e.g. Sundry Debtors" required />
+                    <SimilarNameWarning
+                        :name="form.processing ? '' : form.name"
+                        :entries="nameEntries"
+                        :exclude="editing && { type: 'Subgroup', id: editing.id }"
+                    />
                     <p v-if="form.errors.name" class="mt-1 text-sm text-danger">{{ form.errors.name }}</p>
                 </div>
             </form>

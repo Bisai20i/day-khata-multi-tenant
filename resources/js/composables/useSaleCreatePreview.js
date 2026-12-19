@@ -2,6 +2,7 @@ import { computed } from 'vue';
 import { addMoney, calculateDocument, moneyEquals } from '@/lib/money';
 import { enteredAmount, toggleDiscountTypeOn } from '@/lib/saleCreate';
 import { normalizeRoundOff, roundOffLimitError, totalBeforeRoundOff as totalBeforeRoundOffOf } from '@/lib/roundOff';
+import { useSalesEntryLabels } from '@/composables/useSalesEntryLabels';
 
 /**
  * The single totals preview for Sales/Create.vue, mirroring the server step
@@ -11,6 +12,7 @@ export function useSaleCreatePreview(
     form,
     { itemsById, isPanInvoice, effectiveVatRate, roundOffEnabled = computed(() => false), isExport = computed(() => false) },
 ) {
+    const t = useSalesEntryLabels();
     const calculated = computed(() =>
         calculateDocument(
             form.lines.map((line) => {
@@ -70,9 +72,9 @@ export function useSaleCreatePreview(
         // hiding the summary.
         const unpriced = form.lines.filter((line) => line.item_id && (line.rate === '' || line.rate === null));
         if (unpriced.length > 0) {
-            const names = unpriced.map((line) => itemsById.value[line.item_id]?.name ?? 'an item');
+            const names = unpriced.map((line) => itemsById.value[line.item_id]?.name ?? t('an item'));
 
-            return `Enter a rate for ${names.join(', ')} to see the total.`;
+            return t('Enter a rate for {items} to see the total.', { items: names.join(', ') });
         }
 
         return hasEnteredLines.value ? preview.value.message : null;

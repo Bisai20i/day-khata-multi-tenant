@@ -1,6 +1,7 @@
 import { ref } from 'vue';
 import { formatQuantity, parseQuantity } from '@/lib/money';
 import { compareQuantity, subtractQuantity } from '@/lib/quantity';
+import { useSalesEntryLabels } from '@/composables/useSalesEntryLabels';
 
 /**
  * Split a cart line into a new cart tab (mirrors legacy's per-row split icon):
@@ -9,6 +10,7 @@ import { compareQuantity, subtractQuantity } from '@/lib/quantity';
  * the remainder on the original line.
  */
 export function usePosSplit({ form, carts, activeCartIndex, makeCart, toast }) {
+    const t = useSalesEntryLabels();
     const splitModalOpen = ref(false);
     const splitLineIndex = ref(null);
     const splitQuantity = ref('');
@@ -39,7 +41,7 @@ export function usePosSplit({ form, carts, activeCartIndex, makeCart, toast }) {
         const qty = parsed.ok ? parsed.value : null;
 
         if (qty === null || compareQuantity(qty, '0') <= 0 || compareQuantity(qty, line.quantity) >= 0) {
-            toast({ message: 'Enter a quantity less than the line’s current quantity.', variant: 'danger' });
+            toast({ message: t('Enter a quantity less than the line’s current quantity.'), variant: 'danger' });
             return;
         }
 
@@ -58,7 +60,7 @@ export function usePosSplit({ form, carts, activeCartIndex, makeCart, toast }) {
         carts.value.push(newCart);
 
         closeSplitModal();
-        toast({ message: `Split ${formatQuantity(qty)} into a new cart.`, variant: 'success' });
+        toast({ message: t('Split {quantity} into a new cart.', { quantity: formatQuantity(qty) }), variant: 'success' });
     }
 
     return { splitModalOpen, splitLineIndex, splitQuantity, openSplitModal, closeSplitModal, confirmSplit };

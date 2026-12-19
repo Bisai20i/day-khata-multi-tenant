@@ -7,11 +7,14 @@ import Combobox from '@/components/ui/Combobox.vue';
 import { formatMoney, formatQuantity } from '@/lib/money';
 import { stockStatus, toggleDiscountTypeOn, unitOptionsFor } from '@/lib/saleCreate';
 import { useStockScopeLabel } from '@/composables/useStockScopeLabel';
+import { fillLabel } from '@/lib/salesEntryLabels';
 
 // The lines already committed to the bill. selectItem/selectUnit/applyMrp are
 // the generic line actions from useSaleCreateItems(); `lines` and `errors`
 // are the parent form's own, edited in place through v-model.
 const props = defineProps({
+    // Translator for the fixed wording; the sales entry screens pass theirs.
+    tr: { type: Function, default: fillLabel },
     lines: { type: Array, default: () => [] },
     errors: { type: Object, default: () => ({}) },
     itemOptions: { type: Array, default: () => [] },
@@ -48,7 +51,7 @@ const { withStockScope } = useStockScopeLabel();
 const scrollClass = computed(() => {
     if (!props.scrollable) return undefined;
 
-    return props.showLineExtras ? 'min-w-[58rem]' : 'min-w-[46rem]';
+    return props.showLineExtras ? 'min-w-[64rem]' : 'min-w-[52rem]';
 });
 
 /** Stops Enter in an item search box submitting the form (opt-in). */
@@ -60,8 +63,8 @@ function onItemEnter(event) {
 
 const lineGridColumns = computed(() =>
     props.showLineExtras
-        ? '1fr 80px 90px 80px 90px 90px 120px 96px 28px'
-        : '1fr 80px 90px 90px 120px 96px 28px',
+        ? 'minmax(0,1fr) 80px 100px 80px 100px 120px 130px 140px 28px'
+        : 'minmax(0,1fr) 80px 100px 120px 130px 140px 28px',
 );
 
 /** A line's own total, or null while the line is still incomplete. */
@@ -103,12 +106,12 @@ function onLineEnter(index, field) {
         <div class="my-4 border-t border-border" />
 
         <div class="mb-3 flex items-center gap-1.5">
-            <span class="text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">On this {{ documentLabel }}</span>
+            <span class="text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">{{ tr('On this {doc}', { doc: documentLabel }) }}</span>
             <span class="bg-primary-tint px-2 py-0.5 text-[11px] font-bold text-primary">{{ lines.length }}</span>
         </div>
 
         <p v-if="lines.length === 0" class="py-6 text-center text-sm text-text-faint">
-            No items yet. Search or scan an item above, enter quantity and rate, then press "Add item" (or Enter) to put it on the {{ documentLabel }}.
+            {{ tr('No items yet. Search or scan an item above, enter quantity and rate, then press "Add item" (or Enter) to put it on the {doc}.', { doc: documentLabel }) }}
         </p>
 
         <div v-else ref="linesEl" :class="scrollable ? '-mx-1 overflow-x-auto px-1' : undefined">
@@ -117,17 +120,17 @@ function onLineEnter(index, field) {
                 :class="scrollClass"
                 :style="{ gridTemplateColumns: lineGridColumns }"
             >
-                <span>Item</span>
-                <span>Unit</span>
-                <span class="text-right">Qty</span>
+                <span>{{ tr('Item') }}</span>
+                <span>{{ tr('Unit') }}</span>
+                <span class="text-right">{{ tr('Qty') }}</span>
                 <template v-if="showLineExtras">
-                    <span>Bonus (free)</span>
-                    <span>MRP (incl. VAT)</span>
+                    <span>{{ tr('Bonus (free)') }}</span>
+                    <span>{{ tr('MRP (incl. VAT)') }}</span>
                 </template>
-                <span class="text-right">Rate</span>
-                <span class="text-right">Discount</span>
-                <span class="text-right">Amount</span>
-                <span class="sr-only">Remove</span>
+                <span class="text-right">{{ tr('Rate') }}</span>
+                <span class="text-right">{{ tr('Discount') }}</span>
+                <span class="text-right">{{ tr('Amount') }}</span>
+                <span class="sr-only">{{ tr('Remove') }}</span>
             </div>
 
             <div
@@ -140,9 +143,9 @@ function onLineEnter(index, field) {
                 <div @keydown.enter="onItemEnter">
                     <Combobox
                         :model-value="line.item_id"
-                        :aria-label="`Item for line ${index + 1}`"
+                        :aria-label="tr('Item for line {n}', { n: index + 1 })"
                         :options="itemOptions"
-                        placeholder="Select item"
+                        :placeholder="tr('Select item')"
                         @update:model-value="(v) => selectItem(line, v)"
                     />
                     <!-- Stock is always quoted in the item's own base unit
@@ -158,16 +161,16 @@ function onLineEnter(index, field) {
                             class="inline-flex px-1.5 py-0.5 text-[10px] font-bold"
                             :class="stockStatus(itemsById[line.item_id]) === 'out' ? 'bg-danger-bg text-danger' : 'bg-[#FEF9C3] text-[#92400E]'"
                         >
-                            {{ stockStatus(itemsById[line.item_id]) === 'out' ? 'Out of stock' : 'Low stock' }}
+                            {{ tr(stockStatus(itemsById[line.item_id]) === 'out' ? 'Out of stock' : 'Low stock') }}
                         </span>
                         <span
                             class="inline-flex px-1.5 py-0.5 text-[10px] font-bold"
                             :class="itemsById[line.item_id]?.is_vatable ? 'bg-[#D9EDF7] text-[#245269]' : 'bg-[#EEEEEE] text-[#555555]'"
                         >
-                            {{ itemsById[line.item_id]?.is_vatable ? `VAT ${effectiveVatRate}%` : 'Non taxable' }}
+                            {{ itemsById[line.item_id]?.is_vatable ? tr('VAT {rate}%', { rate: effectiveVatRate }) : tr('Non taxable') }}
                         </span>
                         <span class="text-xs text-text-muted">
-                            {{ withStockScope('Stock') }}: {{ formatQuantity(itemsById[line.item_id].current_stock) }} {{ itemsById[line.item_id].unit }}
+                            {{ withStockScope(tr('Stock')) }}: {{ formatQuantity(itemsById[line.item_id].current_stock) }} {{ itemsById[line.item_id].unit }}
                             <template v-if="line.item_unit_id">
                                 (1 {{ itemsById[line.item_id].units.find((u) => u.id === line.item_unit_id)?.name }} =
                                 {{ formatQuantity(itemsById[line.item_id].units.find((u) => u.id === line.item_unit_id)?.conversion_factor ?? 1) }}
@@ -183,7 +186,7 @@ function onLineEnter(index, field) {
                     <Select
                         v-if="itemsById[line.item_id]?.units?.length"
                         :model-value="line.item_unit_id"
-                        :aria-label="`Unit for line ${index + 1}`"
+                        :aria-label="tr('Unit for line {n}', { n: index + 1 })"
                         :options="unitOptionsFor(itemsById[line.item_id])"
                         @update:model-value="(v) => selectUnit(line, v)"
                     />
@@ -196,7 +199,7 @@ function onLineEnter(index, field) {
                 <div :data-line-field="`quantity-${index}`">
                     <Input
                         v-model="line.quantity"
-                        :aria-label="`Quantity for line ${index + 1}`"
+                        :aria-label="tr('Quantity for line {n}', { n: index + 1 })"
                         :aria-invalid="showLineErrors && errors[`lines.${index}.quantity`] ? 'true' : undefined"
                         class="text-right"
                         type="number"
@@ -221,7 +224,7 @@ function onLineEnter(index, field) {
                         min="0"
                         step="0.0001"
                         placeholder="0"
-                        title="Free units given with this line - moves stock, never billed"
+                        :title="tr('Free units given with this line - moves stock, never billed')"
                     />
                     <p v-if="errors[`lines.${index}.bonus_quantity`]" class="mt-1 text-xs text-danger">
                         {{ errors[`lines.${index}.bonus_quantity`] }}
@@ -242,15 +245,15 @@ function onLineEnter(index, field) {
                         type="number"
                         min="0"
                         step="0.0001"
-                        placeholder="Incl. VAT"
-                        title="VAT-inclusive price: fills Rate with MRP / (1 + VAT%)"
+                        :placeholder="tr('Incl. VAT')"
+                        :title="tr('VAT-inclusive price: fills Rate with MRP / (1 + VAT%)')"
                         @update:model-value="(v) => applyMrp(line, v)"
                     />
                 </div>
                 <div :data-line-field="`rate-${index}`">
                     <Input
                         v-model="line.rate"
-                        :aria-label="`Rate for line ${index + 1}`"
+                        :aria-label="tr('Rate for line {n}', { n: index + 1 })"
                         :aria-invalid="showLineErrors && errors[`lines.${index}.rate`] ? 'true' : undefined"
                         class="text-right"
                         type="number"
@@ -267,7 +270,7 @@ function onLineEnter(index, field) {
                 <div :data-line-field="`discount-${index}`">
                     <Input
                         v-model="line.discount"
-                        :aria-label="`Discount for line ${index + 1}`"
+                        :aria-label="tr('Discount for line {n}', { n: index + 1 })"
                         :aria-invalid="showLineErrors && errors[`lines.${index}.discount`] ? 'true' : undefined"
                         class="text-right"
                         type="number"
@@ -281,8 +284,8 @@ function onLineEnter(index, field) {
                             <button
                                 type="button"
                                 class="flex h-9 w-9 shrink-0 items-center justify-center text-[10px] font-bold text-text-muted hover:text-primary"
-                                title="Click to switch between % and Rs discount"
-                                :aria-label="`Discount type for line ${index + 1}: switch between percent and rupees`"
+                                :title="tr('Click to switch between % and Rs discount')"
+                                :aria-label="tr('Discount type for line {n}: switch between percent and rupees', { n: index + 1 })"
                                 @click="toggleLineDiscountType(index)"
                             >
                                 {{ line.discount_type === 'percentage' ? '%' : 'Rs' }}
@@ -293,14 +296,14 @@ function onLineEnter(index, field) {
                         {{ errors[`lines.${index}.discount`] }}
                     </p>
                 </div>
-                <span class="block pt-2 text-right text-[13px] font-semibold text-text-strong">
+                <span class="block min-w-0 break-all pt-2 text-right text-[13px] font-semibold text-text-strong">
                     {{ lineTotal(index) === null ? '-' : formatMoney(lineTotal(index)) }}
                 </span>
                 <button
                     type="button"
                     class="mt-2 flex h-7 w-7 items-center justify-center text-text-muted transition-colors duration-150 hover:text-danger"
-                    :aria-label="`Remove ${itemsById[line.item_id]?.name ?? 'item'} (line ${index + 1}) from ${documentLabel}`"
-                    :title="`Remove line ${index + 1}`"
+                    :aria-label="tr('Remove {item} (line {n}) from {doc}', { item: itemsById[line.item_id]?.name ?? 'item', n: index + 1, doc: documentLabel })"
+                    :title="tr('Remove line {n}', { n: index + 1 })"
                     @click="$emit('remove', index)"
                 >
                     <X class="h-3.5 w-3.5" />

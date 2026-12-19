@@ -161,6 +161,7 @@ class TenantCompanySettingController extends Controller
             'purchase_return_prefix' => ['required', 'string', 'max:20'],
             // Absent from the request leaves the stored value untouched.
             'ird_mode_enabled' => ['boolean'],
+            'nepali_sales_bill_enabled' => ['boolean'],
             // IRD CBMS credentials. Absent keys leave the stored value
             // untouched; the password is handled separately (write-only).
             'cbms_enabled' => ['boolean'],

@@ -113,9 +113,9 @@ class AccountController extends Controller
         $showBranchControlAccounts = ActiveBranchSelection::isMultiBranch($request);
 
         return Inertia::render('Tenant/Accounting/Accounts/Index', [
-            'accountGroups' => AccountGroup::query()->with('accountHead:id,name')->orderBy('name')->get(['id', 'account_head_id', 'name']),
-            'accountSubgroups' => AccountSubgroup::query()->with(['accountGroup.accountHead:id,name', 'accountGroup:id,account_head_id,name'])->orderBy('name')->get(['id', 'account_group_id', 'name']),
-            'parentAccounts' => Account::query()->orderBy('name')->get(['id', 'name', 'code']),
+            'accountGroups' => AccountGroup::query()->with('accountHead:id,name')->orderBy('name')->get(['id', 'account_head_id', 'name', 'name_np']),
+            'accountSubgroups' => AccountSubgroup::query()->with(['accountGroup.accountHead:id,name', 'accountGroup:id,account_head_id,name'])->orderBy('name')->get(['id', 'account_group_id', 'name', 'name_np']),
+            'parentAccounts' => Account::query()->orderBy('name')->get(['id', 'name', 'name_np', 'code']),
             'accounts' => Account::query()
                 ->with([
                     'group.accountHead:id,name',

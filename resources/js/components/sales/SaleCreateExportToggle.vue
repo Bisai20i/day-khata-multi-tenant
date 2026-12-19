@@ -1,6 +1,8 @@
 <script setup>
 import InfoTip from '@/components/ui/InfoTip.vue';
+import { useSalesEntryLabels } from '@/composables/useSalesEntryLabels';
 
+const t = useSalesEntryLabels();
 // "Export sale": a zero-rated Full Tax invoice. The server then forces VAT to 0
 // and treats the whole bill as non-taxable, so the toggle only makes sense on
 // the Full Tax invoice type (the parent disables or hides it otherwise).
@@ -25,9 +27,9 @@ const emit = defineEmits(['update:modelValue']);
                 @change="emit('update:modelValue', $event.target.checked)"
             />
             <label for="sale-is-export" :class="['text-[13px] font-semibold text-text-base', disabled ? 'opacity-50' : 'cursor-pointer']">
-                Export sale (zero-rated, 0% VAT)
+                {{ t('Export sale (zero-rated, 0% VAT)') }}
             </label>
-            <InfoTip text="Goods or services sold to a buyer outside Nepal. Issued as a Full Tax invoice with no VAT charged; the whole amount is non-taxable." />
+            <InfoTip :text="t('Goods or services sold to a buyer outside Nepal. Issued as a Full Tax invoice with no VAT charged; the whole amount is non-taxable.')" />
         </div>
         <p v-if="error" class="mt-1 text-sm text-danger">{{ error }}</p>
     </div>

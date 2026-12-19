@@ -9,6 +9,7 @@ import Label from '@/components/ui/Label.vue';
 import { formatQuantity } from '@/lib/money';
 import { emptyLine, toggleDiscountTypeOn, unitOptionsFor } from '@/lib/saleCreate';
 import { usePermissions } from '@/composables/usePermissions';
+import { fillLabel } from '@/lib/salesEntryLabels';
 
 // --- Add item: staging panel -----------------------------------------------
 // One row of entry fields, separate from the lines already committed to the
@@ -16,6 +17,8 @@ import { usePermissions } from '@/composables/usePermissions';
 // are the generic line actions from useSaleCreateItems(), so the staging line
 // reuses them exactly as the committed rows do.
 const props = defineProps({
+    // Translator for the fixed wording; the sales entry screens pass theirs.
+    tr: { type: Function, default: fillLabel },
     itemOptions: { type: Array, default: () => [] },
     itemsById: { type: Object, default: () => ({}) },
     showLineExtras: { type: Boolean, default: false },
@@ -143,19 +146,19 @@ defineExpose({ stage, focusItem, reset });
     <div :class="scrollable ? '-m-1 overflow-x-auto p-1' : undefined">
         <div ref="stagingLineEl" class="grid grid-cols-[2.2fr_1fr_0.8fr_1fr_1.2fr] items-end gap-3" :class="scrollable ? 'min-w-[44rem]' : undefined">
             <div ref="stagingItemEl" @keydown.enter="onItemEnter">
-                <Label class="mb-1">Item or scan barcode</Label>
+                <Label class="mb-1">{{ tr('Item or scan barcode') }}</Label>
                 <Combobox
                     :model-value="stagingLine.item_id"
                     :options="itemOptions"
-                    placeholder="Search or scan barcode"
+                    :placeholder="tr('Search or scan barcode')"
                     @update:model-value="selectStagingItem"
                 >
                     <template v-if="allowAddItem && can('items.create')" #addon>
                         <button
                             type="button"
                             class="flex items-center justify-center text-text-muted hover:text-primary"
-                            aria-label="Add new item"
-                            title="Add new item"
+                            :aria-label="tr('Add new item')"
+                            :title="tr('Add new item')"
                             @click="emit('add-item')"
                         >
                             <Plus class="h-3.5 w-3.5" />
@@ -164,7 +167,7 @@ defineExpose({ stage, focusItem, reset });
                 </Combobox>
             </div>
             <div>
-                <Label class="mb-1">Unit</Label>
+                <Label class="mb-1">{{ tr('Unit') }}</Label>
                 <Select
                     v-if="stagingItem?.units?.length"
                     :model-value="stagingLine.item_unit_id"
@@ -174,7 +177,7 @@ defineExpose({ stage, focusItem, reset });
                 <span v-else class="block h-9 pt-2 text-xs text-text-muted">{{ stagingItem?.unit ?? '-' }}</span>
             </div>
             <div ref="stagingQuantityEl" data-staging-field="quantity">
-                <Label class="mb-1">Quantity</Label>
+                <Label class="mb-1">{{ tr('Quantity') }}</Label>
                 <Input
                     v-model="stagingLine.quantity"
                     type="number"
@@ -185,7 +188,7 @@ defineExpose({ stage, focusItem, reset });
                 />
             </div>
             <div data-staging-field="rate">
-                <Label class="mb-1">Rate</Label>
+                <Label class="mb-1">{{ tr('Rate') }}</Label>
                 <Input
                     v-model="stagingLine.rate"
                     type="number"
@@ -197,7 +200,7 @@ defineExpose({ stage, focusItem, reset });
             </div>
             <div class="flex items-end gap-2">
                 <div data-staging-field="discount" class="flex-1">
-                    <Label class="mb-1">Discount</Label>
+                    <Label class="mb-1">{{ tr('Discount') }}</Label>
                     <Input
                         v-model="stagingLine.discount"
                         type="number"
@@ -211,8 +214,8 @@ defineExpose({ stage, focusItem, reset });
                             <button
                                 type="button"
                                 class="flex h-9 w-9 shrink-0 items-center justify-center text-[10px] font-bold text-text-muted hover:text-primary"
-                                title="Click to switch between % and Rs discount"
-                                aria-label="Discount type: switch between percent and rupees"
+                                :title="tr('Click to switch between % and Rs discount')"
+                                :aria-label="tr('Discount type: switch between percent and rupees')"
                                 @click="toggleStagingDiscountType"
                             >
                                 {{ stagingLine.discount_type === 'percentage' ? '%' : 'Rs' }}
@@ -221,7 +224,7 @@ defineExpose({ stage, focusItem, reset });
                     </Input>
                 </div>
                 <Button variant="primary" tone="purple" type="button" :disabled="!canAddStagingLine" @click="addStagingLine">
-                    <Plus class="h-3.5 w-3.5" /> Add item
+                    <Plus class="h-3.5 w-3.5" /> {{ tr('Add item') }}
                 </Button>
             </div>
         </div>
@@ -229,25 +232,25 @@ defineExpose({ stage, focusItem, reset });
         <Transition name="extras">
             <div v-if="showLineExtras" class="mt-3 grid grid-cols-2 gap-3 sm:[grid-template-columns:2.2fr_1fr_0.8fr_1fr_1.2fr]" :class="scrollable ? 'min-w-[44rem]' : undefined">
                 <div class="sm:col-start-3">
-                    <Label class="mb-1">Bonus</Label>
+                    <Label class="mb-1">{{ tr('Bonus') }}</Label>
                     <Input
                         v-model="stagingLine.bonus_quantity"
                         type="number"
                         min="0"
                         step="0.0001"
                         placeholder="0"
-                        title="Free units given with this line - moves stock, never billed"
+                        :title="tr('Free units given with this line - moves stock, never billed')"
                     />
                 </div>
                 <div class="sm:col-start-4">
-                    <Label class="mb-1">MRP</Label>
+                    <Label class="mb-1">{{ tr('MRP') }}</Label>
                     <Input
                         :model-value="stagingLine.mrp"
                         type="number"
                         min="0"
                         step="0.0001"
-                        placeholder="Incl. VAT"
-                        title="VAT-inclusive price: fills Rate with MRP / (1 + VAT%)"
+                        :placeholder="tr('Incl. VAT')"
+                        :title="tr('VAT-inclusive price: fills Rate with MRP / (1 + VAT%)')"
                         @update:model-value="applyStagingMrp"
                     />
                 </div>

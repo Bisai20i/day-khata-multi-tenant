@@ -89,10 +89,7 @@ class HandleInertiaRequests extends Middleware
                     // (JournalVoucher::post()); pages use this to hide their
                     // create buttons and AppLayout to show a setup banner.
                     'has_open_fiscal_year' => FiscalYear::hasOpen(),
-                    // IRD e-billing mode (CompanySetting::irdModeEnabled()):
-                    // pages swap Edit/Cancel for the credit-note path and hide
-                    // unlinked returns. The server still enforces every rule.
-                    'ird_mode' => CompanySetting::irdModeEnabled(),
+                    ...$this->companyFlags(),
                     // Null while Active; drives the grace / read-only banner.
                     // EnsureSubscriptionWritable is what refuses the writes.
                     // Signed-in users only, so the login page does not
@@ -123,6 +120,24 @@ class HandleInertiaRequests extends Middleware
                 // (audit P0-6).
                 'created' => fn (): ?array => $request->session()->get('created'),
             ],
+        ];
+    }
+
+    /**
+     * The company settings the frontend reads on every page. `ird_mode`: pages
+     * swap Edit/Cancel for the credit-note path and hide unlinked returns (the
+     * server still enforces every rule). `nepali_sales_bill`: the sales entry
+     * screens show their wording in Nepali; false until the column is migrated.
+     *
+     * @return array{ird_mode: bool, nepali_sales_bill: bool}
+     */
+    private function companyFlags(): array
+    {
+        $company = CompanySetting::current();
+
+        return [
+            'ird_mode' => (bool) $company->ird_mode_enabled,
+            'nepali_sales_bill' => (bool) $company->nepali_sales_bill_enabled,
         ];
     }
 

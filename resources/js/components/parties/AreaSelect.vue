@@ -6,6 +6,7 @@ import Select from '@/components/ui/Select.vue';
 import QuickAddModal from '@/components/ui/QuickAddModal.vue';
 import { findCreatedByName } from '@/lib/formModal.js';
 import { usePermissions } from '@/composables/usePermissions';
+import { fillLabel } from '@/lib/salesEntryLabels';
 
 /**
  * The optional Area field of a customer / supplier form. `modelValue` is the
@@ -17,6 +18,8 @@ import { usePermissions } from '@/composables/usePermissions';
  * choosing it clears the area.
  */
 const props = defineProps({
+    // Translator for the fixed wording; the sales entry screens pass theirs.
+    tr: { type: Function, default: fillLabel },
     modelValue: { type: [Number, null], default: null },
     areas: { type: Array, default: () => [] },
     id: { type: String, required: true },
@@ -35,7 +38,7 @@ const { can } = usePermissions();
 const BLANK = 'none';
 
 const options = computed(() => [
-    { value: BLANK, label: props.blankLabel },
+    { value: BLANK, label: props.tr(props.blankLabel) },
     ...props.areas.map((area) => ({ value: String(area.id), label: area.name })),
 ]);
 
@@ -59,7 +62,7 @@ async function onCreated(name) {
 </script>
 
 <template>
-    <FormField :label="label" :for="id" :error="error" :help="help">
+    <FormField :label="tr(label)" :for="id" :error="error" :help="help">
         <div class="flex items-center gap-2">
             <Select :id="id" v-model="selected" :options="options" class="min-w-0 flex-1" />
             <button
@@ -69,17 +72,17 @@ async function onCreated(name) {
                 @click="quickAddOpen = true"
             >
                 <Plus class="size-3.5" aria-hidden="true" />
-                New
+                {{ tr('New') }}
             </button>
         </div>
 
         <QuickAddModal
             v-if="canCreate"
             v-model:open="quickAddOpen"
-            title="New area"
-            description="A place you group customers and suppliers by, e.g. a city, district or sales route."
+            :title="tr('New area')"
+            :description="tr('A place you group customers and suppliers by, e.g. a city, district or sales route.')"
             url="/areas"
-            placeholder="e.g. Pokhara"
+            :placeholder="tr('e.g. Pokhara')"
             @created="onCreated"
         />
     </FormField>

@@ -26,6 +26,7 @@ import { todayInKathmandu } from '@/lib/format';
 import { normalizeRoundOff } from '@/lib/roundOff';
 import { useAddAnotherPreference } from '@/composables/useAddAnotherPreference';
 import { purchaseEditFormData } from '@/composables/usePurchaseEditPrefill';
+import { advanceFocusOnEnter } from '@/lib/formEnter';
 
 /**
  * Laid out exactly like Sales/Create.vue: supplier card, one "Add item" row
@@ -482,7 +483,7 @@ function submit(print = false) {
         {{ form.errors.store_id }}
     </p>
 
-    <form class="flex flex-1 flex-col gap-4" @submit.prevent="submit(false)">
+    <form class="flex flex-1 flex-col gap-4" @submit.prevent="submit(false)" @keydown.enter="advanceFocusOnEnter">
         <Card v-if="!isEditing && canPostCorrection && correctionFiscalYear" variant="panel" title="Fiscal year" class="!p-4">
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div>

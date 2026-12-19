@@ -37,6 +37,7 @@ use App\Support\Branches\BranchStockDisplay;
 use App\Support\Cbms\CbmsSendService;
 use App\Support\Money\Money;
 use App\Support\NepaliCalendar;
+use App\Support\Printing\NepaliSalesBill;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Barryvdh\DomPDF\PDF as DomPdf;
 use Brick\Math\BigDecimal;
@@ -989,11 +990,15 @@ class SaleController extends Controller
      * with their own numbers (C9). Recording one row per sheet, rather than
      * one row for the whole job, is what keeps the print-log report an
      * honest count of how many pieces of paper carry this invoice.
+     *
+     * With the Nepali sales bill enabled the same render is returned as an
+     * HTML page that opens the browser's print dialog, instead of a PDF.
      */
     public function print(Request $request, Sale $sale): HttpResponse
     {
         $company = CompanySetting::current();
         $copies = min(max($request->integer('copies', 1), 1), self::MAX_PRINT_COPIES);
+        $nepali = $company->nepali_sales_bill_enabled ? new NepaliSalesBill : null;
 
         // The first print is what locks a bill under IRD rules, so it must
         // never interleave with an edit: the row is re-read under the same
@@ -1004,7 +1009,7 @@ class SaleController extends Controller
         // The PDF itself is built inside the transaction too: if dompdf fails,
         // the print-log rows roll back, so a bill is never locked (and its
         // "Original" burned) without a printout having been produced.
-        $pdfBytes = DB::transaction(function () use ($request, $sale, $company, $copies): string {
+        $output = DB::transaction(function () use ($request, $sale, $company, $copies, $nepali): string {
             /** @var Sale $locked */
             $locked = Sale::query()->whereKey($sale->getKey())->lockForUpdate()->firstOrFail();
             $locked->load(['customer', 'agent', 'bankAccount', 'lines.item', 'lines.itemUnit', 'journalVoucher', 'fiscalYear']);
@@ -1020,6 +1025,7 @@ class SaleController extends Controller
                 'amountInWords' => AmountInWords::rupees(Money::of($locked->total)),
                 // Multi-branch only; null keeps a single-branch bill unchanged.
                 ...$this->printBranch($request, $locked),
+                ...($nepali?->viewData($company) ?? []),
             ];
 
             $rendered = [];
@@ -1034,10 +1040,16 @@ class SaleController extends Controller
                 )->render();
             }
 
-            return $this->salePdf($rendered, $company)->output();
+            return $nepali
+                ? $this->nepaliPage($nepali, $this->stitchedCopies($rendered), $company, autoPrint: true)
+                : $this->salePdf($rendered, $company)->output();
         });
 
-        return response($pdfBytes, 200, [
+        if ($nepali) {
+            return response($output, 200, ['Content-Type' => 'text/html; charset=UTF-8']);
+        }
+
+        return response($output, 200, [
             'Content-Type' => 'application/pdf',
             'Content-Disposition' => 'inline; filename="sale-'.$sale->id.'.pdf"',
         ]);
@@ -1183,6 +1195,7 @@ class SaleController extends Controller
         }
 
         $company = CompanySetting::current();
+        $nepali = $company->nepali_sales_bill_enabled ? new NepaliSalesBill : null;
 
         $html = view($this->saleView($company), [
             'sale' => $sale,
@@ -1195,7 +1208,13 @@ class SaleController extends Controller
             'fiscalYearName' => FiscalYear::query()->where('status', FiscalYearStatus::Open)->value('name'),
             'amountInWords' => AmountInWords::rupees(Money::of($sale->total)),
             'isEstimate' => true,
+            ...($nepali?->viewData($company) ?? []),
         ])->render();
+
+        // No auto-print: the preview modal shows the page and has its own Print button.
+        if ($nepali) {
+            return response($this->nepaliPage($nepali, $html, $company, autoPrint: false), 200, ['Content-Type' => 'text/html; charset=UTF-8']);
+        }
 
         return $this->salePdf([$html], $company)->stream('estimate.pdf');
     }
@@ -1212,6 +1231,11 @@ class SaleController extends Controller
     private function isThermal(CompanySetting $company): bool
     {
         return in_array($company->print_paper_size, ['58mm', '80mm'], true);
+    }
+
+    private function nepaliPage(NepaliSalesBill $nepali, string $html, CompanySetting $company, bool $autoPrint): string
+    {
+        return $nepali->page($html, $this->isThermal($company) ? $company->print_paper_size : null, $autoPrint);
     }
 
     /**

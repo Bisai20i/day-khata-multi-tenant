@@ -1,5 +1,6 @@
 import { nextTick, ref } from 'vue';
 import { findCreatedByName } from '@/lib/formModal';
+import { useSalesEntryLabels } from '@/composables/useSalesEntryLabels';
 
 /**
  * Quick "+ New customer" bridge. PosCustomerModal posts with `quick_add`, so
@@ -11,6 +12,7 @@ import { findCreatedByName } from '@/lib/formModal';
  * blocks usePosRefresh's background reload for the whole round trip.
  */
 export function usePosCustomerBridge({ props, form, toast }) {
+    const t = useSalesEntryLabels();
     const customerModalOpen = ref(false);
 
     function openCustomerModal() {
@@ -23,7 +25,7 @@ export function usePosCustomerBridge({ props, form, toast }) {
         const match = findCreatedByName(props.customers, name);
         if (match) form.customer_id = match.id;
         // POS has no flash watcher (CustomerController's flash goes unshown here).
-        toast({ message: 'Customer added.', variant: 'success' });
+        toast({ message: t('Customer added.'), variant: 'success' });
     }
 
     return { customerModalOpen, openCustomerModal, onCustomerCreated };

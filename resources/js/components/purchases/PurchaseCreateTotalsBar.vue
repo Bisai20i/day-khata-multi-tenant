@@ -47,7 +47,7 @@ const discountBreakdown = computed(() =>
 <template>
     <div class="sticky -bottom-4 z-10 -mx-4 -mb-4 mt-auto flex flex-col gap-3 border-t-[1.5px] border-border bg-white px-4 py-3 shadow-[0_-4px_16px_rgba(0,0,0,.08)] sm:-bottom-6 sm:-mx-6 sm:-mb-6 sm:px-6">
         <div v-if="totals" class="overflow-x-auto border-[1.5px] border-border">
-            <table class="w-full table-auto border-collapse text-sm">
+            <table class="w-full table-auto border-collapse whitespace-nowrap text-sm">
                 <thead>
                     <tr class="divide-x divide-border border-b-[1.5px] border-border bg-bg-subtle">
                         <th class="px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">Subtotal</th>

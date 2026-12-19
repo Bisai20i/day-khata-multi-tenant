@@ -18,6 +18,8 @@ import { useToast } from '@/composables/useToast';
 import { useConfirm } from '@/composables/useConfirm';
 import { usePermissions } from '@/composables/usePermissions';
 import ChartOfAccountsTabs from '@/components/accounting/ChartOfAccountsTabs.vue';
+import SimilarNameWarning from '@/components/accounting/SimilarNameWarning.vue';
+import { chartNameEntries } from '@/lib/similarNames';
 
 defineOptions({ layout: AppLayout });
 
@@ -30,7 +32,18 @@ const props = defineProps({
         type: Array,
         default: () => [],
     },
+    // Names only, for the similar-name warning.
+    subgroups: {
+        type: Array,
+        default: () => [],
+    },
+    accounts: {
+        type: Array,
+        default: () => [],
+    },
 });
+
+const nameEntries = computed(() => chartNameEntries(props));
 
 const page = usePage();
 const { can } = usePermissions();
@@ -190,6 +203,11 @@ const columns = [
                         <InfoTip text="Account group is the broadest level; subgroups and individual accounts go beneath it." />
                     </div>
                     <Input id="name" v-model="form.name" type="text" placeholder="e.g. Current Assets" required />
+                    <SimilarNameWarning
+                        :name="form.processing ? '' : form.name"
+                        :entries="nameEntries"
+                        :exclude="editing && { type: 'Group', id: editing.id }"
+                    />
                     <p v-if="form.errors.name" class="mt-1 text-sm text-danger">{{ form.errors.name }}</p>
                 </div>
             </form>

@@ -7,8 +7,11 @@ import DropdownMenuItem from '@/components/ui/DropdownMenuItem.vue';
 import RoundOffField from '@/components/ui/RoundOffField.vue';
 import { addMoney, formatMoney, sumMoney } from '@/lib/money';
 import { usePermissions } from '@/composables/usePermissions';
+import { fillLabel } from '@/lib/salesEntryLabels';
 
 const props = defineProps({
+    // Translator for the fixed wording; the sales entry screens pass theirs.
+    tr: { type: Function, default: fillLabel },
     totals: { type: Object, default: null },
     // Round Off: v-model, only rendered while the tenant has it switched on.
     roundOff: { type: [String, Number], default: '' },
@@ -85,23 +88,23 @@ function submitAndPrint(copies) {
              Total on a mixed bill. -->
         <!-- Round Off: an editable column of the totals table, right before
              the Total it adjusts. Only while the tenant enabled it. -->
-        <div v-if="totals" class="border-[1.5px] border-border">
-            <table class="w-full table-auto border-collapse text-sm">
+        <div v-if="totals" class="overflow-x-auto border-[1.5px] border-border">
+            <table class="w-full table-auto border-collapse whitespace-nowrap text-sm">
                 <thead>
                     <tr class="divide-x divide-border border-b-[1.5px] border-border bg-bg-subtle">
-                        <th class="px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">Subtotal</th>
-                        <th class="px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase" title="Line discounts plus the bill discount">Discount</th>
-                        <th class="px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase" title="Amount on which VAT is charged">Taxable amount</th>
-                        <th class="px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase" title="Amount with no VAT">Non-taxable amount</th>
-                        <th class="px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase" title="Value Added Tax">VAT {{ isPan ? '(0% PAN)' : '' }}</th>
+                        <th class="px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">{{ tr('Subtotal') }}</th>
+                        <th class="px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase" :title="tr('Line discounts plus the bill discount')">{{ tr('Discount') }}</th>
+                        <th class="px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase" :title="tr('Amount on which VAT is charged')">{{ tr('Taxable amount') }}</th>
+                        <th class="px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase" :title="tr('Amount with no VAT')">{{ tr('Non-taxable amount') }}</th>
+                        <th class="px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase" :title="tr('Value Added Tax')">{{ tr('VAT') }} {{ isPan ? '(0% PAN)' : '' }}</th>
                         <th
                             v-if="roundOffEnabled"
                             class="px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-text-muted uppercase"
-                            title="A small + or - amount that rounds the bill total. + adds to the bill, - reduces it."
+                            :title="tr('A small + or - amount that rounds the bill total. + adds to the bill, - reduces it.')"
                         >
-                            Round off
+                            {{ tr('Round off') }}
                         </th>
-                        <th class="bg-primary-tint px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-primary uppercase">{{ totalLabel }}</th>
+                        <th class="bg-primary-tint px-3 py-1.5 text-left text-[10px] font-bold tracking-[.8px] text-primary uppercase">{{ tr(totalLabel) }}</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -113,6 +116,7 @@ function submitAndPrint(copies) {
                         <td class="px-3 py-1.5 font-bold text-text-strong">{{ formatMoney(totals.vat_amount) }}</td>
                         <td v-if="roundOffEnabled" class="px-3 py-1 align-top">
                             <RoundOffField
+                                :tr="tr"
                                 id="sale_round_off"
                                 compact
                                 :model-value="roundOff"
@@ -130,8 +134,9 @@ function submitAndPrint(copies) {
         <!-- No totals (an unreadable or out-of-range Round Off blanks them): keep
              the box on screen so it can be corrected, never unmount it mid-typing. -->
         <div v-else-if="roundOffEnabled" class="flex items-center justify-end gap-2">
-            <label for="sale_round_off" class="text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">Round off</label>
+            <label for="sale_round_off" class="text-[10px] font-bold tracking-[.8px] text-text-muted uppercase">{{ tr('Round off') }}</label>
             <RoundOffField
+                :tr="tr"
                 id="sale_round_off"
                 compact
                 :model-value="roundOff"
@@ -143,7 +148,7 @@ function submitAndPrint(copies) {
         </div>
 
         <p v-if="totals && showPartialFields && !partialBalanced" class="text-xs font-semibold text-danger">
-            Cash + bank amounts must add up to exactly {{ formatMoney(totals.settlement_due) }}.
+            {{ tr('Cash + bank amounts must add up to exactly {amount}.', { amount: formatMoney(totals.settlement_due) }) }}
         </p>
 
         <div class="flex items-center justify-between gap-2">
@@ -154,14 +159,14 @@ function submitAndPrint(copies) {
             >
                 <ChevronUp v-if="showMoreOptions" class="h-3.5 w-3.5" />
                 <ChevronDown v-else class="h-3.5 w-3.5" />
-                {{ moreOptionsLabel }}
+                {{ tr(moreOptionsLabel) }}
             </button>
 
             <div class="flex items-center gap-2">
                 <label
                     v-if="showAddAnother"
                     class="mr-1 flex items-center gap-2 text-[13px] text-text-base"
-                    title="After saving, stay on this page with a blank form instead of going back to the list"
+                    :title="tr('After saving, stay on this page with a blank form instead of going back to the list')"
                 >
                     <input
                         type="checkbox"
@@ -169,19 +174,19 @@ function submitAndPrint(copies) {
                         class="size-4 border-[1.5px] border-border"
                         @change="emit('update:addAnother', $event.target.checked)"
                     />
-                    Add another
+                    {{ tr('Add another') }}
                 </label>
-                <Button variant="secondary" tone="purple" type="button" @click="$emit('cancel')">Cancel</Button>
+                <Button variant="secondary" tone="purple" type="button" @click="$emit('cancel')">{{ tr('Cancel') }}</Button>
                 <Button
                     v-if="showEstimate && can('sales.create')"
                     variant="secondary"
                     tone="purple"
                     type="button"
                     :disabled="!canEstimate"
-                    title="Preview and print an estimate of this bill - nothing is saved"
+                    :title="tr('Preview and print an estimate of this bill - nothing is saved')"
                     @click="$emit('estimate')"
                 >
-                    <FileText class="h-3.5 w-3.5" /> Estimate
+                    <FileText class="h-3.5 w-3.5" /> {{ tr('Estimate') }}
                 </Button>
                 <div v-if="showPrint && can('sales.print')" class="flex">
                     <Button
@@ -192,7 +197,7 @@ function submitAndPrint(copies) {
                         :disabled="!canSubmit"
                         @click="submitAndPrint(printCopies)"
                     >
-                        Save &amp; Print ({{ printCopies }} {{ printCopies === 1 ? 'copy' : 'copies' }})
+                        {{ tr('Save & Print') }} ({{ printCopies }} {{ tr(printCopies === 1 ? 'copy' : 'copies') }})
                     </Button>
                     <DropdownMenu align="end">
                         <template #trigger>
@@ -201,7 +206,7 @@ function submitAndPrint(copies) {
                             </Button>
                         </template>
                         <DropdownMenuItem v-for="n in PRINT_COPY_OPTIONS" :key="n" @select="submitAndPrint(n)">
-                            {{ n }} {{ n === 1 ? 'copy' : 'copies' }}
+                            {{ n }} {{ tr(n === 1 ? 'copy' : 'copies') }}
                         </DropdownMenuItem>
                     </DropdownMenu>
                 </div>

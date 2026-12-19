@@ -3,6 +3,7 @@ import { useForm } from '@inertiajs/vue3';
 import { todayInKathmandu } from '@/lib/format';
 import { addQuantity } from '@/lib/quantity';
 import { getRememberedInvoiceType } from '@/lib/invoiceTypePreference';
+import { useSalesEntryLabels } from '@/composables/useSalesEntryLabels';
 
 const CARTS_STORAGE_KEY = 'day-khata:pos-carts';
 
@@ -44,6 +45,7 @@ const CART_FORM_FIELDS = [
  * }} options
  */
 export function usePosCarts({ props, searchQuery, confirm, toast, closeMergeModal }) {
+    const t = useSalesEntryLabels();
     let nextCartId = 1;
 
     // Bumped on every loadCartIntoForm so usePosInvoiceType can tell a cart
@@ -179,7 +181,7 @@ export function usePosCarts({ props, searchQuery, confirm, toast, closeMergeModa
 
     function cartLabel(cart, index) {
         const customer = props.customers.find((c) => c.id === cartCustomerId(cart, index));
-        return customer ? customer.name : `Sale ${index + 1}`;
+        return customer ? customer.name : t('Sale {n}', { n: index + 1 });
     }
 
     function cartLines(cart, index) {
@@ -233,11 +235,16 @@ export function usePosCarts({ props, searchQuery, confirm, toast, closeMergeModa
 
         if (count > 0) {
             const ok = await confirm({
-                title: 'Cancel this held sale?',
-                message: `“${cartLabel(carts.value[index], index)}” has ${count} item${count === 1 ? '' : 's'}. Cancelling removes them and cannot be undone.`,
+                title: t('Cancel this held sale?'),
+                message: t(
+                    count === 1
+                        ? '“{cart}” has {count} item. Cancelling removes them and cannot be undone.'
+                        : '“{cart}” has {count} items. Cancelling removes them and cannot be undone.',
+                    { cart: cartLabel(carts.value[index], index), count },
+                ),
                 tone: 'danger',
-                confirmLabel: 'Cancel sale',
-                cancelLabel: 'Keep sale',
+                confirmLabel: t('Cancel sale'),
+                cancelLabel: t('Keep sale'),
             });
             if (!ok) return;
         }
@@ -279,7 +286,7 @@ export function usePosCarts({ props, searchQuery, confirm, toast, closeMergeModa
         }
 
         closeMergeModal();
-        toast({ message: `Merged “${source.name ?? 'cart'}” into the active cart.`, variant: 'success' });
+        toast({ message: t('Merged “{cart}” into the active cart.', { cart: source.name ?? t('cart') }), variant: 'success' });
     }
 
     // --- Draft-cart persistence (legacy's "Hold" + automatic local caching) ----
@@ -335,7 +342,7 @@ export function usePosCarts({ props, searchQuery, confirm, toast, closeMergeModa
 
     function holdCarts() {
         persistCartsNow();
-        toast({ message: 'Carts held - safe if you refresh or close this tab.', variant: 'success' });
+        toast({ message: t('Carts held - safe if you refresh or close this tab.'), variant: 'success' });
     }
 
     watch(() => [carts.value, form.lines, form.customer_id, form.round_off, form.invoice_type], () => schedulePersist(), { deep: true });

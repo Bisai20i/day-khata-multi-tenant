@@ -188,6 +188,7 @@ class TenantController extends Controller
             'contact_email' => ['nullable', 'string', 'email', 'max:255'],
             'admin_name' => ['required', 'string', 'max:255'],
             'admin_password' => ['required', 'string', 'min:8'],
+            'nepali_sales_bill_enabled' => ['boolean'],
             ...UpdateTenantModulesRequest::moduleRules(required: false),
         ]);
 
@@ -235,6 +236,9 @@ class TenantController extends Controller
                 'email' => self::DEFAULT_ADMIN_EMAIL,
                 'password' => Hash::make($validated['admin_password']),
                 'domain' => self::tenantDomain($validated['subdomain']),
+                // company_settings only exists once the tenant database is
+                // provisioned, so the choice travels with the admin payload.
+                'nepali_sales_bill_enabled' => $request->boolean('nepali_sales_bill_enabled'),
             ];
 
             $tenant->save();

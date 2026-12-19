@@ -14,6 +14,7 @@ import PageHeader from '@/components/ui/PageHeader.vue';
 import InfoTip from '@/components/ui/InfoTip.vue';
 import Label from '@/components/ui/Label.vue';
 import IrdModeCard from './IrdModeCard.vue';
+import NepaliSalesBillCard from './NepaliSalesBillCard.vue';
 import CbmsCard from './CbmsCard.vue';
 import { useToast } from '@/composables/useToast';
 
@@ -115,6 +116,7 @@ const form = useForm({
     default_vat_rate: props.settings.default_vat_rate ?? '13.00',
     allow_negative_stock: props.settings.allow_negative_stock ?? false,
     ird_mode_enabled: props.settings.ird_mode_enabled ?? false,
+    nepali_sales_bill_enabled: props.settings.nepali_sales_bill_enabled ?? false,
     cbms_enabled: cbmsState.value.enabled ?? false,
     cbms_username: cbmsState.value.username ?? '',
     cbms_password: '',
@@ -282,6 +284,7 @@ function submitLogo() {
             <template #invoice>
                 <div class="flex flex-col gap-4">
                     <IrdModeCard v-model="form.ird_mode_enabled" :error="form.errors.ird_mode_enabled" />
+                    <NepaliSalesBillCard v-model="form.nepali_sales_bill_enabled" :error="form.errors.nepali_sales_bill_enabled" />
                     <CbmsCard
                         v-model:enabled="form.cbms_enabled"
                         v-model:username="form.cbms_username"

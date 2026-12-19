@@ -13,11 +13,11 @@
     ];
 @endphp
 <td class="payment-block">
-    <strong>Payment Method :</strong>
+    <strong>{{ $tr('Payment Method :') }}</strong>
     <table class="payment-options" style="width: auto;">
         <tr>
             @foreach($ticks as $label => $on)
-                <td><span class="check-box">{{ $on ? '✓' : '' }}</span> {{ $label }}</td>
+                <td><span class="check-box">{{ $on ? '✓' : '' }}</span> {{ $tr($label) }}</td>
             @endforeach
         </tr>
     </table>

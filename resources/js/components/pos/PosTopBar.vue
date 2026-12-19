@@ -6,7 +6,9 @@ import Button from '@/components/ui/Button.vue';
 import Tooltip from '@/components/ui/Tooltip.vue';
 import NepaliDateInput from '@/components/ui/NepaliDateInput.vue';
 import { todayInKathmandu } from '@/lib/format';
+import { useSalesEntryLabels } from '@/composables/useSalesEntryLabels';
 
+const t = useSalesEntryLabels();
 // Bills cannot be dated in the future (Nepal calendar day).
 const maxDate = todayInKathmandu();
 
@@ -75,23 +77,23 @@ const invoiceTypeBadge = computed(
     <!-- Top bar: always-visible dashboard exit, FY, help, date, invoice type, hints -->
     <div class="pos-bar flex shrink-0 flex-col lg:flex-row">
       <div class="pos-bar-section pos-bar-section--products flex items-center gap-2.5 overflow-x-auto">
-        <Link href="/dashboard" aria-label="Back to dashboard" class="pos-bar-btn">
-            <ChevronLeft class="h-4 w-4" /> <span class="hidden sm:inline">Dashboard</span>
+        <Link href="/dashboard" :aria-label="t('Back to dashboard')" class="pos-bar-btn">
+            <ChevronLeft class="h-4 w-4" /> <span class="hidden sm:inline">{{ t('Dashboard') }}</span>
         </Link>
         <div class="pos-bar-divider" />
         <span
             class="pos-fy-badge"
-            :title="currentFiscalYear ? 'Current fiscal year' : 'No fiscal year is set up for this date - ask an admin to create one before selling.'"
+            :title="t(currentFiscalYear ? 'Current fiscal year' : 'No fiscal year is set up for this date - ask an admin to create one before selling.')"
         >
-            FY: {{ currentFiscalYear || 'Not set' }}
+            {{ t('FY') }}: {{ currentFiscalYear || t('Not set') }}
         </span>
         <div class="pos-bar-divider" />
         <button type="button" class="pos-bar-btn" @click="emit('open-shortcuts')">
-            <CircleHelp class="h-4 w-4" /> <span class="hidden sm:inline">Shortcuts</span> <kbd class="pos-bar-kbd">F1</kbd>
+            <CircleHelp class="h-4 w-4" /> <span class="hidden sm:inline">{{ t('Shortcuts') }}</span> <kbd class="pos-bar-kbd">F1</kbd>
         </button>
         <div class="pos-bar-divider" />
         <div class="pos-date-box">
-            <label>DATE</label>
+            <label>{{ t('DATE') }}</label>
             <NepaliDateInput :model-value="date" :max="maxDate" required class="pos-date-input" @update:model-value="(v) => emit('update:date', v)" />
         </div>
         <div class="pos-bar-divider" />
@@ -104,10 +106,10 @@ const invoiceTypeBadge = computed(
                         ? 'bg-primary text-white border-primary'
                         : 'bg-white text-text-muted border-border hover:text-text-base',
                 ]"
-                title="Full Tax Invoice (कर बिजक) - 13% VAT"
+                :title="t('Full Tax Invoice (कर बिजक) - 13% VAT')"
                 @click="emit('set-invoice-type', 'full')"
             >
-                TAX
+                {{ t('TAX') }}
             </button>
             <button
                 type="button"
@@ -117,22 +119,22 @@ const invoiceTypeBadge = computed(
                         ? 'bg-primary text-white border-primary'
                         : 'bg-white text-text-muted border-border hover:text-text-base',
                 ]"
-                title="Abbreviated Tax Invoice (संक्षिप्त कर बिजक) - max NPR 10,000"
+                :title="t('Abbreviated Tax Invoice (संक्षिप्त कर बिजक) - max NPR 10,000')"
                 @click="emit('set-invoice-type', 'abbreviated')"
             >
-                ABIT
+                {{ t('ABIT') }}
             </button>
         </div>
         <span
             v-else
             class="inline-flex items-center px-2 py-1 text-[11px] font-bold border border-border bg-surface-muted text-text-base select-none"
-            :title="invoiceTypeBadge.title"
+            :title="t(invoiceTypeBadge.title)"
         >
-            {{ invoiceTypeBadge.short }}
+            {{ t(invoiceTypeBadge.short) }}
         </span>
 
-        <Tooltip :label="isFullscreen ? 'Exit full screen' : 'Full screen'">
-            <button type="button" :aria-label="isFullscreen ? 'Exit full screen' : 'Full screen'" class="pos-bar-btn pos-bar-btn--icon" @click="emit('toggle-fullscreen')">
+        <Tooltip :label="t(isFullscreen ? 'Exit full screen' : 'Full screen')">
+            <button type="button" :aria-label="t(isFullscreen ? 'Exit full screen' : 'Full screen')" class="pos-bar-btn pos-bar-btn--icon" @click="emit('toggle-fullscreen')">
                 <Minimize2 v-if="isFullscreen" class="h-4 w-4" />
                 <Maximize2 v-else class="h-4 w-4" />
             </button>
@@ -159,8 +161,8 @@ const invoiceTypeBadge = computed(
                 v-if="carts.length > 1"
                 role="button"
                 tabindex="0"
-                :aria-label="`Cancel held sale ${cartLabel(cart, index)}`"
-                title="Cancel this held sale"
+                :aria-label="t('Cancel held sale {cart}', { cart: cartLabel(cart, index) })"
+                :title="t('Cancel this held sale')"
                 class="flex h-6 w-6 cursor-pointer items-center justify-center opacity-60 hover:opacity-100 focus-visible:outline-2 focus-visible:outline-primary"
                 @click.stop="emit('close-cart', index)"
                 @keydown.enter.stop.prevent="emit('close-cart', index)"
@@ -169,12 +171,12 @@ const invoiceTypeBadge = computed(
             </span>
         </button>
        </div>
-        <Tooltip label="Merge another cart into this one">
-            <Button variant="icon" tone="success" aria-label="Merge another cart into this one" class="mb-[5px] shrink-0" @click="emit('open-merge')">
+        <Tooltip :label="t('Merge another cart into this one')">
+            <Button variant="icon" tone="success" :aria-label="t('Merge another cart into this one')" class="mb-[5px] shrink-0" @click="emit('open-merge')">
                 <Merge class="h-4 w-4" />
             </Button>
         </Tooltip>
-        <Button variant="icon" aria-label="New sale (F9 holds the current one first)" class="mb-[5px] shrink-0" @click="emit('add-cart')">
+        <Button variant="icon" :aria-label="t('New sale (F9 holds the current one first)')" class="mb-[5px] shrink-0" @click="emit('add-cart')">
             <Plus class="h-4 w-4" />
         </Button>
       </div>

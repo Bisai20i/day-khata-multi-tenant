@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Tenant\Accounting;
 
 use App\Http\Controllers\Controller;
+use App\Models\Account;
 use App\Models\AccountGroup;
 use App\Models\AccountSubgroup;
 use App\Models\ActivityLog;
@@ -19,8 +20,9 @@ class AccountSubgroupController extends Controller
     public function index(): Response
     {
         return Inertia::render('Tenant/Accounting/AccountSubgroups/Index', [
-            'groups' => AccountGroup::query()->with('accountHead:id,name')->orderBy('name')->get(['id', 'account_head_id', 'name']),
+            'groups' => AccountGroup::query()->with('accountHead:id,name')->orderBy('name')->get(['id', 'account_head_id', 'name', 'name_np']),
             'subgroups' => AccountSubgroup::query()->with(['accountGroup.accountHead:id,name', 'accountGroup:id,account_head_id,name'])->orderBy('name')->get(),
+            'accounts' => Account::query()->get(['id', 'name', 'name_np']),
         ]);
     }
 

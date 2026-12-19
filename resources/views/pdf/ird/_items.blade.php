@@ -11,15 +11,15 @@
 <table class="items">
     <thead>
         <tr>
-            <th style="width: 6%;">S.N.</th>
-            <th style="width: 14%;">HS Code</th>
-            <th>{{ $descriptionLabel }}</th>
-            <th style="width: 11%;">Qty</th>
+            <th style="width: 6%;">{{ $tr('S.N.') }}</th>
+            <th style="width: 14%;">{{ $tr('HS Code') }}</th>
+            <th>{{ $tr($descriptionLabel) }}</th>
+            <th style="width: 11%;">{{ $tr('Qty') }}</th>
             @if($anyBonus)
-                <th style="width: 8%;">Free</th>
+                <th style="width: 8%;">{{ $tr('Free') }}</th>
             @endif
-            <th style="width: 13%;">Rate (Rs.)</th>
-            <th style="width: 15%;">Total (Rs.)</th>
+            <th style="width: 13%;">{{ $tr('Rate (Rs.)') }}</th>
+            <th style="width: 15%;">{{ $tr('Total (Rs.)') }}</th>
         </tr>
     </thead>
     <tbody>

@@ -10,6 +10,7 @@ import PageHeader from '@/components/ui/PageHeader.vue';
 import FormSection from '@/components/ui/FormSection.vue';
 import FormField from '@/components/ui/FormField.vue';
 import FormActions from '@/components/ui/FormActions.vue';
+import CheckboxField from '@/components/ui/CheckboxField.vue';
 import ModuleSelector from './ModuleSelector.vue';
 
 defineOptions({ layout: AppLayout });
@@ -30,6 +31,7 @@ const form = useForm({
     admin_password: '',
     // Always sent explicitly, so the server never falls back to its default.
     enabled_modules: [...props.defaultModules],
+    nepali_sales_bill_enabled: false,
 });
 
 const showPassword = ref(false);
@@ -146,6 +148,17 @@ function submit() {
 
             <FormSection title="Modules" description="Features this company may use. Its owner can only give staff access to ticked modules. You can change this later.">
                 <ModuleSelector v-model="form.enabled_modules" :catalog="moduleCatalog" id-prefix="create-module" :error="modulesError" />
+            </FormSection>
+
+            <FormSection title="Sales bill" description="Language preference for this company's sales bill. You can change this later in the tenant's settings.">
+                <CheckboxField
+                    id="nepali_sales_bill_enabled"
+                    v-model="form.nepali_sales_bill_enabled"
+                    label="Nepali sales bill"
+                    :hint-as-tooltip="false"
+                    hint="Prints this company's sales bills in Nepali (Devanagari) and shows Nepali labels on the sales entry screens."
+                />
+                <p v-if="form.errors.nepali_sales_bill_enabled" class="mt-1 text-sm text-danger">{{ form.errors.nepali_sales_bill_enabled }}</p>
             </FormSection>
 
             <FormActions class="mt-auto" status="The workspace is set up in the background; it shows as Provisioning until ready.">

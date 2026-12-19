@@ -12,9 +12,9 @@
     @include('pdf.ird._company')
 
     <div class="title-bar section">
-        <div class="title">{{ $isEstimate ? 'ESTIMATE' : 'ABBREVIATED TAX INVOICE' }}</div>
+        <div class="title">{{ $isEstimate ? $tr('ESTIMATE') : $tr('ABBREVIATED TAX INVOICE') }}</div>
         @if($sale->status === 'cancelled')
-            <div><span class="cancelled">Cancelled</span></div>
+            <div><span class="cancelled">{{ $tr('Cancelled') }}</span></div>
         @endif
     </div>
 
@@ -22,15 +22,15 @@
         <tr>
             <td class="half">
                 <table>
-                    <tr class="info-row"><td class="info-label">Invoice Number</td><td class="info-colon">:</td><td>{{ $documentNumber }}</td></tr>
-                    <tr class="info-row"><td class="info-label">Tax Rate</td><td class="info-colon">:</td><td>{{ Money::of($sale->vat_rate)->toString() }}%</td></tr>
+                    <tr class="info-row"><td class="info-label">{{ $tr('Invoice Number') }}</td><td class="info-colon">:</td><td>{{ $documentNumber }}</td></tr>
+                    <tr class="info-row"><td class="info-label">{{ $tr('Tax Rate') }}</td><td class="info-colon">:</td><td>{{ Money::of($sale->vat_rate)->toString() }}%</td></tr>
                 </table>
             </td>
             <td class="half">
                 <table>
-                    <tr class="info-row"><td class="info-label">Date</td><td class="info-colon">:</td><td>{{ $dateLabel }}</td></tr>
+                    <tr class="info-row"><td class="info-label">{{ $tr('Date') }}</td><td class="info-colon">:</td><td>{{ $dateLabel }}</td></tr>
                     @if($printFiscalYearName)
-                        <tr class="info-row"><td class="info-label">Fiscal Year</td><td class="info-colon">:</td><td>{{ $printFiscalYearName }}</td></tr>
+                        <tr class="info-row"><td class="info-label">{{ $tr('Fiscal Year') }}</td><td class="info-colon">:</td><td>{{ $printFiscalYearName }}</td></tr>
                     @endif
                 </table>
             </td>
@@ -40,7 +40,7 @@
     {{-- IRD-prescribed boxed PAN digits, one box per digit. --}}
     <table class="pan-section section">
         <tr>
-            <td class="pan-label">Taxpayer's PAN:</td>
+            <td class="pan-label">{!! $tr("Taxpayer's PAN:") !!}</td>
             <td>
                 <table class="pan-boxes">
                     <tr>
@@ -60,19 +60,19 @@
             @include('pdf.ird._payment')
             <td style="width: 50%; padding: 0; border-left: 1.5px solid #000;">
                 <table class="totals">
-                    <tr><td>Discount{{ ($discountPercent ?? null) !== null ? ' ('.Money::of($discountPercent)->toString().'%)' : '' }}</td><td>{{ $totalDiscount->format() }}</td></tr>
-                    <tr><td>Taxable Amount</td><td>{{ $taxable->format() }}</td></tr>
+                    <tr><td>{{ $tr('Discount') }}{{ ($discountPercent ?? null) !== null ? ' ('.Money::of($discountPercent)->toString().'%)' : '' }}</td><td>{{ $totalDiscount->format() }}</td></tr>
+                    <tr><td>{{ $tr('Taxable Amount') }}</td><td>{{ $taxable->format() }}</td></tr>
                     @if(! $roundOff->isZero())
-                        <tr><td>Round Off</td><td>{{ $roundOffLabel }}</td></tr>
+                        <tr><td>{{ $tr('Round Off') }}</td><td>{{ $roundOffLabel }}</td></tr>
                     @endif
-                    <tr class="net"><td>Grand Total</td><td>{{ $total->format() }}</td></tr>
+                    <tr class="net"><td>{{ $tr('Grand Total') }}</td><td>{{ $total->format() }}</td></tr>
                 </table>
             </td>
         </tr>
     </table>
 
     <div class="legal-note section">
-        <strong>Note:</strong> This invoice shall not be issued for the sale of goods or services where the taxable value exceeds NPR 10,000.
+        <strong>{{ $tr('Note:') }}</strong> {{ $tr('This invoice shall not be issued for the sale of goods or services where the taxable value exceeds NPR 10,000.') }}
     </div>
 
     @include('pdf.ird._words')

@@ -21,10 +21,10 @@
         $stampDate = $sale->cancelled_at?->format('Y-m-d');
     @endphp
     <div style="position: fixed; top: {{ $compact ? '90px' : '38%' }}; left: {{ $compact ? '2%' : '8%' }}; width: {{ $compact ? '96%' : '84%' }}; text-align: center; transform: rotate(-30deg); transform-origin: 50% 50%; color: #a30000; opacity: 0.3; font-family: Arial, Helvetica, sans-serif; font-weight: bold; z-index: 1000;">
-        <div style="font-size: {{ $compact ? '30px' : '88px' }}; letter-spacing: {{ $compact ? '2px' : '6px' }}; border: {{ $compact ? '2px' : '4px' }} solid #a30000; padding: {{ $compact ? '2px 0' : '6px 0' }};">CANCELLED</div>
+        <div style="font-size: {{ $compact ? '30px' : '88px' }}; letter-spacing: {{ $compact ? '2px' : '6px' }}; border: {{ $compact ? '2px' : '4px' }} solid #a30000; padding: {{ $compact ? '2px 0' : '6px 0' }};">{{ isset($tr) ? $tr('CANCELLED') : 'CANCELLED' }}</div>
         @if($stampDate || $stampReason !== '')
             <div style="font-size: {{ $compact ? '8px' : '15px' }}; margin-top: 6px; letter-spacing: 0;">
-                @if($stampDate)Cancelled on {{ $stampDate }}@endif
+                @if($stampDate){{ isset($tr) ? $tr('Cancelled on') : 'Cancelled on' }} {{ $stampDate }}@endif
                 @if($stampReason !== '') &mdash; {{ $stampReason }}@endif
             </div>
         @endif

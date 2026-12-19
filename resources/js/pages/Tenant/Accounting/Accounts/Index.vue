@@ -22,6 +22,8 @@ import { usePermissions } from '@/composables/usePermissions';
 import { formatMoney } from '@/lib/money';
 import { formatBsDate } from '@/lib/format';
 import ChartOfAccountsTabs from '@/components/accounting/ChartOfAccountsTabs.vue';
+import SimilarNameWarning from '@/components/accounting/SimilarNameWarning.vue';
+import { chartNameEntries } from '@/lib/similarNames';
 
 defineOptions({ layout: AppLayout });
 
@@ -63,6 +65,10 @@ onMounted(() => {
         toast({ message: page.props.flash.status, variant: 'success' });
     }
 });
+
+const nameEntries = computed(() =>
+    chartNameEntries({ groups: props.accountGroups, subgroups: props.accountSubgroups, accounts: props.parentAccounts }),
+);
 
 const groupOptions = computed(() =>
     props.accountGroups.map((group) => ({
@@ -520,6 +526,11 @@ const columns = [
                 <div>
                     <Label for="name" class="mb-1">Name <span class="text-danger">*</span></Label>
                     <Input id="name" v-model="form.name" type="text" placeholder="e.g. Cash in Hand" required />
+                    <SimilarNameWarning
+                        :name="form.processing ? '' : form.name"
+                        :entries="nameEntries"
+                        :exclude="editing && { type: 'Ledger', id: editing.id }"
+                    />
                     <p v-if="form.errors.name" class="mt-1 text-sm text-danger">{{ form.errors.name }}</p>
                 </div>
 
@@ -529,6 +540,11 @@ const columns = [
                         <InfoTip text="Optional. Shown on financial statements when the Nepali display is turned on." />
                     </div>
                     <Input id="name_np" v-model="form.name_np" type="text" placeholder="e.g. हातमा नगद" />
+                    <SimilarNameWarning
+                        :name="form.processing ? '' : form.name_np"
+                        :entries="nameEntries"
+                        :exclude="editing && { type: 'Ledger', id: editing.id }"
+                    />
                     <p v-if="form.errors.name_np" class="mt-1 text-sm text-danger">{{ form.errors.name_np }}</p>
                 </div>
 

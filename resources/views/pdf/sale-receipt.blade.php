@@ -1,8 +1,12 @@
 <!DOCTYPE html>
 <html>
 <head>
+@php
+    // English unless SaleController passes the Nepali translator.
+    $tr ??= fn (string $label): string => $label;
+@endphp
 <meta charset="utf-8">
-<title>{{ ($isEstimate ?? false) ? 'Estimate' : 'Receipt '.$documentNumber }}</title>
+<title>{{ ($isEstimate ?? false) ? $tr('Estimate') : 'Receipt '.$documentNumber }}</title>
 <style>
     {{--
         Lightweight narrow single-column thermal layout - deliberately does
@@ -163,46 +167,46 @@
             <div class="meta">{{ $branchPrintDetails['address'] }}</div>
         @endif
         @if($branchPrintDetails['phone'])
-            <div class="meta">Phone: {{ $branchPrintDetails['phone'] }}</div>
+            <div class="meta">{{ $tr('Phone') }}: {{ $branchPrintDetails['phone'] }}</div>
         @endif
         @if($branchPrintDetails['pan'])
-            <div class="meta">PAN/VAT: {{ $branchPrintDetails['pan'] }}</div>
+            <div class="meta">{{ $tr('PAN/VAT') }}: {{ $branchPrintDetails['pan'] }}</div>
         @endif
         {{-- A thermal roll is still a legal document: a full tax invoice has
              to say so on its face, not just be titled "Receipt". --}}
         <div class="doc-title">
-            {{ $isEstimate ? 'Estimate' : ($isAbbreviated ? 'Abbreviated Tax Invoice' : ($isPan ? 'PAN Invoice' : 'Tax Invoice')) }}
+            {{ $tr($isEstimate ? 'Estimate' : ($isAbbreviated ? 'Abbreviated Tax Invoice' : ($isPan ? 'PAN Invoice' : 'Tax Invoice'))) }}
         </div>
         <div class="copy-stamp">
-            {{ $isEstimate ? 'Not a Tax Invoice' : ($printCopyNumber > 1 ? 'Copy of Original - '.($printCopyNumber - 1) : 'Original') }}
+            {{ $isEstimate ? $tr('Not a Tax Invoice') : ($printCopyNumber > 1 ? $tr('Copy of Original').' - '.($printCopyNumber - 1) : $tr('Original')) }}
         </div>
     </div>
 
     <div class="divider"></div>
 
     <div class="meta">
-        <div>No: {{ $documentNumber }}</div>
+        <div>{{ $tr('No') }}: {{ $documentNumber }}</div>
         @if($printDateBs !== '')
-            <div>Date (BS): {{ $printDateBs }} (AD {{ $dateAd ?? $documentDate }})</div>
+            <div>{{ $tr('Date (BS)') }}: {{ $printDateBs }} ({{ $tr('AD') }} {{ $dateAd ?? $documentDate }})</div>
         @else
-            <div>Date (AD): {{ $dateAd ?? $documentDate }}</div>
+            <div>{{ $tr('Date (AD)') }}: {{ $dateAd ?? $documentDate }}</div>
         @endif
         @if(! empty($fiscalYearName))
-            <div>Fiscal Year: {{ $fiscalYearName }}</div>
+            <div>{{ $tr('Fiscal Year') }}: {{ $fiscalYearName }}</div>
         @endif
         {{-- Multi-branch companies only (plan 12, BR12); null otherwise. --}}
         @if(! empty($branchName))
-            <div>{{ $branchLabel ?? 'Branch' }}: {{ $branchName }}</div>
+            <div>{{ $tr($branchLabel ?? 'Branch') }}: {{ $branchName }}</div>
         @endif
         @unless($isAbbreviated)
-            <div>Customer: {{ $buyerName }}</div>
+            <div>{{ $tr('Customer') }}: {{ $buyerName }}</div>
             @if($buyerPan)
-                <div>Buyer PAN: {{ $buyerPan }}</div>
+                <div>{{ $tr('Buyer PAN') }}: {{ $buyerPan }}</div>
             @endif
         @endunless
-        <div>Payment: {{ ucfirst($sale->payment_mode) }}</div>
+        <div>{{ $tr('Payment') }}: {{ $tr(ucfirst($sale->payment_mode)) }}</div>
         @if($sale->status === 'cancelled')
-            <div class="status-badge">Cancelled</div>
+            <div class="status-badge">{{ $tr('Cancelled') }}</div>
         @endif
     </div>
 
@@ -211,10 +215,10 @@
     <table class="items-table">
         <thead>
             <tr>
-                <th>Item</th>
-                <th class="text-right">Qty</th>
-                <th class="text-right">Rate</th>
-                <th class="text-right">Amt</th>
+                <th>{{ $tr('Item') }}</th>
+                <th class="text-right">{{ $tr('Qty') }}</th>
+                <th class="text-right">{{ $tr('Rate') }}</th>
+                <th class="text-right">{{ $tr('Amt') }}</th>
             </tr>
         </thead>
         <tbody>
@@ -233,12 +237,12 @@
 
     <table class="totals-table">
         <tr>
-            <td>Subtotal</td>
+            <td>{{ $tr('Subtotal') }}</td>
             <td class="text-right">{{ $subtotal->format() }}</td>
         </tr>
         @if($totalDiscount->isPositive())
             <tr>
-                <td>Discount</td>
+                <td>{{ $tr('Discount') }}</td>
                 <td class="text-right">-{{ $totalDiscount->format() }}</td>
             </tr>
         @endif
@@ -247,48 +251,48 @@
              tax invoice. --}}
         @if($isFullTaxInvoice)
             <tr>
-                <td>Taxable</td>
+                <td>{{ $tr('Taxable') }}</td>
                 <td class="text-right">{{ $taxable->format() }}</td>
             </tr>
             @if($nontaxable->isPositive())
                 <tr>
-                    <td>Non-taxable</td>
+                    <td>{{ $tr('Non-taxable') }}</td>
                     <td class="text-right">{{ $nontaxable->format() }}</td>
                 </tr>
             @endif
             <tr>
-                <td>VAT ({{ Money::of($sale->vat_rate)->toString() }}%)</td>
+                <td>{{ $tr('VAT') }} ({{ Money::of($sale->vat_rate)->toString() }}%)</td>
                 <td class="text-right">{{ $vat->format() }}</td>
             </tr>
         @endif
         @php($roundOff = Money::of($sale->round_off ?? '0'))
         @if(! $roundOff->isZero())
             <tr>
-                <td>Round Off</td>
+                <td>{{ $tr('Round Off') }}</td>
                 <td class="text-right">{{ ($roundOff->isPositive() ? '+' : '').$roundOff->format() }}</td>
             </tr>
         @endif
         <tr class="grand-total">
-            <td>Total</td>
+            <td>{{ $tr('Total') }}</td>
             <td class="text-right">{{ $total->format() }}</td>
         </tr>
         @if($tds->isPositive())
             <tr>
-                <td>TDS Withheld</td>
+                <td>{{ $tr('TDS Withheld') }}</td>
                 <td class="text-right">-{{ $tds->format() }}</td>
             </tr>
             <tr class="grand-total">
-                <td>Net Receivable</td>
+                <td>{{ $tr('Net Receivable') }}</td>
                 <td class="text-right">{{ $settlementDue->format() }}</td>
             </tr>
         @endif
         <tr>
-            <td>Paid</td>
+            <td>{{ $tr('Paid') }}</td>
             <td class="text-right">{{ $paidAmount->format() }}</td>
         </tr>
         @if($dueAmount->isPositive())
             <tr>
-                <td>Due</td>
+                <td>{{ $tr('Due') }}</td>
                 <td class="text-right">{{ $dueAmount->format() }}</td>
             </tr>
         @endif

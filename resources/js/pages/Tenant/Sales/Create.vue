@@ -33,6 +33,8 @@ import Label from '@/components/ui/Label.vue';
 import { useDocumentBranchStore } from '@/composables/useDocumentBranchStore';
 import { useAddAnotherPreference } from '@/composables/useAddAnotherPreference';
 import { saleEditFormData, customersForEditedSale, missingEditedItemIds } from '@/composables/useSaleEditPrefill';
+import { advanceFocusOnEnter } from '@/lib/formEnter';
+import { useSalesEntryLabels, useNepaliEntryTypography } from '@/composables/useSalesEntryLabels';
 
 /**
  * Every rupee shown on this form comes from calculateDocument(), the exact
@@ -88,6 +90,8 @@ const emit = defineEmits(['cancel', 'posted']);
 const { confirm } = useConfirm();
 const page = usePage();
 const { can } = usePermissions();
+const t = useSalesEntryLabels();
+useNepaliEntryTypography();
 
 // An issued bill keeps its invoice type and branch; both stay read-only here.
 const isEditing = props.editing !== null;
@@ -105,13 +109,15 @@ async function requestCancel() {
     const hasEntries = form.isDirty || (!isEditing && form.lines.length > 0);
     if (hasEntries) {
         const discard = await confirm({
-            title: isEditing ? 'Discard your changes?' : 'Discard this sale?',
-            message: isEditing
-                ? 'The changes you made to this sale have not been saved and will be lost.'
-                : 'The items and details you entered have not been saved and will be lost.',
+            title: t(isEditing ? 'Discard your changes?' : 'Discard this sale?'),
+            message: t(
+                isEditing
+                    ? 'The changes you made to this sale have not been saved and will be lost.'
+                    : 'The items and details you entered have not been saved and will be lost.',
+            ),
             tone: 'danger',
-            confirmLabel: isEditing ? 'Discard changes' : 'Discard sale',
-            cancelLabel: 'Keep editing',
+            confirmLabel: t(isEditing ? 'Discard changes' : 'Discard sale'),
+            cancelLabel: t('Keep editing'),
         });
         if (!discard) return;
     }
@@ -254,28 +260,28 @@ const invoiceTypeDetails = computed(() => {
     switch (invoiceType.value) {
         case 'pan':
             return {
-                label: 'PAN Invoice',
+                label: t('PAN Invoice'),
                 badgeVariant: 'neutral',
-                description: 'Non-VAT PAN invoice (0.00% Tax)',
+                description: t('Non-VAT PAN invoice (0.00% Tax)'),
             };
         case 'abbreviated':
             return {
-                label: 'ABIT Bill',
+                label: t('ABIT Bill'),
                 badgeVariant: 'warning',
-                description: 'IRD Abbreviated Bill (Max NPR 10,000.00 ceiling)',
+                description: t('IRD Abbreviated Bill (Max NPR 10,000.00 ceiling)'),
             };
         case 'full':
         default:
             return {
-                label: `VAT Invoice (${props.invoiceSettings?.default_vat_rate ?? '13'}%)`,
+                label: t('VAT Invoice ({rate}%)', { rate: props.invoiceSettings?.default_vat_rate ?? '13' }),
                 badgeVariant: 'info',
-                description: `Standard VAT invoice (${props.invoiceSettings?.default_vat_rate ?? '13'}% Tax)`,
+                description: t('Standard VAT invoice ({rate}% Tax)', { rate: props.invoiceSettings?.default_vat_rate ?? '13' }),
             };
     }
 });
 
 const projectOptions = computed(() => [
-    { value: null, label: 'No project' },
+    { value: null, label: t('No project') },
     ...props.projects.map((project) => ({ value: project.id, label: project.code ? `${project.code} - ${project.name}` : project.name })),
 ]);
 
@@ -341,7 +347,7 @@ const {
 
 // Estimate: the bill this form would post, previewed without saving. Sent
 // to the sales-gated twin of the POS route, since this page needs no pos.view.
-const { estimateOpen, estimateUrl, estimateLoading, openEstimate, closeEstimate } = useSaleEstimate({
+const { estimateOpen, estimateUrl, estimateHtml, estimateLoading, openEstimate, closeEstimate } = useSaleEstimate({
     form,
     totals,
     previewError,
@@ -439,17 +445,22 @@ function submit(print = false, copies = 1) {
     <div class="mb-4 flex items-center justify-between">
         <div>
             <h3 class="text-base font-bold text-text-strong">
-                {{ isCorrecting ? `Correct invoice ${editing.invoice_number}` : isEditing ? `Edit sale ${editing.invoice_number}` : 'New sale' }}
+                {{
+                    isCorrecting
+                        ? t('Correct invoice {number}', { number: editing.invoice_number })
+                        : isEditing
+                          ? t('Edit sale {number}', { number: editing.invoice_number })
+                          : t('New sale')
+                }}
             </h3>
             <p v-if="isCorrecting" class="text-xs text-text-muted">
-                This invoice has been printed and issued. It cannot be edited. Saving will cancel it with a credit note and issue a new
-                replacement invoice under a new number, dated today.
+                {{ t('This invoice has been printed and issued. It cannot be edited. Saving will cancel it with a credit note and issue a new replacement invoice under a new number, dated today.') }}
             </p>
             <p v-else class="text-xs text-text-muted">
                 <template v-if="isEditing">
-                    Saving reverses the posted entries and reposts them under the same invoice number. The invoice type and branch cannot be changed.
+                    {{ t('Saving reverses the posted entries and reposts them under the same invoice number. The invoice type and branch cannot be changed.') }}
                 </template>
-                <template v-else>Fields marked * are required. Totals update as you add items.</template>
+                <template v-else>{{ t('Fields marked * are required. Totals update as you add items.') }}</template>
             </p>
         </div>
         <div class="flex items-center gap-3">
@@ -457,7 +468,7 @@ function submit(print = false, copies = 1) {
                 v-if="canToggleInvoiceType"
                 class="inline-flex items-center border-[1.5px] border-border bg-bg-subtle p-0.5 text-xs"
                 role="group"
-                aria-label="Invoice type"
+                :aria-label="t('Invoice type')"
             >
                 <button
                     type="button"
@@ -469,7 +480,7 @@ function submit(print = false, copies = 1) {
                     ]"
                     @click="chooseInvoiceType('full')"
                 >
-                    Full Tax
+                    {{ t('Full Tax') }}
                 </button>
                 <button
                     type="button"
@@ -481,27 +492,27 @@ function submit(print = false, copies = 1) {
                     ]"
                     @click="chooseInvoiceType('abbreviated')"
                 >
-                    ABIT
+                    {{ t('ABIT') }}
                 </button>
             </div>
             <Badge
                 v-else
                 pill
                 :variant="invoiceTypeDetails.badgeVariant"
-                :title="isEditing ? 'An issued bill keeps its invoice type.' : invoiceTypeDetails.description"
+                :title="isEditing ? t('An issued bill keeps its invoice type.') : invoiceTypeDetails.description"
             >
                 {{ invoiceTypeDetails.label }}
             </Badge>
-            <Badge v-if="isEditing && editedBranchName" pill variant="neutral" title="An issued bill keeps its branch.">
-                Branch: {{ editedBranchName }}
+            <Badge v-if="isEditing && editedBranchName" pill variant="neutral" :title="t('An issued bill keeps its branch.')">
+                {{ t('Branch') }}: {{ editedBranchName }}
             </Badge>
-            <Button variant="secondary" tone="purple" type="button" @click="requestCancel">Cancel</Button>
+            <Button variant="secondary" tone="purple" type="button" @click="requestCancel">{{ t('Cancel') }}</Button>
         </div>
     </div>
 
     <p v-if="missingItemCount > 0" class="mb-4 border-[1.5px] border-warning-text bg-warning-bg px-3 py-2 text-sm text-warning-text" role="alert">
-        {{ missingItemCount }} {{ missingItemCount === 1 ? 'line uses an item' : 'lines use items' }} that no longer exist.
-        Its figures cannot be previewed here; remove the line or the save may be refused.
+        {{ missingItemCount }} {{ t(missingItemCount === 1 ? 'line uses an item' : 'lines use items') }} {{ t('that no longer exist.') }}
+        {{ t('Its figures cannot be previewed here; remove the line or the save may be refused.') }}
     </p>
     <p v-if="form.errors.lines || form.errors.edit_count" class="mb-4 border-[1.5px] border-danger bg-danger-bg px-3 py-2 text-sm text-danger">
         {{ form.errors.lines || form.errors.edit_count }}
@@ -518,9 +529,9 @@ function submit(print = false, copies = 1) {
         {{ form.errors.store_id }}
     </p>
 
-    <form class="flex flex-1 flex-col gap-4" @submit.prevent="submit(false)">
+    <form class="flex flex-1 flex-col gap-4" @submit.prevent="submit(false)" @keydown.enter="advanceFocusOnEnter">
         <div v-if="isAbitOverCeiling" class="border-[1.5px] border-danger bg-danger-bg px-4 py-3 text-sm text-danger">
-            <strong>ABIT Bill Exceeds Statutory Limit:</strong> Abbreviated tax invoices cannot exceed NPR 10,000.00 under IRD Rule 18. Current total is NPR {{ totals?.total }}. Please reduce quantities before posting.
+            <strong>{{ t('ABIT Bill Exceeds Statutory Limit:') }}</strong> {{ t('Abbreviated tax invoices cannot exceed NPR 10,000.00 under IRD Rule 18. Current total is NPR {total}. Please reduce quantities before posting.', { total: totals?.total ?? '' }) }}
         </div>
 
         <SaleCreateCustomerCard :form="form" :customers="customerChoices" :date-locked="isCorrecting" @add-customer="openCustomerModal" />
@@ -532,15 +543,16 @@ function submit(print = false, copies = 1) {
         <Card variant="panel" class="!p-4">
             <template #title>
                 <div class="flex items-center justify-between">
-                    <span>Items</span>
+                    <span>{{ t('Items') }}</span>
                     <button type="button" class="text-xs font-semibold tracking-normal text-primary normal-case" @click="showLineExtras = !showLineExtras">
-                        {{ showLineExtras ? 'Hide' : 'Show' }} bonus &amp; MRP columns
+                        {{ t(showLineExtras ? 'Hide bonus & MRP columns' : 'Show bonus & MRP columns') }}
                     </button>
                 </div>
             </template>
 
             <SaleCreateStagingRow
                 ref="stagingRow"
+                :tr="t"
                 :item-options="itemOptions"
                 :items-by-id="itemsById"
                 :show-line-extras="showLineExtras"
@@ -552,6 +564,7 @@ function submit(print = false, copies = 1) {
             />
 
             <SaleCreateLinesTable
+                :tr="t"
                 :lines="form.lines"
                 :errors="form.errors"
                 :item-options="itemOptions"
@@ -580,12 +593,12 @@ function submit(print = false, copies = 1) {
 
         <div v-if="projects.length > 0" class="grid grid-cols-1 gap-4 md:grid-cols-3">
             <div>
-                <Label for="sale-project" class="mb-1">Project</Label>
+                <Label for="sale-project" class="mb-1">{{ t('Project') }}</Label>
                 <Combobox
                     id="sale-project"
                     :model-value="form.project_id"
                     :options="projectOptions"
-                    placeholder="No project"
+                    :placeholder="t('No project')"
                     @update:model-value="(v) => (form.project_id = v)"
                 />
                 <p v-if="form.errors.project_id" class="mt-1 text-sm text-danger">{{ form.errors.project_id }}</p>
@@ -609,16 +622,19 @@ function submit(print = false, copies = 1) {
         </Transition>
 
         <SaleCreateTotalsBar
+            :tr="t"
             v-model:show-more-options="showMoreOptions"
             v-model:round-off="form.round_off"
             v-model:add-another="addAnother"
             :show-add-another="!isEditing"
-            :submit-label="isCorrecting ? 'Issue credit note & replacement' : isEditing ? 'Update sale' : 'Save & post sale'"
-            :processing-label="isCorrecting ? 'Issuing...' : isEditing ? 'Saving...' : 'Posting...'"
+            :submit-label="t(isCorrecting ? 'Issue credit note & replacement' : isEditing ? 'Update sale' : 'Save & post sale')"
+            :processing-label="t(isCorrecting ? 'Issuing...' : isEditing ? 'Saving...' : 'Posting...')"
             :cannot-submit-hint="
-                isCorrecting
-                    ? 'Enter a reason of at least 10 characters, choose a customer and add at least one item to save.'
-                    : 'Choose a customer and date and add at least one item to save.'
+                t(
+                    isCorrecting
+                        ? 'Enter a reason of at least 10 characters, choose a customer and add at least one item to save.'
+                        : 'Choose a customer and date and add at least one item to save.',
+                )
             "
             :totals="totals"
             :round-off-enabled="roundOffEnabled"
@@ -653,7 +669,7 @@ function submit(print = false, copies = 1) {
         @submit="submitItem"
     />
 
-    <PosEstimateModal :open="estimateOpen" :url="estimateUrl" :loading="estimateLoading" @close="closeEstimate" />
+    <PosEstimateModal :open="estimateOpen" :url="estimateUrl" :html="estimateHtml" :loading="estimateLoading" @close="closeEstimate" />
     </div>
 </template>
 

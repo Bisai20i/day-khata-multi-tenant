@@ -3,7 +3,9 @@ import { computed } from 'vue';
 import Button from '@/components/ui/Button.vue';
 import Modal from '@/components/ui/Modal.vue';
 import { compareMoney, formatMoney, formatQuantity, isZeroMoney, subtractMoney } from '@/lib/money';
+import { useSalesEntryLabels } from '@/composables/useSalesEntryLabels';
 
+const t = useSalesEntryLabels();
 /** Receipt confirmation (frontend-only - no backend receipt endpoint). */
 const props = defineProps({
     open: { type: Boolean, default: false },
@@ -31,7 +33,7 @@ const receiptRoundOff = computed(() => {
 </script>
 
 <template>
-    <Modal :open="open" title="Sale complete" size="compact" @update:open="(v) => (v ? null : emit('close'))">
+    <Modal :open="open" :title="t('Sale complete')" size="compact" @update:open="(v) => (v ? null : emit('close'))">
         <!-- Every figure below is the stored sale the server returned
              (C8: posted documents always render stored server values), not
              a client-side snapshot of what the cart looked like. The only
@@ -43,7 +45,7 @@ const receiptRoundOff = computed(() => {
                 <span>{{ receipt.invoice_number }}</span>
             </div>
             <div class="flex justify-between text-text-muted">
-                <span>{{ receipt.date_bs }} (BS)</span>
+                <span>{{ receipt.date_bs }} ({{ t('BS') }})</span>
                 <span>{{ receipt.date }}</span>
             </div>
             <div class="border-t border-border pt-2">
@@ -54,33 +56,33 @@ const receiptRoundOff = computed(() => {
             </div>
             <div class="border-t border-border pt-2">
                 <div v-if="receiptRoundOff" class="flex justify-between text-text-muted">
-                    <span>Round off</span>
+                    <span>{{ t('Round off') }}</span>
                     <span>{{ receiptRoundOff }}</span>
                 </div>
                 <div class="flex justify-between text-base font-bold text-text-strong">
-                    <span>Total</span>
+                    <span>{{ t('Total') }}</span>
                     <span>{{ formatMoney(receipt.total) }}</span>
                 </div>
                 <div class="mt-1 flex justify-between text-text-muted">
-                    <span>Cash settled</span>
+                    <span>{{ t('Cash settled') }}</span>
                     <span>{{ formatMoney(receipt.cash_settled) }}</span>
                 </div>
                 <div class="flex justify-between text-text-muted">
-                    <span>Bank settled</span>
+                    <span>{{ t('Bank settled') }}</span>
                     <span>{{ formatMoney(receipt.bank_settled) }}</span>
                 </div>
                 <div class="flex justify-between font-semibold text-warning-text">
-                    <span>Outstanding</span>
+                    <span>{{ t('Outstanding') }}</span>
                     <span>{{ formatMoney(receipt.outstanding) }}</span>
                 </div>
                 <div class="flex justify-between font-semibold text-success">
-                    <span>Change</span>
+                    <span>{{ t('Change') }}</span>
                     <span>{{ formatMoney(receiptChange) }}</span>
                 </div>
             </div>
         </div>
         <template #footer>
-            <Button variant="primary" tone="purple" type="button" @click="emit('close')">New sale</Button>
+            <Button variant="primary" tone="purple" type="button" @click="emit('close')">{{ t('New sale') }}</Button>
         </template>
     </Modal>
 </template>

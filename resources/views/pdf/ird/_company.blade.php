@@ -3,9 +3,10 @@
      $branchPrintDetails (plan 12, BR21) is the company's address, email and PAN,
      or the document's branch's own where it has them; the IRD format prints no phone. --}}
 @php
-    $logoPath = $company->logo_path
+    // $logoSrc: the browser-printed (Nepali) bill inlines the logo.
+    $logoPath = $logoSrc ?? ($company->logo_path
         ? \Illuminate\Support\Facades\Storage::disk('public')->path($company->logo_path)
-        : null;
+        : null);
     $printCopyNumber = max(1, (int) ($copyNumber ?? 1));
 @endphp
 <table class="header section">
@@ -22,9 +23,9 @@
                  passes a null branchName otherwise (and the estimate none),
                  so single-branch bills are unchanged. --}}
             @if(! empty($branchName))
-                <p><strong>{{ $branchLabel ?? 'Branch' }} :</strong> {{ $branchName }}</p>
+                <p><strong>{{ $tr($branchLabel ?? 'Branch') }} :</strong> {{ $branchName }}</p>
             @endif
-            <p><strong>{{ $panLabel }} :</strong> {{ $branchPrintDetails['pan'] }}</p>
+            <p><strong>{{ $tr($panLabel) }} :</strong> {{ $branchPrintDetails['pan'] }}</p>
             @if($branchPrintDetails['email'])
                 <p>{{ $branchPrintDetails['email'] }}</p>
             @endif
@@ -33,9 +34,9 @@
              on the face of the document (C9). --}}
         <td class="copy-note" style="width: 25%;">
             @if($isEstimate)
-                Estimate<br>Not a Tax Invoice
+                {{ $tr('Estimate') }}<br>{{ $tr('Not a Tax Invoice') }}
             @else
-                {{ $printCopyNumber > 1 ? 'Copy of Original - '.($printCopyNumber - 1) : 'Original' }}
+                {{ $printCopyNumber > 1 ? $tr('Copy of Original').' - '.($printCopyNumber - 1) : $tr('Original') }}
             @endif
         </td>
     </tr>

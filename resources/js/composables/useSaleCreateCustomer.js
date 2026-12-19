@@ -13,7 +13,7 @@ import { findCreatedByName } from '@/lib/formModal';
 
 export function useSaleCreateCustomer(form, props, { stageItem } = {}) {
     const customerModalOpen = ref(false);
-    const customerForm = useForm({ name: '', mobile_no: '', area_id: null });
+    const customerForm = useForm({ name: '', mobile_no: '', tpin: '', area_id: null });
 
     function openCustomerModal() {
         customerForm.reset();
