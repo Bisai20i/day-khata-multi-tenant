@@ -16,16 +16,16 @@ afterEach(function () {
  * Constructed directly rather than through the real provisioning HTTP flow -
  * these tests only care about Tenant::index()'s own search/pagination
  * behaviour, not provisioning itself. Queue::fake() keeps the tenant at
- * Active without ever touching the real TenantCreated pipeline, same
+ * the given status without ever touching the real TenantCreated pipeline, same
  * technique ProvisioningFailureTest/TenantSuspensionTest already use.
  */
-function makeIndexTestTenant(string $companyName, ?string $domain = null, ?string $contactEmail = null): Tenant
+function makeIndexTestTenant(string $companyName, ?string $domain = null, ?string $contactEmail = null, TenantStatus $status = TenantStatus::Active): Tenant
 {
     Queue::fake();
 
     $tenant = new Tenant([
         'company_name' => $companyName,
-        'status' => TenantStatus::Active,
+        'status' => $status,
         'contact_email' => $contactEmail,
     ]);
     $tenant->save();
@@ -107,4 +107,81 @@ test('pagination works: a second page is reachable', function () {
     $secondPage->assertInertia(fn ($page) => $page
         ->where('tenants.current_page', 2)
         ->has('tenants.data', 5));
+});
+
+test('a guest cannot access the inactive tenant list', function () {
+    $this->get(route('central.tenants.inactive'))->assertRedirect(route('login'));
+});
+
+test('the active list has active and provisioning tenants but no suspended ones', function () {
+    $admin = PlatformAdmin::factory()->create();
+    makeIndexTestTenant('Acme Inc');
+    makeIndexTestTenant('Initech Inc', status: TenantStatus::Provisioning);
+    makeIndexTestTenant('Globex Inc', status: TenantStatus::Suspended);
+
+    $this->actingAs($admin, 'platform')
+        ->get(route('central.tenants.index'))
+        ->assertInertia(fn ($page) => $page
+            ->component('Central/Tenants/Index')
+            ->where('list', 'active')
+            ->where('tenants.total', 2)
+            ->where('tenants.data', fn ($tenants) => collect($tenants)->pluck('company_name')->sort()->values()->all() === ['Acme Inc', 'Initech Inc'])
+            ->where('statusOptions', fn ($options) => collect($options)->pluck('value')->all() === ['active', 'provisioning']));
+});
+
+test('the active list can be filtered by status', function () {
+    $admin = PlatformAdmin::factory()->create();
+    makeIndexTestTenant('Acme Inc');
+    makeIndexTestTenant('Initech Inc', status: TenantStatus::Provisioning);
+
+    $this->actingAs($admin, 'platform')
+        ->get(route('central.tenants.index', ['status' => 'provisioning']))
+        ->assertInertia(fn ($page) => $page
+            ->where('filters.status', 'provisioning')
+            ->where('tenants.total', 1)
+            ->where('tenants.data.0.company_name', 'Initech Inc'));
+});
+
+test('a suspended status filter does not leak suspended tenants into the active list', function () {
+    $admin = PlatformAdmin::factory()->create();
+    makeIndexTestTenant('Acme Inc');
+    makeIndexTestTenant('Globex Inc', status: TenantStatus::Suspended);
+
+    $this->actingAs($admin, 'platform')
+        ->get(route('central.tenants.index', ['status' => 'suspended']))
+        ->assertInertia(fn ($page) => $page
+            ->where('filters.status', null)
+            ->where('tenants.total', 1)
+            ->where('tenants.data.0.company_name', 'Acme Inc'));
+});
+
+test('the inactive list has suspended tenants only, whatever status is asked for', function () {
+    $admin = PlatformAdmin::factory()->create();
+    makeIndexTestTenant('Acme Inc');
+    makeIndexTestTenant('Initech Inc', status: TenantStatus::Provisioning);
+    makeIndexTestTenant('Globex Inc', status: TenantStatus::Suspended);
+
+    foreach ([[], ['status' => 'active']] as $query) {
+        $this->actingAs($admin, 'platform')
+            ->get(route('central.tenants.inactive', $query))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Central/Tenants/Index')
+                ->where('list', 'inactive')
+                ->where('tenants.total', 1)
+                ->where('tenants.data.0.company_name', 'Globex Inc'));
+    }
+});
+
+test('searching the inactive list stays within suspended tenants', function () {
+    $admin = PlatformAdmin::factory()->create();
+    makeIndexTestTenant('Acme Trading', 'acme-trading.localhost');
+    makeIndexTestTenant('Acme Stores', 'acme-stores.localhost', status: TenantStatus::Suspended);
+    makeIndexTestTenant('Globex Inc', 'globex.localhost', status: TenantStatus::Suspended);
+
+    $this->actingAs($admin, 'platform')
+        ->get(route('central.tenants.inactive', ['search' => 'acme']))
+        ->assertInertia(fn ($page) => $page
+            ->where('tenants.total', 1)
+            ->where('tenants.data.0.company_name', 'Acme Stores'));
 });

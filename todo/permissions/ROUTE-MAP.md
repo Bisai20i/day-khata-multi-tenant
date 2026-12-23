@@ -444,6 +444,14 @@ Decisions and justifications:
 | tenant.reports.sales-register.xml | GET /reports/sales-register/xml | RegisterDownloadController@xml | any auth | sales_reports.view + sales_reports.export |
 | tenant.reports.purchase-register.pdf | GET /reports/purchase-register/pdf | RegisterDownloadController@pdf | any auth | purchase_reports.view + purchase_reports.export |
 | tenant.reports.purchase-register.xml | GET /reports/purchase-register/xml | RegisterDownloadController@xml | any auth | purchase_reports.view + purchase_reports.export |
+| tenant.reports.sales-ledger | GET /reports/sales-ledger | BillItemLedgerController@index | any auth | sales_reports.view |
+| tenant.reports.sales-ledger.export | GET /reports/sales-ledger/export | BillItemLedgerController@export | any auth | sales_reports.view + sales_reports.export |
+| tenant.reports.sales-ledger.csv | GET /reports/sales-ledger/csv | BillItemLedgerController@csv | any auth | sales_reports.view + sales_reports.export |
+| tenant.reports.sales-ledger.pdf | GET /reports/sales-ledger/pdf | BillItemLedgerController@pdf | any auth | sales_reports.view + sales_reports.export |
+| tenant.reports.purchase-ledger | GET /reports/purchase-ledger | BillItemLedgerController@index | any auth | purchase_reports.view |
+| tenant.reports.purchase-ledger.export | GET /reports/purchase-ledger/export | BillItemLedgerController@export | any auth | purchase_reports.view + purchase_reports.export |
+| tenant.reports.purchase-ledger.csv | GET /reports/purchase-ledger/csv | BillItemLedgerController@csv | any auth | purchase_reports.view + purchase_reports.export |
+| tenant.reports.purchase-ledger.pdf | GET /reports/purchase-ledger/pdf | BillItemLedgerController@pdf | any auth | purchase_reports.view + purchase_reports.export |
 | tenant.reports.vat-register.pdf | GET /reports/vat-register/pdf | RegisterDownloadController@pdf | any auth | tax_reports.view + tax_reports.export |
 | tenant.reports.vat-register.xml | GET /reports/vat-register/xml | RegisterDownloadController@xml | any auth | tax_reports.view + tax_reports.export |
 | tenant.reports.purchase-vat-book | GET /reports/purchase-vat-book | SalesPurchaseReportController@purchaseVatBook | any auth | tax_reports.view |

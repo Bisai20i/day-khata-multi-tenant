@@ -472,7 +472,7 @@ class SalesReturnController extends Controller
      */
     public function print(Request $request, SalesReturn $salesReturn): HttpResponse
     {
-        $pdfBytes = DB::transaction(function () use ($request, $salesReturn): string {
+        return DB::transaction(function () use ($request, $salesReturn): HttpResponse {
             /** @var SalesReturn $locked */
             $locked = SalesReturn::query()->whereKey($salesReturn->getKey())->lockForUpdate()->firstOrFail();
             $locked->load([
@@ -500,12 +500,7 @@ class SalesReturnController extends Controller
                 'amountInWords' => AmountInWords::rupees(Money::of($locked->total)),
                 // Multi-branch only; null keeps a single-branch note unchanged.
                 ...$this->printBranch($request, $locked),
-            ])->output();
+            ])->stream("sales-return-{$salesReturn->id}.pdf");
         });
-
-        return response($pdfBytes, 200, [
-            'Content-Type' => 'application/pdf',
-            'Content-Disposition' => 'inline; filename="sales-return-'.$salesReturn->id.'.pdf"',
-        ]);
     }
 }

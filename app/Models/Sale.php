@@ -22,7 +22,6 @@ use App\Support\Inventory\PerpetualStockGuard;
 use App\Support\Manufacturing\ManufacturingAccounts;
 use App\Support\Money\Money;
 use App\Support\Money\Quantity;
-use App\Support\NepaliCalendar;
 use App\Support\SettlementNarration;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -665,12 +664,6 @@ class Sale extends Model
                 $blockers[] = "This sale belongs to {$name}, which is not the open fiscal year. Record a sales return in the current year instead.";
             }
 
-            // The reversal is dated today and the repost keeps the bill's
-            // date, so a bill from an earlier month would leave the VAT
-            // month it was filed in unreconciled. Corrected with a return.
-            if ($this->date !== null && ! NepaliCalendar::isCurrentBsMonth($this->date)) {
-                $blockers[] = 'This sale is dated in an earlier month, and editing it would change a month that may already be filed. Record a sales return instead.';
-            }
 
             return $blockers;
         });
@@ -724,11 +717,6 @@ class Sale extends Model
 
             $sale->assertNotBeingReportedToIrd();
 
-            // The new date must be in the current month too, for the same
-            // reason editBlockers() refuses an earlier-month bill.
-            if (isset($data['date']) && ! NepaliCalendar::isCurrentBsMonth($data['date'])) {
-                throw new InvalidArgumentException('An edited sale must be dated in the current month. To change an earlier month, record a sales return instead.');
-            }
 
             // Stale-form guard: the edit form sends back the edit_count it
             // was opened at (SaleController requires it). Compared against

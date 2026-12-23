@@ -22,6 +22,8 @@ import { useToast } from '@/composables/useToast';
 defineOptions({ layout: AppLayout });
 
 const props = defineProps({
+    // Which list this is: 'active' (active + provisioning) or 'inactive' (suspended).
+    list: { type: String, default: 'active' },
     tenants: {
         type: Object,
         default: () => ({ data: [], current_page: 1, last_page: 1, total: 0, from: 0, to: 0, prev_page_url: null, next_page_url: null }),
@@ -37,7 +39,26 @@ const props = defineProps({
 const page = usePage();
 const { toast } = useToast();
 const { confirm } = useConfirm();
-useLayoutChrome('Tenants');
+
+const isInactiveList = computed(() => props.list === 'inactive');
+
+const listText = computed(() =>
+    isInactiveList.value
+        ? {
+              title: 'Inactive tenants',
+              description: 'Suspended companies. Their users cannot sign in, but all of their data is kept. Resume a tenant to restore access.',
+              emptyTitle: 'No inactive tenants',
+              emptyHint: 'A tenant you suspend is listed here.',
+          }
+        : {
+              title: 'Active tenants',
+              description: 'Every company in use or still being set up: open details, sign in as its admin, or suspend access.',
+              emptyTitle: 'No active tenants',
+              emptyHint: 'Create a tenant to get started.',
+          },
+);
+
+useLayoutChrome(() => listText.value.title);
 
 onMounted(() => {
     if (page.props.flash?.status) {
@@ -247,7 +268,7 @@ const columns = [
 
 <template>
     <div>
-        <PageHeader title="Tenants" description="Manage every company on the platform: open details, sign in as its admin, or suspend and resume access.">
+        <PageHeader :title="listText.title" :description="listText.description">
             <Button :as="Link" href="/tenants/create" variant="primary" tone="purple">
                 <Plus class="size-4" />
                 New tenant
@@ -267,7 +288,7 @@ const columns = [
                         @keyup.enter="applyFilters"
                     />
                 </div>
-                <div class="md:w-52">
+                <div v-if="!isInactiveList" class="md:w-52">
                     <Label class="mb-1.5">Status</Label>
                     <Select v-model="status" :options="statusOptions" placeholder="All statuses" />
                 </div>
@@ -290,16 +311,16 @@ const columns = [
             <div class="p-4">
                 <div v-if="tenants.data.length === 0" class="flex flex-col items-center gap-3 py-10 text-center">
                     <p class="text-sm font-bold text-text-strong">
-                        {{ hasFilters ? 'No tenants match your filters' : 'No tenants yet' }}
+                        {{ hasFilters ? 'No tenants match your filters' : listText.emptyTitle }}
                     </p>
                     <p class="text-sm text-text-muted">
-                        {{ hasFilters ? 'Try a different search or filter.' : 'Create your first tenant to get started.' }}
+                        {{ hasFilters ? 'Try a different search or filter.' : listText.emptyHint }}
                     </p>
                     <Button v-if="hasFilters" variant="secondary" tone="purple" @click="clearFilters">
                         <X class="size-4" />
                         Clear filters
                     </Button>
-                    <Button v-else :as="Link" href="/tenants/create" variant="primary" tone="purple">
+                    <Button v-else-if="!isInactiveList" :as="Link" href="/tenants/create" variant="primary" tone="purple">
                         <Plus class="size-4" />
                         New tenant
                     </Button>

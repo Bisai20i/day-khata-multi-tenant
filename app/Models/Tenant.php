@@ -213,6 +213,19 @@ class Tenant extends BaseTenant implements TenantWithDatabase
     }
 
     /**
+     * Whether provisioning still has work to do: it never finished, or the
+     * database is gone. False for an active or suspended tenant with a working
+     * database, which provisioning must never touch. `provisioning_incomplete`
+     * is set and cleared by the provisioning run itself (App\Jobs\ProvisionTenant).
+     */
+    public function needsProvisioning(): bool
+    {
+        return $this->status === TenantStatus::Provisioning
+            || $this->provisioning_incomplete
+            || ! $this->databaseExists();
+    }
+
+    /**
      * Columns that live as real columns on the `tenants` table rather than
      * being swept into the `data` JSON column by the VirtualColumn trait.
      *

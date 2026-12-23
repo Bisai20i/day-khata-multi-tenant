@@ -106,6 +106,31 @@ postRefund() and Receipt::post() balances by construction, and JournalVoucher::v
   closed-year cancel (SaleBillingTest.php:416,778, ReceiptTest.php:534, SalesReturnTest.php:549).
 - **FIXED** (2026-09-29, F05/F06 and 2026-09-30 permissions): each risk path now has a test: SalesP1FixesTest.php, SalePostingGuardsTest.php, SaleCommissionTest.php, SalesReturnUnlinkedAndSplitRefundTest.php, SalesSidePermissionsTest.php. Full suite green 2026-09-30.
 
+## Found 2026-12-23
+
+### SAL-13 (P1) A sale from an earlier Nepali month can now be edited
+- **OPEN, needs the owner's decision.** Uncommitted change in the working tree; not reverted.
+- File: app/Models/Sale.php, editBlockers() and amend()
+- Wrong: both current-month checks were removed. The reversal is dated today while the repost keeps the bill's date, so
+  the edit changes the VAT of a month that may already be filed.
+- Evidence: `git diff app/Models/Sale.php`. Purchases still have the rule (app/Models/Purchase.php:473, 577), so the two
+  sides now disagree.
+- Fix: if it was not intended, restore both checks. If it was, record the decision in CONTRACTS, decide the same for
+  purchases, and add a test.
+
+### SAL-14 (P2) Abbreviated invoice prints "Taxable Amount" but its test forbids it
+- **OPEN, needs a decision on the correct format.**
+- File: resources/views/pdf/ird/abbreviated.blade.php:64; tests/Feature/Tenant/Sales/SalePrintTest.php:150
+- Wrong: 51b2bb1 (2026-12-15, "ird alignment") added this row, and the test still expects no VAT breakdown. Either the
+  template or the test is wrong.
+- Fix: check the row against the IRD abbreviated invoice format, then change the template or the test.
+
+### SAL-15 (P1) Credit notes could not be printed
+- **FIXED** (not committed yet): resources/views/pdf/sales-return.blade.php now uses `@php ... @endphp` throughout.
+  SalesReturnPrintTest.php and SalesReturnDateAndPrintGuardTest.php pass.
+- Wrong: the template mixed inline `@php(...)` with a later `@php ... @endphp` block. Blade read everything between them as
+  PHP, so the template did not compile. All 57 templates compile now; do not mix the two forms in one file.
+
 ## Checked and fine
 - Sale voucher balances in every mode (credit, cash, bank, partial, TDS, commission, PAN, per-item revenue accounts,
   header discount allocated exactly); partial split uses assertExactSplit with no 0.01 tolerance.

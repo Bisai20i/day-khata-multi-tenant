@@ -39,6 +39,8 @@ function isActive(item) {
         if (hasSpecificQueryMatch) return false;
     }
     const path = currentPath.value;
+    // Pages under this item's address that have a menu item of their own.
+    if (item.except?.some((other) => path === other || path.startsWith(`${other}/`))) return false;
     return path === item.href || (!item.exact && item.href !== '/' && path.startsWith(`${item.href}/`));
 }
 

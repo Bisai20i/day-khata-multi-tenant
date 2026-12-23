@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Route;
 | Central: Tenant Management
 |--------------------------------------------------------------------------
 |
-| CRUD for App\Models\Tenant (create/list/suspend/resume/delete) plus
+| CRUD for App\Models\Tenant (create/list/suspend/resume) plus
 | provisioning, driven from the central database. All routes here must be
 | protected by the "platform" guard (auth:platform). This file is owned by
 | the tenant-management work: do not add platform-admin auth routes here,
@@ -21,6 +21,8 @@ use Illuminate\Support\Facades\Route;
 
 Route::middleware('auth:platform')->prefix('tenants')->name('central.tenants.')->group(function () {
     Route::get('/', [TenantController::class, 'index'])->name('index');
+    // Registered before /{tenant} so "inactive" is not read as a tenant id.
+    Route::get('/inactive', [TenantController::class, 'inactive'])->name('inactive');
     Route::get('/create', [TenantController::class, 'create'])->name('create');
     Route::post('/', [TenantController::class, 'store'])->name('store');
     Route::get('/{tenant}', [TenantController::class, 'show'])->name('show');
@@ -36,7 +38,7 @@ Route::middleware('auth:platform')->prefix('tenants')->name('central.tenants.')-
     Route::delete('/{tenant}/domains/{domain}', [TenantDomainController::class, 'destroy'])->name('domains.destroy');
 
     // Module entitlements: any platform admin, like the plain update() above
-    // (routine account support), not owner-only like trial or deletion.
+    // (routine account support), not owner-only like the trial dates.
     Route::put('/{tenant}/modules', [TenantModuleController::class, 'update'])->name('modules.update');
 
     // Owner-only: a stuck-provisioning tenant being forced Active without its
@@ -71,8 +73,6 @@ Route::middleware('auth:platform')->prefix('tenants')->name('central.tenants.')-
         ->middleware('can:platform-owner')
         ->name('owner.update');
 
-    // Owner-only: deleting a tenant is a real DROP DATABASE, not a "support"-level action.
-    Route::delete('/{tenant}', [TenantController::class, 'destroy'])
-        ->middleware('can:platform-owner')
-        ->name('destroy');
+    // There is deliberately no route that deletes a tenant: its records must be
+    // retained (IRD), so suspending is the only way to take one out of use.
 });

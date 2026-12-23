@@ -18,7 +18,7 @@
         <div><strong>Against Invoice:</strong> {{ $salesReturn->sale->invoice_number ?? '#'.$salesReturn->sale_id }}</div>
         {{-- BS first (the date the IRD reads), AD beside it; an out-of-range
              date makes formatBs return '' and falls back to AD alone. --}}
-        @php($originalInvoiceBs = \App\Support\NepaliCalendar::formatBs($salesReturn->sale->date))
+        @php $originalInvoiceBs = \App\Support\NepaliCalendar::formatBs($salesReturn->sale->date); @endphp
         <div><strong>Invoice Date{{ $originalInvoiceBs !== '' ? ' (BS / AD)' : '' }}:</strong> {{ $originalInvoiceBs !== '' ? $originalInvoiceBs.' / ' : '' }}{{ $salesReturn->sale->date->format('Y-m-d') }}</div>
     @else
         <div><strong>Against Invoice:</strong> No original bill</div>
@@ -95,9 +95,9 @@
                 <tr>
                     <td class="text-center">{{ $index + 1 }}</td>
                     <td>
-                        @php($lineItem = $line->saleLine?->item ?? $line->item)
+                        @php $lineItem = $line->saleLine?->item ?? $line->item; @endphp
                         {{ $lineItem?->name }}
-                        @php($unit = ($line->saleLine?->itemUnit ?? $line->itemUnit)?->name ?? $lineItem?->unit)
+                        @php $unit = ($line->saleLine?->itemUnit ?? $line->itemUnit)?->name ?? $lineItem?->unit; @endphp
                         @if($unit)
                             <span style="color: #888;">({{ $unit }})</span>
                         @endif
@@ -105,7 +105,7 @@
                     <td class="text-right">
                         {{ \App\Support\Money\Quantity::of($line->quantity)->formatQuantity() }}
                         {{-- Bonus units come back at zero value (audit section 3 "Sales"). --}}
-                        @php($bonus = \App\Support\Money\Quantity::of($line->bonus_quantity ?? '0'))
+                        @php $bonus = \App\Support\Money\Quantity::of($line->bonus_quantity ?? '0'); @endphp
                         @if($bonus->isPositive())
                             <span style="color: #888;">+ {{ $bonus->formatQuantity() }} free</span>
                         @endif
@@ -134,7 +134,7 @@
         </tr>
         {{-- Signed share of the invoice's Round Off, already inside the stored
              total below; shown on its own row and never added again. --}}
-        @php($returnRoundOff = \App\Support\Money\Money::of($salesReturn->round_off ?? '0'))
+        @php $returnRoundOff = \App\Support\Money\Money::of($salesReturn->round_off ?? '0'); @endphp
         @unless($returnRoundOff->isZero())
             <tr>
                 <td>Round Off</td>

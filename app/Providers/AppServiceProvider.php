@@ -53,6 +53,7 @@ use App\Support\Branches\BranchPrintDetails;
 use App\Support\Cbms\CbmsClientContract;
 use App\Support\Cbms\LiveHttpCbmsClient;
 use App\Support\Cbms\SimulationCbmsClient;
+use App\Support\Printing\PrintablePdf;
 use Illuminate\Contracts\View\View as ViewContract;
 use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Queue\Events\JobFailed;
@@ -69,6 +70,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        // Every Pdf::...->stream() sends Nepali documents to the browser to print.
+        $this->app->bind('dompdf.wrapper', fn ($app) => new PrintablePdf($app['dompdf'], $app['config'], $app['files'], $app['view']));
+
         // IRD CBMS client. Singleton so SimulationCbmsClient keeps its
         // in-memory state within a process. Only an explicit `simulation`
         // or `live` mode is accepted: any other value (a typo, an empty

@@ -23,8 +23,7 @@ afterEach(function () {
 /**
  * Tenant creation already migrates and seeds the tenant database via the
  * TenantCreated event pipeline (see app/Providers/TenancyServiceProvider).
- * No explicit `tenants:seed` call is needed here, and calling it again would
- * seed a second time and violate the roles/permissions unique constraints.
+ * No explicit `tenants:seed` call is needed here.
  */
 function provisionSeederTestTenant(string $domain): Tenant
 {

@@ -2,7 +2,7 @@
 import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
 import CheckboxField from '@/components/ui/CheckboxField.vue';
-import Combobox from '@/components/ui/Combobox.vue';
+import ItemCategoryPicker from '@/components/inventory/ItemCategoryPicker.vue';
 import Modal from '@/components/ui/Modal.vue';
 import Label from '@/components/ui/Label.vue';
 import { useSalesEntryLabels } from '@/composables/useSalesEntryLabels';
@@ -28,10 +28,14 @@ defineEmits(['close', 'submit']);
             </div>
             <div>
                 <Label class="mb-1">{{ t('Category') }} <span class="text-danger">*</span></Label>
-                <Combobox
+                <ItemCategoryPicker
                     :model-value="itemForm.item_category_id"
                     :options="itemCategoryOptions"
                     :placeholder="t('Select category')"
+                    :button-label="t('New')"
+                    :button-title="t('Add a new category')"
+                    :modal-title="t('New category')"
+                    :name-placeholder="t('e.g. Beverages')"
                     @update:model-value="(v) => (itemForm.item_category_id = v)"
                 />
                 <p v-if="itemForm.errors.item_category_id" class="mt-1 text-sm text-danger">{{ itemForm.errors.item_category_id }}</p>

@@ -7,6 +7,7 @@ use App\Models\PlatformAdminActivityLog;
 use App\Models\Tenant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
 uses(RefreshDatabase::class);
@@ -115,4 +116,31 @@ test('suspending a tenant with no contact email sends no suspension notice', fun
     $this->actingAs($admin, 'platform')->post(route('central.tenants.suspend', $tenant));
 
     Mail::assertNotSent(TenantSuspensionMail::class);
+});
+
+test('a still-provisioning tenant can be neither resumed nor suspended', function (string $action) {
+    // Keeps the tenant at Provisioning: the pipeline never runs.
+    Queue::fake();
+
+    $support = PlatformAdmin::factory()->support()->create();
+    $tenant = provisionSuspensionTestTenant($this, $support, 'notready');
+
+    $this->actingAs($support, 'platform')
+        ->post(route("central.tenants.{$action}", $tenant))
+        ->assertRedirect(route('central.tenants.show', $tenant));
+
+    expect($tenant->fresh()->status)->toBe(TenantStatus::Provisioning)
+        ->and($tenant->fresh()->suspended_at)->toBeNull()
+        ->and(PlatformAdminActivityLog::where('action', "tenant.{$action}")->exists())->toBeFalse();
+})->with(['resume', 'suspend']);
+
+test('resuming an active tenant does nothing', function () {
+    $admin = PlatformAdmin::factory()->create();
+    $tenant = provisionSuspensionTestTenant($this, $admin, 'alreadyon');
+
+    $this->actingAs($admin, 'platform')
+        ->post(route('central.tenants.resume', $tenant))
+        ->assertSessionHas('status', 'Only a suspended tenant can be resumed.');
+
+    expect(PlatformAdminActivityLog::where('action', 'tenant.resume')->exists())->toBeFalse();
 });

@@ -65,6 +65,7 @@ export function reportCategories({ branchLabel = 'Branch', isMultiBranch = true 
             icon: TrendingUp,
             items: [
                 { label: 'Sales Register', description: 'Every sale in the period.', href: '/reports/sales-register', permission: 'sales_reports.view' },
+                { label: 'Sales Ledger', description: 'Every sales bill with its items, quantity, rate, VAT and discount.', href: '/reports/sales-ledger', permission: 'sales_reports.view' },
                 { label: 'Item-wise Sales', description: 'Quantity and value sold per item.', href: '/reports/item-wise-sales', permission: 'sales_reports.view' },
                 { label: 'Customer-wise Sales', description: 'Sales, returns, receipts and dues per customer.', href: '/reports/party-wise-sales', permission: 'sales_reports.view' },
                 { label: 'Sales by Category', description: 'Sales grouped by item category.', href: '/reports/sales-by-category', permission: 'sales_reports.view' },
@@ -77,6 +78,7 @@ export function reportCategories({ branchLabel = 'Branch', isMultiBranch = true 
             icon: ShoppingBag,
             items: [
                 { label: 'Purchase Register', description: 'Every purchase in the period.', href: '/reports/purchase-register', permission: 'purchase_reports.view' },
+                { label: 'Purchase Ledger', description: 'Every purchase bill with its items, quantity, rate, VAT and discount.', href: '/reports/purchase-ledger', permission: 'purchase_reports.view' },
                 { label: 'Item-wise Purchase', description: 'Quantity and value bought per item.', href: '/reports/item-wise-purchase', permission: 'purchase_reports.view' },
                 { label: 'Supplier-wise Purchase', description: 'Purchases, returns, payments and dues per supplier.', href: '/reports/party-wise-purchase', permission: 'purchase_reports.view' },
                 { label: 'Purchase by Category', description: 'Purchases grouped by item category.', href: '/reports/purchase-by-category', permission: 'purchase_reports.view' },

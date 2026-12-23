@@ -108,8 +108,8 @@ class PlatformAdminController extends Controller
      * same reasoning as Tenant\Admin\UserController on the tenant side.
      *
      * A deactivated or demoted-to-support owner who was the last active
-     * owner would leave nobody able to manage platform admins, change
-     * settings, or delete a tenant - block it outright.
+     * owner would leave nobody able to manage platform admins or change
+     * settings - block it outright.
      */
     private function guardLastActiveOwner(PlatformAdmin $admin, PlatformAdminRole $newRole, bool $newIsActive): void
     {

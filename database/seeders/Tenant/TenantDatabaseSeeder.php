@@ -11,15 +11,23 @@ use App\Support\Permissions\PermissionCatalog;
 use App\Support\Permissions\RoleTemplates;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\DB;
 
 class TenantDatabaseSeeder extends Seeder
 {
     use WithoutModelEvents;
 
     /**
-     * Run the database seeds.
+     * Run the database seeds: all of them or none, and only the rows that are
+     * missing, so a failed provisioning run can be retried
+     * (App\Jobs\ProvisionTenant).
      */
     public function run(): void
+    {
+        DB::transaction(fn () => $this->seed());
+    }
+
+    private function seed(): void
     {
         // Admin keeps EVERY grantable key, not just the entitled ones: a
         // module the platform switches on later must light up for the admin
@@ -30,22 +38,19 @@ class TenantDatabaseSeeder extends Seeder
         $entitled = tenant()?->entitledModules()
             ?? PermissionCatalog::resolveModules((array) config('permissions.default_modules', []));
 
-        Role::create([
+        $admin = Role::firstOrCreate(['slug' => 'admin'], [
             'name' => 'Admin',
-            'slug' => 'admin',
             'permissions' => PermissionCatalog::grantable(),
             'is_system' => true,
         ]);
 
-        Role::create([
+        Role::firstOrCreate(['slug' => 'manager'], [
             'name' => 'Manager',
-            'slug' => 'manager',
             'permissions' => RoleTemplates::forModules(RoleTemplates::MANAGER, $entitled),
         ]);
 
-        Role::create([
+        Role::firstOrCreate(['slug' => 'cashier'], [
             'name' => 'Cashier',
-            'slug' => 'cashier',
             'permissions' => RoleTemplates::forModules(RoleTemplates::CASHIER, $entitled),
         ]);
 
@@ -53,7 +58,11 @@ class TenantDatabaseSeeder extends Seeder
         // covers a database that skipped it, and never adds a second Main.
         $main = Branch::ensureMain();
 
-        Store::create(['name' => 'Main Store', 'branch_id' => $main->id, 'is_active' => true]);
+        // Tied to the admin role rather than to the store's name: the stores
+        // migrations already insert a "Main Store" of their own.
+        if ($admin->wasRecentlyCreated) {
+            Store::create(['name' => 'Main Store', 'branch_id' => $main->id, 'is_active' => true]);
+        }
 
         $this->call(ChartOfAccountsSeeder::class);
 
@@ -74,8 +83,12 @@ class TenantDatabaseSeeder extends Seeder
      */
     private function seedWalkInCustomer(): void
     {
+        if (Customer::where('is_walk_in', true)->exists()) {
+            return;
+        }
+
         $subgroup = AccountSubgroup::where('name', 'Sundry Debtors')->firstOrFail();
-        $account = $subgroup->accounts()->create(['name' => 'Walk-in customer']);
+        $account = $subgroup->accounts()->firstOrCreate(['name' => 'Walk-in customer']);
 
         Customer::create([
             'account_id' => $account->id,

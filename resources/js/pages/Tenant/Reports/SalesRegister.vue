@@ -1,5 +1,5 @@
 <script setup>
-import { computed, h, ref } from 'vue';
+import { computed, h, ref, watch } from 'vue';
 import { router } from '@inertiajs/vue3';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useLayoutChrome } from '@/composables/useLayoutChrome';
@@ -10,6 +10,7 @@ import Input from '@/components/ui/Input.vue';
 import Select from '@/components/ui/Select.vue';
 import Button from '@/components/ui/Button.vue';
 import DataTable from '@/components/ui/DataTable.vue';
+import PaginatorNav from '@/components/ui/PaginatorNav.vue';
 import Label from '@/components/ui/Label.vue';
 import { FileCode, FileSpreadsheet, FileText } from '@lucide/vue';
 import { formatMoney } from '@/lib/money';
@@ -24,6 +25,11 @@ defineOptions({ layout: AppLayout });
 
 const props = defineProps({
     sales: { type: Array, default: () => [] },
+    // `sales` holds the current page only; `totals` covers the whole filtered range.
+    pagination: {
+        type: Object,
+        default: () => ({ current_page: 1, last_page: 1, per_page: 25, from: null, to: null, total: 0, prev_page_url: null, next_page_url: null }),
+    },
     totals: {
         type: Object,
         default: () => ({ taxable_amount: '0.00', nontaxable_amount: '0.00', vat_amount: '0.00', total: '0.00' }),
@@ -50,6 +56,24 @@ const customerId = ref(props.customerId);
 const storeId = ref(props.storeId);
 const paymentMode = ref(props.paymentMode);
 const search = ref(props.search);
+const perPage = ref(props.pagination.per_page);
+
+// The inputs follow whatever the server actually applied. `pagination` is new
+// on every visit, so the watch also covers page links and the back button;
+// applyFilter() calls this itself too.
+function syncInputs() {
+    from.value = props.from;
+    to.value = props.to;
+    customerId.value = props.customerId;
+    storeId.value = props.storeId;
+    paymentMode.value = props.paymentMode;
+    search.value = props.search;
+    perPage.value = props.pagination.per_page;
+}
+
+watch(() => [props.from, props.to, props.customerId, props.storeId, props.paymentMode, props.search, props.pagination], syncInputs);
+
+const perPageOptions = [25, 50, 100].map((size) => ({ value: size, label: String(size) }));
 
 const branchFilter = useBranchReportFilter(() => props.branchReport);
 const { label: branchWord } = useBranchLabel();
@@ -89,6 +113,7 @@ function resetFilters() {
     applyFilter();
 }
 
+// No `page` here: any change of filter or page size starts again at page 1.
 function applyFilter() {
     router.get(
         window.location.pathname,
@@ -99,19 +124,28 @@ function applyFilter() {
             store_id: storeId.value ?? undefined,
             payment_mode: paymentMode.value ?? undefined,
             search: search.value || undefined,
+            per_page: perPage.value,
             ...branchFilter.toQuery(),
         },
         {
             preserveState: true,
             preserveScroll: true,
             onStart: () => (isLoading.value = true),
+            onSuccess: syncInputs,
+            onError: syncInputs,
             onFinish: () => (isLoading.value = false),
         },
     );
 }
 
+function changePerPage(size) {
+    perPage.value = size;
+    applyFilter();
+}
+
 // Built from the applied props (what the server rendered), never the unsaved
-// inputs, so the file always matches the table on screen.
+// inputs, so the file matches the applied filters. A download covers the whole
+// range, so no page or per_page.
 const exportUrl = computed(() => {
     const params = new URLSearchParams({ from: props.from, to: props.to });
     if (props.customerId) {
@@ -146,7 +180,7 @@ function cellClasses(row) {
 
 const baseColumns = [
     { id: 'date', header: 'Date (BS)', numeric: false, cell: ({ row }) => h('span', { class: cellClasses(row) }, formatBsDate(row.original.date)) },
-    { accessorKey: 'date', header: 'Date (AD)', cell: ({ row }) => h('span', { class: cellClasses(row) }, row.original.date) },
+    { accessorKey: 'date', header: 'Date (AD)', enableSorting: false, cell: ({ row }) => h('span', { class: cellClasses(row) }, row.original.date) },
     // The stored invoice number (C7), never rebuilt from the current prefix.
     { id: 'invoice_number', header: 'Invoice #', numeric: false, cell: ({ row }) => h('span', { class: cellClasses(row) }, row.original.invoice_number ?? '-') },
     { id: 'chalani_number', header: 'Chalani No', numeric: false, cell: ({ row }) => h('span', { class: cellClasses(row) }, row.original.chalani_number ?? '-') },
@@ -260,7 +294,28 @@ const columns = computed(() => {
         </Card>
 
         <Card variant="panel">
-            <DataTable :columns="columns" :data="sales" :page-size="25" empty-message="No records for this period or filter. Try widening the date range." />
+            <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2 text-xs text-text-muted">
+                    <span>Show</span>
+                    <div class="w-20">
+                        <Select :model-value="perPage" :options="perPageOptions" @update:model-value="changePerPage" />
+                    </div>
+                    <span>records</span>
+                </div>
+                <p v-if="sales.length > 0" class="text-xs text-text-muted" aria-live="polite">
+                    Showing {{ pagination.from }}-{{ pagination.to }} of {{ pagination.total }}
+                </p>
+            </div>
+
+            <DataTable
+                :columns="columns"
+                :data="sales"
+                :page-size="pagination.per_page"
+                hide-pagination
+                empty-message="No records for this period or filter. Try widening the date range."
+            />
+
+            <PaginatorNav :paginator="{ ...pagination, data: sales }" label="Sales Register pages" />
 
             <div class="mt-3 flex flex-wrap items-center justify-end gap-6 border-t-[1.5px] border-border pt-3 text-[12.5px]">
                 <div class="font-bold text-text-strong">Total</div>

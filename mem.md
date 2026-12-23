@@ -3,6 +3,16 @@
 Living state doc. Read this before starting work, update it before stopping. See `goal.md` for
 direction/roadmap - this file is "what exists and why," not "what's next."
 
+**2026-12-23 entry (Retry provisioning finishes a tenant whose database already exists).**
+- `App\Jobs\ProvisionTenant` is now the single step of the `TenantCreated` pipeline and of the inline re-provision: create the database if missing, run pending migrations, seed, then `CreateTenantFirstAdmin`. Safe to run again; nothing is ever dropped or emptied.
+- One run per tenant at a time through a cache lock (30 min TTL, only matters after a hard kill). Not inferred from `provisioning.failed`: with `retry_after` 90s a second worker can log a failure while the first run is still working.
+- `Tenant::needsProvisioning()` = Provisioning, or `provisioning_incomplete` (virtual `data` flag, set at the start of a run, cleared when it finishes or on `forceActive()`), or database missing. Everything else is a working tenant and is left alone.
+- Tenant seeders are one transaction and use `firstOrCreate`; keep new seeded rows idempotent. A fresh tenant has two "Main Store" rows (one from the stores migrations, one from the seeder); left as it was.
+- `tenants:seed` is called with `--force`: stancl's `SeedDatabase` does not pass it, so with `APP_ENV=production` it asked for confirmation and seeded nothing.
+- Re-provisioning keeps a suspended tenant suspended. `resume()` acts only on Suspended, `suspend()` only on Active.
+- Not recoverable by retry: a migration that stopped halfway on MySQL (DDL is not transactional) fails again with "table already exists" until that one migration is completed or undone by hand.
+- Tests written, not run.
+
 **2026-12-16 entry (Trial / license end, grace period, read-only expiry). Spec: `plans/13-trial-grace-period.md`.**
 - All date rules live in `App\Support\Subscription\Subscription` (`$tenant->subscription()`). `tenants.access_ends_on` / `grace_ends_on` are stored, calculated by the `Tenant` saving hook; `grace_extended_until` is the owner's input. State (Active/Grace/Expired) depends on today and is not stored; no cron, no new `TenantStatus`. Access end = `license_ends_at` else `trial_ends_at`; grace end = later of (end + `default_grace_period_days`) and the extension. Whole days, inclusive.
 - A change of access end clears the extension. A change of default grace days rewrites every tenant (`PlatformSetting::booted`). Query-builder updates skip the hook. No backfill.
@@ -669,11 +679,9 @@ tenant-delete's existing gating rather than support's routine-operations gating.
   `tenant.force_active`. Deliberately documented as a footgun in its own docblock: forcing Active on a
   tenant whose database/admin user never actually finished creating leaves an Active tenant nobody can log
   into - this is why it's gated `can:platform-owner` (new `POST /tenants/{tenant}/force-active` route,
-  same gating as tenant delete) rather than available to `support`. "Cancel provisioning" deliberately
-  reuses the **existing** `destroy()` action/route/confirmation-modal rather than adding a new endpoint -
-  a stuck-provisioning tenant is still just a tenant, and Phase D's "type the company name" delete
-  safeguard applies just as much here; the Show.vue UI relabels the same modal/button contextually
-  (`deleteIntent` ref) instead of duplicating the flow. Both new controls only render (owner-gated in the
+  owner-only) rather than available to `support`. "Cancel provisioning" and tenant `destroy()` have since
+  been **removed** (IRD: tenant records must be retained; there is no route that deletes a tenant) - a stuck
+  tenant is finished with "Retry provisioning" instead. The control only renders (owner-gated in the
   UI too, `isOwner` computed from `page.props.auth.platformAdmin.role`, same pattern
   `PlatformAdmins/Index.vue` already established) inside a card that itself only shows while
   `status === 'provisioning'`.
@@ -893,7 +901,7 @@ real owner/support distinction and a UI to set it both exist.
   guard for the rest of that request; every central route is already wrapped in `auth:platform` first, so
   `can:` (which resolves the user via the default guard) sees the right user without needing `can:
   platform-owner,platform` or similar. Applied to exactly the 3 places the locked decision named: tenant
-  `destroy()` (routes/central-tenants.php), settings `update()`/`sendTestEmail()` (not `edit()` - viewing
+  `destroy()` (since removed, tenants are never deleted), settings `update()`/`sendTestEmail()` (not `edit()` - viewing
   settings is fine for `support`), and platform-admin `create/store/edit/update` (not `index()` - any
   admin can view the roster).
 - **`Central\PlatformAdmins\PlatformAdminController`** (index/create/store/edit/update, no `destroy()` -

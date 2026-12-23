@@ -15,6 +15,7 @@ import {
     Handshake,
     HandCoins,
     CircleHelp,
+    CirclePause,
     History,
     LayoutDashboard,
     Landmark,
@@ -60,7 +61,8 @@ import { reportPermissions } from '@/lib/report-catalog';
 export const centralNavItems = [
     { label: 'PLATFORM', items: [
         { label: 'Dashboard', href: '/admin', icon: LayoutDashboard, exact: true },
-        { label: 'Tenants', href: '/tenants', icon: Building2 },
+        { label: 'Active tenants', href: '/tenants', icon: Building2, except: ['/tenants/inactive'] },
+        { label: 'Inactive tenants', href: '/tenants/inactive', icon: CirclePause },
     ] },
     { label: 'MONITORING', items: [{ label: 'Activity log', href: '/activity-log', icon: History }] },
     { label: 'ADMINISTRATION', items: [

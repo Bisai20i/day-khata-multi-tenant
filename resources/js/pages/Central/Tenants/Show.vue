@@ -2,7 +2,6 @@
 import { computed, ref, watch } from 'vue';
 import { Link, router, useForm, usePage } from '@inertiajs/vue3';
 import {
-    AlertTriangle,
     Check,
     CircleCheck,
     CirclePause,
@@ -14,10 +13,8 @@ import {
     RotateCw,
     ShieldAlert,
     Settings,
-    Trash2,
     Users,
     X,
-    XCircle,
 } from '@lucide/vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useLayoutChrome } from '@/composables/useLayoutChrome';
@@ -25,7 +22,6 @@ import Card from '@/components/ui/Card.vue';
 import Badge from '@/components/ui/Badge.vue';
 import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
-import Modal from '@/components/ui/Modal.vue';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import InfoTip from '@/components/ui/InfoTip.vue';
 import Label from '@/components/ui/Label.vue';
@@ -75,11 +71,6 @@ watch(
     { immediate: true },
 );
 
-const showDeleteModal = ref(false);
-const deleteConfirmName = ref('');
-const canConfirmDelete = computed(() => deleteConfirmName.value === props.tenant.company_name);
-const deleteIntent = ref('delete');
-
 const statusBadgeVariant = {
     active: 'success',
     provisioning: 'warning',
@@ -102,6 +93,11 @@ const subscriptionBadge = computed(() => {
 
     return state === 'expired' ? { variant: 'danger', label: 'Expired · read-only' } : null;
 });
+
+// Back to the list this tenant is in: suspended ones have their own page.
+const backLink = computed(() =>
+    props.tenant.status === 'suspended' ? { href: '/tenants/inactive', label: 'Inactive tenants' } : { href: '/tenants', label: 'Active tenants' },
+);
 
 const subscriptionKindLabel = computed(() => (props.tenant.subscription?.kind === 'license' ? 'license' : 'trial'));
 
@@ -132,7 +128,6 @@ const resuming = ref(false);
 const impersonating = ref(false);
 const retrying = ref(false);
 const forcingActive = ref(false);
-const deleting = ref(false);
 
 async function suspend() {
     const confirmed = await confirm({
@@ -212,26 +207,6 @@ async function forceActive() {
         {},
         { onStart: () => (forcingActive.value = true), onFinish: () => (forcingActive.value = false) },
     );
-}
-
-function openDeleteModal(intent = 'delete') {
-    deleteConfirmName.value = '';
-    deleteIntent.value = intent;
-    showDeleteModal.value = true;
-}
-
-function confirmDelete() {
-    if (!canConfirmDelete.value) {
-        return;
-    }
-
-    router.delete(`/tenants/${props.tenant.id}`, {
-        onStart: () => (deleting.value = true),
-        onFinish: () => {
-            deleting.value = false;
-            showDeleteModal.value = false;
-        },
-    });
 }
 
 const trialForm = useForm({ trial_ends_at: props.tenant.trial_ends_at ?? '' });
@@ -360,7 +335,7 @@ function removeDomain(domain) {
 
 <template>
     <div>
-        <PageHeader :title="tenant.company_name" back-href="/tenants" back-label="All tenants">
+        <PageHeader :title="tenant.company_name" :back-href="backLink.href" :back-label="backLink.label">
             <template #meta>
                 <Badge :variant="statusBadgeVariant[tenant.status] ?? 'neutral'" pill>{{ statusLabel }}</Badge>
                 <Badge v-if="subscriptionBadge" :variant="subscriptionBadge.variant" pill>{{ subscriptionBadge.label }}</Badge>
@@ -400,10 +375,11 @@ function removeDomain(domain) {
         <div v-else-if="tenant.database_missing" class="mb-5 border-[1.5px] border-danger bg-danger-bg p-4" role="alert">
             <p class="text-sm font-semibold text-danger">Database missing</p>
             <p class="mt-1 text-sm text-danger">
-                This tenant is marked "{{ tenant.status }}" but its database doesn't actually exist - an
-                earlier provisioning run likely never finished. Users can't log in, and actions like
+                This tenant is marked "{{ tenant.status }}" but its database is missing or only partly set
+                up - an earlier provisioning run likely never finished. Users can't log in, and actions like
                 "Users" or "Impersonate" will fail until this is re-provisioned.
             </p>
+            <p v-if="tenant.provisioning_error" class="mt-1 text-sm break-words text-danger">Last error: {{ tenant.provisioning_error }}</p>
             <Button class="mt-3" variant="secondary" tone="purple" :loading="retrying" @click="retryProvisioning">
                 <RotateCw class="size-4" />
                 Re-provision database
@@ -495,17 +471,13 @@ function removeDomain(domain) {
             <div class="flex min-w-0 flex-col gap-5">
                 <Card v-if="tenant.status === 'provisioning' && isOwner" variant="panel" title="Provisioning controls" class="bg-bg-surface p-4 sm:p-5">
                     <p class="mb-3 text-sm text-text-muted">
-                        Manual overrides for a tenant stuck at Provisioning. Only use "Mark active" once you've
+                        Manual override for a tenant stuck at Provisioning. Only use "Mark active" once you've
                         confirmed its database and admin user actually exist.
                     </p>
                     <div class="flex flex-col gap-2">
                         <Button variant="secondary" tone="success" :loading="forcingActive" @click="forceActive">
                             <CircleCheck class="size-4" />
                             Mark active
-                        </Button>
-                        <Button variant="secondary" tone="danger" @click="openDeleteModal('cancel')">
-                            <XCircle class="size-4" />
-                            Cancel provisioning
                         </Button>
                     </div>
                 </Card>
@@ -672,7 +644,7 @@ function removeDomain(domain) {
             </div>
         </div>
 
-        <section class="mt-8 border-[1.5px] border-danger/40 bg-bg-surface" aria-labelledby="danger-zone-heading">
+        <section v-if="tenant.status !== 'provisioning'" class="mt-8 border-[1.5px] border-danger/40 bg-bg-surface" aria-labelledby="danger-zone-heading">
             <div class="flex items-center gap-2 border-b border-danger/20 bg-danger-bg/40 px-4 py-3 sm:px-5">
                 <ShieldAlert class="size-4 text-danger" aria-hidden="true" />
                 <h3 id="danger-zone-heading" class="text-sm font-bold text-danger">Danger zone</h3>
@@ -698,39 +670,9 @@ function removeDomain(domain) {
                         Resume tenant
                     </Button>
                 </div>
-                <div class="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-                    <div>
-                        <p class="text-sm font-semibold text-text-strong">Delete tenant</p>
-                        <p class="text-sm text-text-muted">Permanently deletes this tenant and its database. This cannot be undone.</p>
-                    </div>
-                    <Button class="shrink-0" variant="primary" tone="danger" @click="openDeleteModal('delete')">
-                        <Trash2 class="size-4" />
-                        Delete tenant
-                    </Button>
-                </div>
             </div>
         </section>
 
         <EditDomainModal v-model:open="showEditDomainModal" :tenant-id="tenant.id" :domain="editingDomain" />
-
-        <Modal v-model:open="showDeleteModal" :title="deleteIntent === 'cancel' ? 'Cancel provisioning' : 'Delete tenant'" size="compact">
-            <div class="flex items-start gap-2">
-                <AlertTriangle class="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
-                <p class="text-sm text-text-base">
-                    {{ deleteIntent === 'cancel' ? 'Cancel provisioning and delete this tenant?' : 'Delete this tenant and its database?' }}
-                    This cannot be undone. Type
-                    <span class="font-semibold text-text-strong">{{ tenant.company_name }}</span>
-                    to confirm.
-                </p>
-            </div>
-            <Input v-model="deleteConfirmName" type="text" class="mt-3" :placeholder="tenant.company_name" aria-label="Type the company name to confirm" />
-
-            <template #footer>
-                <Button variant="secondary" tone="neutral" @click="showDeleteModal = false">Keep tenant</Button>
-                <Button variant="primary" tone="danger" :disabled="!canConfirmDelete" :loading="deleting" @click="confirmDelete">
-                    {{ deleteIntent === 'cancel' ? 'Cancel provisioning' : 'Delete tenant' }}
-                </Button>
-            </template>
-        </Modal>
     </div>
 </template>

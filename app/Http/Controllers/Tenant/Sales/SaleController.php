@@ -37,6 +37,7 @@ use App\Support\Branches\BranchStockDisplay;
 use App\Support\Cbms\CbmsSendService;
 use App\Support\Money\Money;
 use App\Support\NepaliCalendar;
+use App\Support\Printing\BrowserPrintPage;
 use App\Support\Printing\NepaliSalesBill;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Barryvdh\DomPDF\PDF as DomPdf;
@@ -1009,7 +1010,7 @@ class SaleController extends Controller
         // The PDF itself is built inside the transaction too: if dompdf fails,
         // the print-log rows roll back, so a bill is never locked (and its
         // "Original" burned) without a printout having been produced.
-        $output = DB::transaction(function () use ($request, $sale, $company, $copies, $nepali): string {
+        return DB::transaction(function () use ($request, $sale, $company, $copies, $nepali): HttpResponse {
             /** @var Sale $locked */
             $locked = Sale::query()->whereKey($sale->getKey())->lockForUpdate()->firstOrFail();
             $locked->load(['customer', 'agent', 'bankAccount', 'lines.item', 'lines.itemUnit', 'journalVoucher', 'fiscalYear']);
@@ -1040,19 +1041,12 @@ class SaleController extends Controller
                 )->render();
             }
 
+            // stream() builds the PDF right here, or the browser page when an
+            // English bill carries a Nepali name.
             return $nepali
-                ? $this->nepaliPage($nepali, $this->stitchedCopies($rendered), $company, autoPrint: true)
-                : $this->salePdf($rendered, $company)->output();
+                ? response($this->browserPage($this->stitchedCopies($rendered), $company, autoPrint: true), 200, ['Content-Type' => 'text/html; charset=UTF-8'])
+                : $this->salePdf($rendered, $company)->stream("sale-{$sale->id}.pdf");
         });
-
-        if ($nepali) {
-            return response($output, 200, ['Content-Type' => 'text/html; charset=UTF-8']);
-        }
-
-        return response($output, 200, [
-            'Content-Type' => 'application/pdf',
-            'Content-Disposition' => 'inline; filename="sale-'.$sale->id.'.pdf"',
-        ]);
     }
 
     /**
@@ -1212,8 +1206,8 @@ class SaleController extends Controller
         ])->render();
 
         // No auto-print: the preview modal shows the page and has its own Print button.
-        if ($nepali) {
-            return response($this->nepaliPage($nepali, $html, $company, autoPrint: false), 200, ['Content-Type' => 'text/html; charset=UTF-8']);
+        if ($nepali || BrowserPrintPage::isNeededFor($html)) {
+            return response($this->browserPage($html, $company, autoPrint: false), 200, ['Content-Type' => 'text/html; charset=UTF-8']);
         }
 
         return $this->salePdf([$html], $company)->stream('estimate.pdf');
@@ -1233,9 +1227,9 @@ class SaleController extends Controller
         return in_array($company->print_paper_size, ['58mm', '80mm'], true);
     }
 
-    private function nepaliPage(NepaliSalesBill $nepali, string $html, CompanySetting $company, bool $autoPrint): string
+    private function browserPage(string $html, CompanySetting $company, bool $autoPrint): string
     {
-        return $nepali->page($html, $this->isThermal($company) ? $company->print_paper_size : null, $autoPrint);
+        return BrowserPrintPage::render($html, $this->isThermal($company) ? $company->print_paper_size : null, $autoPrint);
     }
 
     /**

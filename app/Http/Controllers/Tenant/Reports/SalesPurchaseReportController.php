@@ -41,9 +41,11 @@ use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Carbon\CarbonInterface;
 use Closure;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
@@ -82,6 +84,14 @@ use Maatwebsite\Excel\Facades\Excel;
  */
 class SalesPurchaseReportController extends Controller
 {
+    /** Documents read at a time by the two registers. */
+    private const REGISTER_CHUNK = 500;
+
+    /** Rows per page the register screens offer; the first is the default. */
+    private const REGISTER_PAGE_SIZES = [25, 50, 100];
+
+    private const REGISTER_TOTAL_COLUMNS = ['subtotal', 'nontaxable_amount', 'taxable_amount', 'vat_amount', 'round_off', 'total'];
+
     /** Ageing buckets, in days outstanding. */
     private const AGING_BUCKETS = ['current', 'days31_60', 'days61_90', 'days90Plus'];
 
@@ -100,11 +110,13 @@ class SalesPurchaseReportController extends Controller
         $paymentMode = $this->resolvePaymentMode($request);
         $search = $request->string('search')->trim()->toString();
         $branchFilter = BranchFilter::fromRequest($request);
-        $payload = $this->salesRegisterPayload($from, $to, $customerId, $storeId, $paymentMode, $search, $branchFilter);
+        $query = $this->salesRegisterQuery($from, $to, $customerId, $storeId, $paymentMode, $search, $branchFilter);
+        $page = $this->registerPage($request, $query);
 
         return Inertia::render('Tenant/Reports/SalesRegister', [
-            'sales' => $payload['rows'],
-            'totals' => $payload['totals'],
+            'sales' => $this->salesRegisterRows($page->getCollection(), $branchFilter),
+            'pagination' => Arr::except($page->toArray(), ['data', 'links']),
+            'totals' => $this->registerTotals($query),
             'search' => $search,
             'customers' => Customer::query()->orderBy('name')->get(['id', 'name']),
             'stores' => BranchStock::storeOptions($branchFilter, Store::where('is_active', true))->orderBy('name')->get(['id', 'name']),
@@ -125,8 +137,31 @@ class SalesPurchaseReportController extends Controller
      */
     public function salesRegisterPayload(string $from, string $to, ?int $customerId, ?int $storeId, ?string $paymentMode, string $search, BranchFilter $branchFilter): array
     {
-        $sales = Sale::query()
-            ->with(['customer:id,name', 'journalVoucher:id,voucher_type,voucher_number'])
+        $rows = collect();
+
+        // A chunk of models at a time: a busy year is tens of thousands of bills.
+        $this->salesRegisterQuery($from, $to, $customerId, $storeId, $paymentMode, $search, $branchFilter)
+            ->chunk(self::REGISTER_CHUNK, function (Collection $sales) use ($rows, $branchFilter): void {
+                $rows->push(...$this->salesRegisterRows($sales, $branchFilter));
+            });
+
+        return [
+            'rows' => $rows,
+            'totals' => $this->totalsFor($rows->where('status', 'posted'), self::REGISTER_TOTAL_COLUMNS),
+        ];
+    }
+
+    /**
+     * @return Builder<Sale>
+     */
+    private function salesRegisterQuery(string $from, string $to, ?int $customerId, ?int $storeId, ?string $paymentMode, string $search, BranchFilter $branchFilter): Builder
+    {
+        return Sale::query()
+            ->select([
+                'id', 'customer_id', 'branch_id', 'date', 'invoice_number', 'invoice_type', 'chalani_number', 'buyer_name',
+                'taxable_amount', 'nontaxable_amount', 'vat_amount', 'round_off', 'total', 'payment_mode', 'status',
+            ])
+            ->with('customer:id,name')
             ->whereDate('date', '>=', $from)
             ->whereDate('date', '<=', $to)
             ->tap(fn (Builder $query) => $branchFilter->applyToDocuments($query, 'sales.branch_id'))
@@ -144,10 +179,16 @@ class SalesPurchaseReportController extends Controller
                 });
             })
             ->orderBy('date')
-            ->orderBy('id')
-            ->get();
+            ->orderBy('id');
+    }
 
-        $rows = $sales->map(function (Sale $sale) use ($branchFilter) {
+    /**
+     * @param  Collection<int, Sale>  $sales
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function salesRegisterRows(Collection $sales, BranchFilter $branchFilter): Collection
+    {
+        return $sales->toBase()->map(function (Sale $sale) use ($branchFilter) {
             $subtotal = Money::of($sale->taxable_amount)->plus(Money::of($sale->nontaxable_amount))->toString();
 
             return [
@@ -168,13 +209,6 @@ class SalesPurchaseReportController extends Controller
                 ...$branchFilter->rowBranch($sale->branch_id),
             ];
         })->values();
-
-        $posted = $rows->filter(fn (array $row) => $row['status'] === 'posted')->values();
-
-        return [
-            'rows' => $rows,
-            'totals' => $this->totalsFor($posted, ['subtotal', 'nontaxable_amount', 'taxable_amount', 'vat_amount', 'round_off', 'total']),
-        ];
     }
 
     /**
@@ -194,11 +228,13 @@ class SalesPurchaseReportController extends Controller
         $paymentMode = $this->resolvePaymentMode($request);
         $search = $request->string('search')->trim()->toString();
         $branchFilter = BranchFilter::fromRequest($request);
-        $payload = $this->purchaseRegisterPayload($from, $to, $supplierId, $storeId, $paymentMode, $search, $branchFilter);
+        $query = $this->purchaseRegisterQuery($from, $to, $supplierId, $storeId, $paymentMode, $search, $branchFilter);
+        $page = $this->registerPage($request, $query);
 
         return Inertia::render('Tenant/Reports/PurchaseRegister', [
-            'purchases' => $payload['rows'],
-            'totals' => $payload['totals'],
+            'purchases' => $this->purchaseRegisterRows($page->getCollection(), $branchFilter),
+            'pagination' => Arr::except($page->toArray(), ['data', 'links']),
+            'totals' => $this->registerTotals($query),
             'search' => $search,
             'suppliers' => Supplier::query()->orderBy('name')->get(['id', 'name']),
             'stores' => BranchStock::storeOptions($branchFilter, Store::where('is_active', true))->orderBy('name')->get(['id', 'name']),
@@ -219,7 +255,30 @@ class SalesPurchaseReportController extends Controller
      */
     public function purchaseRegisterPayload(string $from, string $to, ?int $supplierId, ?int $storeId, ?string $paymentMode, string $search, BranchFilter $branchFilter): array
     {
-        $purchases = Purchase::query()
+        $rows = collect();
+
+        // A chunk of models at a time: a busy year is tens of thousands of bills.
+        $this->purchaseRegisterQuery($from, $to, $supplierId, $storeId, $paymentMode, $search, $branchFilter)
+            ->chunk(self::REGISTER_CHUNK, function (Collection $purchases) use ($rows, $branchFilter): void {
+                $rows->push(...$this->purchaseRegisterRows($purchases, $branchFilter));
+            });
+
+        return [
+            'rows' => $rows,
+            'totals' => $this->totalsFor($rows->where('status', 'posted'), self::REGISTER_TOTAL_COLUMNS),
+        ];
+    }
+
+    /**
+     * @return Builder<Purchase>
+     */
+    private function purchaseRegisterQuery(string $from, string $to, ?int $supplierId, ?int $storeId, ?string $paymentMode, string $search, BranchFilter $branchFilter): Builder
+    {
+        return Purchase::query()
+            ->select([
+                'id', 'supplier_id', 'journal_voucher_id', 'branch_id', 'date', 'purchase_number', 'bill_number', 'pan_number',
+                'taxable_amount', 'nontaxable_amount', 'vat_amount', 'round_off', 'total', 'payment_mode', 'status',
+            ])
             ->with(['supplier:id,name,tpin', 'journalVoucher:id,voucher_type,voucher_number,series_branch_id'])
             ->whereDate('date', '>=', $from)
             ->whereDate('date', '<=', $to)
@@ -236,18 +295,26 @@ class SalesPurchaseReportController extends Controller
                 });
             })
             ->orderBy('date')
-            ->orderBy('id')
-            ->get();
+            ->orderBy('id');
+    }
 
+    /**
+     * @param  Collection<int, Purchase>  $purchases
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function purchaseRegisterRows(Collection $purchases, BranchFilter $branchFilter): Collection
+    {
         JournalVoucher::loadSeriesBranches($purchases->pluck('journalVoucher'));
 
-        $rows = $purchases->map(function (Purchase $purchase) use ($branchFilter) {
+        return $purchases->toBase()->map(function (Purchase $purchase) use ($branchFilter) {
             $subtotal = Money::of($purchase->taxable_amount)->plus(Money::of($purchase->nontaxable_amount))->toString();
 
             return [
                 'id' => $purchase->id,
                 'date' => $purchase->date->toDateString(),
-                'voucher_number' => $purchase->journalVoucher?->displayNumber(),
+                // The bill's own number: an edited purchase is reposted under a
+                // voucher from another series but keeps the number it was issued.
+                'voucher_number' => $purchase->purchase_number ?? $purchase->journalVoucher?->displayNumber(),
                 'bill_number' => $purchase->bill_number,
                 'pan_number' => $purchase->pan_number ?: $purchase->supplier?->tpin,
                 'supplier' => $purchase->supplier?->name,
@@ -262,12 +329,47 @@ class SalesPurchaseReportController extends Controller
                 ...$branchFilter->rowBranch($purchase->branch_id),
             ];
         })->values();
+    }
 
-        $posted = $rows->filter(fn (array $row) => $row['status'] === 'posted')->values();
+    /**
+     * One screen page of a register; a page past the end shows the last one.
+     *
+     * @param  Builder<Sale>|Builder<Purchase>  $query
+     */
+    private function registerPage(Request $request, Builder $query): LengthAwarePaginator
+    {
+        $perPage = $request->integer('per_page');
+        $perPage = in_array($perPage, self::REGISTER_PAGE_SIZES, true) ? $perPage : self::REGISTER_PAGE_SIZES[0];
+        $page = $query->clone()->paginate($perPage);
+
+        if ($page->currentPage() > $page->lastPage()) {
+            $page = $query->clone()->paginate($perPage, page: $page->lastPage());
+        }
+
+        return $page->withQueryString();
+    }
+
+    /**
+     * Posted-only totals of every bill the register lists, not just the page on
+     * screen. Summed by the database as whole paisa, so they are exact and equal
+     * to totalsFor() over the full payload.
+     *
+     * @param  Builder<Sale>|Builder<Purchase>  $query
+     * @return array<string, string>
+     */
+    private function registerTotals(Builder $query): array
+    {
+        $cast = $query->getConnection()->getDriverName() === 'sqlite' ? 'INTEGER' : 'SIGNED';
+        $columns = array_values(array_diff(self::REGISTER_TOTAL_COLUMNS, ['subtotal']));
+        $sums = $query->clone()->where('status', 'posted')->toBase()->reorder()
+            ->select([])
+            ->selectRaw(implode(', ', array_map(fn (string $column): string => "COALESCE(SUM(CAST(ROUND({$column} * 100) AS {$cast})), 0) as {$column}_paisa", $columns)))
+            ->first();
+        $money = fn (string $column): Money => Money::of((string) BigDecimal::ofUnscaledValue((string) $sums->{$column.'_paisa'}, 2));
 
         return [
-            'rows' => $rows,
-            'totals' => $this->totalsFor($posted, ['subtotal', 'nontaxable_amount', 'taxable_amount', 'vat_amount', 'round_off', 'total']),
+            'subtotal' => $money('taxable_amount')->plus($money('nontaxable_amount'))->toString(),
+            ...collect($columns)->mapWithKeys(fn (string $column): array => [$column => $money($column)->toString()])->all(),
         ];
     }
 

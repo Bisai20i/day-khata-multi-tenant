@@ -6,7 +6,7 @@ use App\Enums\SubscriptionState;
 use App\Enums\TenantStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Central\UpdateTenantModulesRequest;
-use App\Jobs\CreateTenantFirstAdmin;
+use App\Jobs\ProvisionTenant;
 use App\Mail\TenantSuspensionMail;
 use App\Models\PlatformAdminActivityLog;
 use App\Models\PlatformSetting;
@@ -27,9 +27,6 @@ use Inertia\Response;
 use Stancl\JobPipeline\JobPipeline;
 use Stancl\Tenancy\Database\Models\Domain;
 use Stancl\Tenancy\Events\TenantCreated;
-use Stancl\Tenancy\Jobs\CreateDatabase;
-use Stancl\Tenancy\Jobs\MigrateDatabase;
-use Stancl\Tenancy\Jobs\SeedDatabase;
 use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 use Throwable;
 
@@ -43,18 +40,45 @@ class TenantController extends Controller
     public const DEFAULT_ADMIN_EMAIL = 'daykhatapvtltd@gmail.com';
 
     /**
-     * Display a listing of the tenants, each with its domain. Searchable by
-     * company name, contact email, or domain, and filterable by status and by
-     * subscription state (in grace, expired); paginated - fine to load
-     * everything unpaginated at today's tenant count, but that breaks down as
-     * it grows.
+     * The tenants in use. One still being provisioned is listed here too, so
+     * a tenant that is being set up (or got stuck) stays findable.
      */
     public function index(Request $request): Response
+    {
+        return $this->renderList($request, 'active', [TenantStatus::Active, TenantStatus::Provisioning]);
+    }
+
+    /**
+     * The suspended tenants. A tenant is never deleted (its records must be
+     * retained), so this is where one taken out of use stays.
+     */
+    public function inactive(Request $request): Response
+    {
+        return $this->renderList($request, 'inactive', [TenantStatus::Suspended]);
+    }
+
+    /**
+     * Render a listing of the tenants in the given statuses, each with its
+     * domain. Searchable by company name, contact email, or domain, and
+     * filterable by status (within the given ones only) and by subscription
+     * state (in grace, expired); paginated - fine to load everything
+     * unpaginated at today's tenant count, but that breaks down as it grows.
+     *
+     * @param  'active'|'inactive'  $list
+     * @param  list<TenantStatus>  $statuses
+     */
+    private function renderList(Request $request, string $list, array $statuses): Response
     {
         $search = $request->filled('search') ? trim($request->string('search')->toString()) : null;
         $status = $request->filled('status') ? TenantStatus::tryFrom($request->string('status')->toString()) : null;
         $subscriptionQuery = $request->query('subscription');
         $subscription = is_string($subscriptionQuery) ? SubscriptionState::tryFrom($subscriptionQuery) : null;
+
+        // A status that belongs to the other list is ignored like any other
+        // unknown value.
+        if (! in_array($status, $statuses, true)) {
+            $status = null;
+        }
 
         // "Active" is not offered as a filter, so it is ignored like any other
         // unknown value.
@@ -64,6 +88,7 @@ class TenantController extends Controller
 
         $tenants = Tenant::query()
             ->with('domains')
+            ->whereIn('status', $statuses)
             ->when($search, function ($query, string $search): void {
                 $query->where(function ($query) use ($search): void {
                     $query->where('company_name', 'like', "%{$search}%")
@@ -90,13 +115,14 @@ class TenantController extends Controller
         ]);
 
         return Inertia::render('Central/Tenants/Index', [
+            'list' => $list,
             'tenants' => $tenants,
             'filters' => [
                 'search' => $search,
                 'status' => $status?->value,
                 'subscription' => $subscription?->value,
             ],
-            'statusOptions' => collect(TenantStatus::cases())
+            'statusOptions' => collect($statuses)
                 ->map(fn (TenantStatus $status): array => ['value' => $status->value, 'label' => ucfirst($status->value)])
                 ->values(),
             'subscriptionOptions' => [
@@ -285,7 +311,7 @@ class TenantController extends Controller
         // created_at has no fractional-second precision, so two entries
         // recorded within the same second (e.g. a fast retry-then-fail loop)
         // would otherwise sort arbitrarily against each other.
-        $lastFailure = $tenant->status === TenantStatus::Provisioning
+        $lastFailure = $tenant->status === TenantStatus::Provisioning || $tenant->provisioning_incomplete
             ? PlatformAdminActivityLog::where('tenant_id', $tenant->id)
                 ->where('action', 'provisioning.failed')
                 ->latest('created_at')
@@ -329,8 +355,9 @@ class TenantController extends Controller
                 // Tenant::databaseExists()). Not computed while genuinely
                 // still Provisioning - that state already has its own
                 // error banner/retry flow, and a database not existing yet
-                // is completely expected mid-pipeline, not a fault.
-                'database_missing' => $tenant->status !== TenantStatus::Provisioning && ! $tenant->databaseExists(),
+                // is completely expected mid-pipeline, not a fault. A database
+                // left half built by a failed re-provision counts as missing.
+                'database_missing' => $tenant->status !== TenantStatus::Provisioning && $tenant->needsProvisioning(),
                 // What the tenant can actually use (always_on and required
                 // modules included), so the checkboxes show the real state
                 // even for a legacy row stored in non-canonical form.
@@ -378,6 +405,10 @@ class TenantController extends Controller
                 ];
             });
         } catch (Throwable) {
+            // Tenancy stays initialized when run() throws (e.g. a half-built
+            // database without a users table).
+            tenancy()->end();
+
             return [null, []];
         }
     }
@@ -423,10 +454,18 @@ class TenantController extends Controller
     }
 
     /**
-     * Suspend a tenant, blocking further access to its subdomain.
+     * Suspend a tenant, blocking further access to its subdomain. Active
+     * tenants only: suspending a still-provisioning one and then resuming it
+     * would make it Active without the owner-only forceActive().
      */
     public function suspend(Tenant $tenant): RedirectResponse
     {
+        if ($tenant->status !== TenantStatus::Active) {
+            return redirect()
+                ->route('central.tenants.show', $tenant)
+                ->with('status', 'Only an active tenant can be suspended.');
+        }
+
         $tenant->update(['status' => TenantStatus::Suspended, 'suspended_at' => now()]);
 
         if ($tenant->contact_email !== null) {
@@ -456,6 +495,12 @@ class TenantController extends Controller
      */
     public function resume(Tenant $tenant): RedirectResponse
     {
+        if ($tenant->status !== TenantStatus::Suspended) {
+            return redirect()
+                ->route('central.tenants.show', $tenant)
+                ->with('status', 'Only a suspended tenant can be resumed.');
+        }
+
         $tenant->update(['status' => TenantStatus::Active, 'suspended_at' => null]);
 
         PlatformAdminActivityLog::record('tenant.resume', $tenant);
@@ -466,18 +511,14 @@ class TenantController extends Controller
     }
 
     /**
-     * Re-run the CreateDatabase/MigrateDatabase/SeedDatabase/
-     * CreateTenantFirstAdmin pipeline for a tenant stuck in Provisioning
-     * after a failed run (see App\Listeners\RecordProvisioningFailure), OR
-     * for a tenant whose `status` says Active/Suspended but whose database
-     * genuinely doesn't exist (see Tenant::databaseExists()) - the same
-     * broken state, just with a stale status flag from before that check
-     * existed. Safe to re-run in both cases: pending_admin is only ever
-     * cleared once CreateTenantFirstAdmin actually succeeds, so it's still
-     * present for a retry to pick up regardless of which pipeline step
-     * failed or how long ago. Refuses on a tenant whose database genuinely
-     * already exists, since CreateDatabase would truncate a real, working
-     * database back to empty.
+     * Run provisioning again (App\Jobs\ProvisionTenant) for a tenant stuck in
+     * Provisioning after a failed run (see App\Listeners\RecordProvisioningFailure),
+     * OR for one whose `status` says Active/Suspended but whose database is
+     * missing or only half built. It carries on from whatever the earlier run
+     * left behind; pending_admin is only cleared once a run finishes, so a
+     * retry still finds it. A tenant that did finish once and then lost its
+     * database has none left, so its rebuilt database has no user. Refuses on a tenant with a working
+     * database, and while another run is still in progress.
      *
      * Still-Provisioning tenants keep firing the TenantCreated event, whose
      * listener is registered ->shouldBeQueued(true) (see
@@ -494,33 +535,40 @@ class TenantController extends Controller
      */
     public function retryProvisioning(Tenant $tenant): RedirectResponse
     {
-        $eligible = $tenant->status === TenantStatus::Provisioning || ! $tenant->databaseExists();
-
-        if (! $eligible) {
+        if (! $tenant->needsProvisioning()) {
             return redirect()
                 ->route('central.tenants.show', $tenant)
                 ->with('status', 'This tenant already has a database - nothing to retry.');
         }
 
-        if ($tenant->status === TenantStatus::Provisioning) {
-            event(new TenantCreated($tenant));
-        } else {
-            try {
+        if (ProvisionTenant::isRunningFor($tenant)) {
+            return redirect()
+                ->route('central.tenants.show', $tenant)
+                ->with('status', 'Provisioning is already running for this tenant. If it was interrupted, try again in 30 minutes.');
+        }
+
+        $viaQueue = $tenant->status === TenantStatus::Provisioning;
+
+        try {
+            if ($viaQueue) {
+                event(new TenantCreated($tenant));
+            } else {
                 dispatch_sync(
                     JobPipeline::make([
-                        CreateDatabase::class,
-                        MigrateDatabase::class,
-                        SeedDatabase::class,
-                        CreateTenantFirstAdmin::class,
+                        ProvisionTenant::class,
                     ])->send(fn (): Tenant => $tenant)->executable([$tenant])
                 );
-            } catch (Throwable $e) {
-                PlatformAdminActivityLog::record('provisioning.failed', $tenant, ['error' => $e->getMessage()]);
-
-                return redirect()
-                    ->route('central.tenants.show', $tenant)
-                    ->with('status', "Provisioning failed: {$e->getMessage()}");
             }
+        } catch (Throwable $e) {
+            // On the sync queue connection a queued run fails right here too,
+            // but RecordProvisioningFailure has already logged that one.
+            if (! $viaQueue) {
+                PlatformAdminActivityLog::record('provisioning.failed', $tenant, ['error' => $e->getMessage()]);
+            }
+
+            return redirect()
+                ->route('central.tenants.show', $tenant)
+                ->with('status', "Provisioning failed: {$e->getMessage()}");
         }
 
         PlatformAdminActivityLog::record('tenant.retry_provisioning', $tenant);
@@ -547,6 +595,14 @@ class TenantController extends Controller
                 ->with('status', 'Only a still-provisioning tenant can be forced active.');
         }
 
+        if (ProvisionTenant::isRunningFor($tenant)) {
+            return redirect()
+                ->route('central.tenants.show', $tenant)
+                ->with('status', 'Provisioning is still running for this tenant. Wait for it to finish.');
+        }
+
+        // The admin vouches for the database, so a retry must not touch it.
+        $tenant->provisioning_incomplete = null;
         $tenant->update(['status' => TenantStatus::Active]);
 
         PlatformAdminActivityLog::record('tenant.force_active', $tenant);
@@ -760,27 +816,5 @@ class TenantController extends Controller
         ]);
 
         return Inertia::location($signedUrl);
-    }
-
-    /**
-     * Delete a tenant, cascading to its domains (DB FK) and its database
-     * (via the TenantDeleted job pipeline).
-     */
-    public function destroy(Tenant $tenant): RedirectResponse
-    {
-        // Recorded before delete(), not after: platform_admin_activity_logs.
-        // tenant_id is a real FK (nullOnDelete), and delete() kicks off the
-        // async TenantDeleted job pipeline that drops the tenant's database -
-        // logging afterwards would race that pipeline and risks losing who
-        // deleted it if the FK insert fails against an already-gone row.
-        PlatformAdminActivityLog::record('tenant.delete', $tenant, [
-            'company_name' => $tenant->company_name,
-        ]);
-
-        $tenant->delete();
-
-        return redirect()
-            ->route('central.tenants.index')
-            ->with('status', 'Tenant deleted.');
     }
 }

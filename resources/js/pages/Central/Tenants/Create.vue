@@ -56,7 +56,7 @@ function submit() {
             title="New tenant"
             description="Create a company workspace with its own web address and first admin user. Fields marked * are required."
             back-href="/tenants"
-            back-label="All tenants"
+            back-label="Active tenants"
         />
 
         <form class="flex flex-1 flex-col gap-8" @submit.prevent="submit">

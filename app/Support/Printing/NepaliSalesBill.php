@@ -130,22 +130,4 @@ class NepaliSalesBill
 
         return ['tr' => $this, 'logoSrc' => $logo];
     }
-
-    /**
-     * Turns the rendered bill into a browser page: Devanagari fonts and screen
-     * layout, plus (for a real print, not the estimate preview) the script that
-     * opens the print dialog. The script is an external same-origin file
-     * because the CSP forbids inline scripts.
-     */
-    public function page(string $html, ?string $thermalWidth, bool $autoPrint): string
-    {
-        $head = view('pdf.partials.nepali-print', ['thermalWidth' => $thermalWidth])->render();
-        $html = substr_replace($html, $head.'</head>', (int) stripos($html, '</head>'), strlen('</head>'));
-
-        if (! $autoPrint) {
-            return $html;
-        }
-
-        return substr_replace($html, '<script src="/js/print-bill.js"></script></body>', (int) strripos($html, '</body>'), strlen('</body>'));
-    }
 }

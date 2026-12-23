@@ -1,9 +1,9 @@
 <?php
 
 use App\Models\PlatformAdmin;
-use App\Models\PlatformAdminActivityLog;
 use App\Models\Tenant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Route;
 
 uses(RefreshDatabase::class);
 
@@ -11,66 +11,33 @@ afterEach(function () {
     Tenant::all()->each(fn (Tenant $tenant) => $tenant->delete());
 });
 
-test('deleting a tenant removes its database from disk', function () {
-    $admin = PlatformAdmin::factory()->create();
+test('a platform owner cannot delete a tenant or its database', function () {
+    $owner = PlatformAdmin::factory()->create();
 
-    $this->actingAs($admin, 'platform')->post(route('central.tenants.store'), [
-        'company_name' => 'Deleteme Inc',
-        'subdomain' => 'deleteme',
+    $this->actingAs($owner, 'platform')->post(route('central.tenants.store'), [
+        'company_name' => 'Keepme Inc',
+        'subdomain' => 'keepme',
         'contact_email' => null,
         'admin_name' => 'Admin',
-        'admin_email' => 'admin@deleteme.test',
+        'admin_email' => 'admin@keepme.test',
         'admin_password' => 'password123',
     ]);
 
-    $tenant = Tenant::where('company_name', 'Deleteme Inc')->firstOrFail();
+    $tenant = Tenant::where('company_name', 'Keepme Inc')->firstOrFail();
     // Asked through tenancy's database manager so it holds on SQLite and MySQL.
     $database = $tenant->database();
 
     expect($database->manager()->databaseExists($database->getName()))->toBeTrue();
 
-    $this->actingAs($admin, 'platform')
-        ->delete(route('central.tenants.destroy', $tenant))
-        ->assertRedirect(route('central.tenants.index'));
+    // The URI still answers other verbs, so the refusal is a 405, not a 404.
+    $this->actingAs($owner, 'platform')
+        ->delete(route('central.tenants.show', $tenant))
+        ->assertMethodNotAllowed();
 
-    expect($database->manager()->databaseExists($database->getName()))->toBeFalse();
-    expect(Tenant::find($tenant->id))->toBeNull();
-
-    // The log is written before $tenant->delete() runs (see the ordering
-    // note in TenantController::destroy()) precisely so it survives the
-    // tenant being gone. platform_admin_activity_logs.tenant_id is a real
-    // FK with nullOnDelete, and this app's default config (database.php:
-    // `foreign_key_constraints` => true, not overridden for tests) means
-    // SQLite actually enforces it here - the row is expected to survive
-    // with its tenant_id nulled out, not be removed.
-    $log = PlatformAdminActivityLog::where('action', 'tenant.delete')
-        ->where('platform_admin_id', $admin->id)
-        ->latest('id')
-        ->first();
-
-    expect($log)->not->toBeNull()
-        ->and($log->metadata['company_name'] ?? null)->toBe('Deleteme Inc')
-        ->and($log->tenant_id)->toBeNull();
+    expect(Tenant::find($tenant->id))->not->toBeNull()
+        ->and($database->manager()->databaseExists($database->getName()))->toBeTrue();
 });
 
-test('a support admin cannot delete a tenant', function () {
-    $owner = PlatformAdmin::factory()->create();
-    $support = PlatformAdmin::factory()->support()->create();
-
-    $this->actingAs($owner, 'platform')->post(route('central.tenants.store'), [
-        'company_name' => 'Ownedbyowner Inc',
-        'subdomain' => 'ownedbyowner',
-        'contact_email' => null,
-        'admin_name' => 'Admin',
-        'admin_email' => 'admin@ownedbyowner.test',
-        'admin_password' => 'password123',
-    ]);
-
-    $tenant = Tenant::where('company_name', 'Ownedbyowner Inc')->firstOrFail();
-
-    $this->actingAs($support, 'platform')
-        ->delete(route('central.tenants.destroy', $tenant))
-        ->assertForbidden();
-
-    expect(Tenant::find($tenant->id))->not->toBeNull();
+test('no route exists for deleting a tenant', function () {
+    expect(Route::has('central.tenants.destroy'))->toBeFalse();
 });

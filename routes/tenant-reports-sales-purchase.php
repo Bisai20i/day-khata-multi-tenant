@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Http\Controllers\Tenant\Reports\AbbreviatedSalesSummaryController;
+use App\Http\Controllers\Tenant\Reports\BillItemLedgerController;
 use App\Http\Controllers\Tenant\Reports\RegisterDownloadController;
 use App\Http\Controllers\Tenant\Reports\SalesPurchaseRegisterExportController;
 use App\Http\Controllers\Tenant\Reports\SalesPurchaseReportController;
@@ -70,6 +71,24 @@ Route::name('tenant.reports.')->prefix('reports')->group(function () {
                 ->name("{$book}.{$format}");
         }
     }
+    // Sales and Purchase Ledger: every posted bill with its item lines.
+    foreach ([
+        'sales-ledger' => 'sales_reports',
+        'purchase-ledger' => 'purchase_reports',
+    ] as $ledger => $permissionGroup) {
+        Route::get("/{$ledger}", [BillItemLedgerController::class, 'index'])
+            ->defaults('ledger', $ledger)
+            ->middleware("can:{$permissionGroup}.view")
+            ->name($ledger);
+
+        foreach (['export', 'csv', 'pdf'] as $download) {
+            Route::get("/{$ledger}/{$download}", [BillItemLedgerController::class, $download])
+                ->defaults('ledger', $ledger)
+                ->middleware(["can:{$permissionGroup}.view", "can:{$permissionGroup}.export"])
+                ->name("{$ledger}.{$download}");
+        }
+    }
+
     // PDF and XML downloads of the sales and purchase registers (ird.md #10).
     foreach ([
         'sales-register' => 'sales_reports',

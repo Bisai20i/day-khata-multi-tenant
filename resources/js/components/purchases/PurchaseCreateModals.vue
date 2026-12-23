@@ -2,7 +2,7 @@
 import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
 import CheckboxField from '@/components/ui/CheckboxField.vue';
-import Combobox from '@/components/ui/Combobox.vue';
+import ItemCategoryPicker from '@/components/inventory/ItemCategoryPicker.vue';
 import Modal from '@/components/ui/Modal.vue';
 import Label from '@/components/ui/Label.vue';
 import AreaSelect from '@/components/parties/AreaSelect.vue';
@@ -64,7 +64,7 @@ defineEmits(['close-supplier', 'submit-supplier', 'close-item', 'submit-item']);
                 </div>
                 <div>
                     <Label class="mb-1">Category</Label>
-                    <Combobox
+                    <ItemCategoryPicker
                         :model-value="itemForm.item_category_id"
                         :options="itemCategoryOptions"
                         placeholder="Select category"

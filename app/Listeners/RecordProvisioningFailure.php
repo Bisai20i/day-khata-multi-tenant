@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Listeners;
 
 use App\Jobs\CreateTenantFirstAdmin;
+use App\Jobs\ProvisionTenant;
 use App\Models\PlatformAdminActivityLog;
 use App\Models\Tenant;
 use Illuminate\Queue\Events\JobFailed;
@@ -12,13 +13,12 @@ use Stancl\JobPipeline\JobPipeline;
 use Throwable;
 
 /**
- * Tenant provisioning (TenancyServiceProvider's TenantCreated pipeline:
- * CreateDatabase/MigrateDatabase/SeedDatabase/CreateTenantFirstAdmin) runs
- * as a single queued Stancl\JobPipeline\JobPipeline job. None of its steps
- * define a failed() method, so JobPipeline::handle() re-throws any
- * exception one of them raises instead of swallowing it - that failure
- * propagates out and fails the outer JobPipeline job, which is what this
- * listener catches.
+ * Tenant provisioning (TenancyServiceProvider's TenantCreated pipeline, whose
+ * one step is App\Jobs\ProvisionTenant) runs as a single queued
+ * Stancl\JobPipeline\JobPipeline job. ProvisionTenant defines no failed()
+ * method, so JobPipeline::handle() re-throws any exception it raises instead
+ * of swallowing it - that failure propagates out and fails the outer
+ * JobPipeline job, which is what this listener catches.
  *
  * Deliberately not parsing the failed_jobs table (tenant id isn't a
  * queryable column there, and the payload shape is an implementation
@@ -41,6 +41,10 @@ class RecordProvisioningFailure
         if ($tenant === null) {
             return;
         }
+
+        // A worker timeout fails the job from inside a running step, while
+        // tenancy is still initialized; the log is in the central database.
+        tenancy()->end();
 
         PlatformAdminActivityLog::record('provisioning.failed', $tenant, [
             'error' => $event->exception->getMessage(),
@@ -71,7 +75,10 @@ class RecordProvisioningFailure
             return null;
         }
 
-        if (! $command instanceof JobPipeline || ! in_array(CreateTenantFirstAdmin::class, $command->jobs, true)) {
+        // CreateTenantFirstAdmin was a step of its own in pipelines queued
+        // before ProvisionTenant existed.
+        if (! $command instanceof JobPipeline
+            || array_intersect([ProvisionTenant::class, CreateTenantFirstAdmin::class], $command->jobs) === []) {
             return null;
         }
 

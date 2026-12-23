@@ -68,6 +68,9 @@ class ChartOfAccountsSeeder extends Seeder
      * Every head, group, subgroup and account also carries a Nepali display
      * name (name_np). Existing tenants get the same values from
      * 2026_11_21_120100_backfill_nepali_names_for_default_accounts.
+     *
+     * Rows that already exist are kept as they are, so a failed provisioning
+     * run can be retried (App\Jobs\ProvisionTenant).
      */
     public function run(): void
     {
@@ -79,8 +82,7 @@ class ChartOfAccountsSeeder extends Seeder
             'Income' => 'आय',
             'Expenses' => 'खर्च',
             'Capital' => 'पुँजी',
-        ])->mapWithKeys(fn (string $nameNp, string $name) => [$name => AccountHead::create([
-            'name' => $name,
+        ])->mapWithKeys(fn (string $nameNp, string $name) => [$name => AccountHead::firstOrCreate(['name' => $name], [
             'name_np' => $nameNp,
             'is_profit_and_loss' => in_array($name, $profitAndLossHeads, true),
         ])]);
@@ -96,9 +98,10 @@ class ChartOfAccountsSeeder extends Seeder
             ['head' => 'Expenses', 'name' => 'Direct Expenses', 'name_np' => 'प्रत्यक्ष खर्च'],
             ['head' => 'Expenses', 'name' => 'Indirect Expenses', 'name_np' => 'अप्रत्यक्ष खर्च'],
             ['head' => 'Capital', 'name' => 'Capital Account', 'name_np' => 'पुँजी खाता'],
-        ])->mapWithKeys(fn (array $group) => [$group['name'] => AccountGroup::create([
+        ])->mapWithKeys(fn (array $group) => [$group['name'] => AccountGroup::firstOrCreate([
             'account_head_id' => $heads[$group['head']]->id,
             'name' => $group['name'],
+        ], [
             'name_np' => $group['name_np'],
         ])]);
 
@@ -111,9 +114,10 @@ class ChartOfAccountsSeeder extends Seeder
             ['group' => 'Current Liabilities', 'name' => 'Sales Agents', 'name_np' => 'बिक्री एजेन्टहरू'],
             ['group' => 'Current Liabilities', 'name' => 'Salary Payable', 'name_np' => 'तलब भुक्तानी योग्य'],
             ['group' => 'Capital Account', 'name' => 'Reserve Surplus', 'name_np' => 'जगेडा तथा बचत'],
-        ])->mapWithKeys(fn (array $subgroup) => [$subgroup['name'] => AccountSubgroup::create([
+        ])->mapWithKeys(fn (array $subgroup) => [$subgroup['name'] => AccountSubgroup::firstOrCreate([
             'account_group_id' => $groups[$subgroup['group']]->id,
             'name' => $subgroup['name'],
+        ], [
             'name_np' => $subgroup['name_np'],
         ])]);
 
@@ -169,10 +173,9 @@ class ChartOfAccountsSeeder extends Seeder
         ];
 
         foreach ($defaultAccounts as $account) {
-            Account::create([
+            Account::firstOrCreate(['code' => $account['code']], [
                 'account_group_id' => isset($account['group']) ? $groups[$account['group']]->id : null,
                 'account_subgroup_id' => isset($account['subgroup']) ? $subgroups[$account['subgroup']]->id : null,
-                'code' => $account['code'],
                 'name' => $account['name'],
                 'name_np' => $account['name_np'],
             ]);
@@ -182,8 +185,7 @@ class ChartOfAccountsSeeder extends Seeder
         // each mapped to its expense account above. Existing tenants get the
         // same rows from 2026_11_05_100100_add_hr_accounts_and_pay_components.
         foreach (HrAccounts::STARTER_COMPONENTS as $sortOrder => $component) {
-            PayComponent::create([
-                'code' => $component['code'],
+            PayComponent::firstOrCreate(['code' => $component['code']], [
                 'name' => $component['name'],
                 'kind' => PayComponent::KIND_EARNING,
                 'expense_account_id' => Account::where('code', $component['account'])->value('id'),

@@ -32,10 +32,10 @@ const page = usePage();
 useLayoutChrome('Dashboard');
 
 const statCards = [
-    { key: 'total', label: 'Total tenants', value: props.stats.total, hint: 'All companies on the platform', href: '/tenants', icon: Users, tone: 'bg-primary-tint text-primary' },
+    { key: 'total', label: 'Total tenants', value: props.stats.total, hint: 'Including suspended companies', href: '/tenants', icon: Users, tone: 'bg-primary-tint text-primary' },
     { key: 'active', label: 'Active', value: props.stats.active, hint: 'Live and in use', href: '/tenants?status=active', icon: CircleCheck, tone: 'bg-success-bg text-success' },
     { key: 'provisioning', label: 'Provisioning', value: props.stats.provisioning, hint: 'Still being set up', href: '/tenants?status=provisioning', icon: Hourglass, tone: 'bg-warning-bg text-warning-text' },
-    { key: 'suspended', label: 'Suspended', value: props.stats.suspended, hint: 'Access is blocked', href: '/tenants?status=suspended', icon: CirclePause, tone: 'bg-danger-bg text-danger' },
+    { key: 'suspended', label: 'Suspended', value: props.stats.suspended, hint: 'Access is blocked', href: '/tenants/inactive', icon: CirclePause, tone: 'bg-danger-bg text-danger' },
     { key: 'created_this_week', label: 'New this week', value: props.stats.created_this_week, hint: 'Created in the last 7 days', href: '/tenants', icon: CalendarDays, tone: 'bg-bg-muted text-text-muted' },
     { key: 'created_this_month', label: 'New this month', value: props.stats.created_this_month, hint: 'Created this calendar month', href: '/tenants', icon: CalendarRange, tone: 'bg-bg-muted text-text-muted' },
 ];
