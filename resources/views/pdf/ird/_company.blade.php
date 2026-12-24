@@ -36,7 +36,7 @@
             @if($isEstimate)
                 {{ $tr('Estimate') }}<br>{{ $tr('Not a Tax Invoice') }}
             @else
-                {{ $printCopyNumber > 1 ? $tr('Copy of Original').' - '.($printCopyNumber - 1) : $tr('Original') }}
+                {{ $printCopyNumber > 1 ? $tr('Copy of Original').' - '.$fig($printCopyNumber - 1) : $tr('Original') }}
             @endif
         </td>
     </tr>

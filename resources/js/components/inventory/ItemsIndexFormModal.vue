@@ -195,7 +195,8 @@ const { showModal, editing, addAnother, savedNotice, isDirty, openCreate, openEd
 // sense for counted stock, so they are always stockable (the server enforces
 // the same rule). Their class is fixed once the item has moved, because its
 // value already sits in that class's inventory account.
-const isPerpetualClass = computed(() => form.inventory_class !== 'trading');
+const isPerpetualClass = computed(() => ['raw_material', 'finished_good'].includes(form.inventory_class));
+const isServiceClass = computed(() => form.inventory_class === 'service');
 const inventoryClassLocked = computed(() => !!editing.value?.has_stock_movements);
 
 watch(
@@ -206,6 +207,22 @@ watch(
         }
     },
 );
+
+// A service is never stocked (the server enforces the same rule). Leaving
+// Service puts back what the item being edited was saved with, or the default
+// tick. Done on the pick, not in the watcher above, so opening an existing
+// non-stockable trading item never re-ticks it.
+function onInventoryClassChange(value) {
+    const wasService = isServiceClass.value;
+    form.inventory_class = value ?? 'trading';
+
+    if (isServiceClass.value) {
+        form.is_stockable = false;
+    } else if (wasService) {
+        const saved = editing.value;
+        form.is_stockable = saved && saved.inventory_class !== 'service' ? !!saved.is_stockable : true;
+    }
+}
 
 const subcategoryOptions = computed(() => {
     const filtered = props.subcategories.filter((subcategory) => subcategory.item_category_id === form.item_category_id);
@@ -481,10 +498,13 @@ defineExpose({ openCreate, openEdit });
                         id="item-is-stockable"
                         v-model="form.is_stockable"
                         label="Stockable"
+                        :disabled="isServiceClass"
                         :hint="
-                            isPerpetualClass
-                                ? 'Raw materials and finished goods are always stockable.'
-                                : 'Keep a quantity on hand. Untick for services and other things you do not count.'
+                            isServiceClass
+                                ? 'Services are never stockable.'
+                                : isPerpetualClass
+                                  ? 'Raw materials and finished goods are always stockable.'
+                                  : 'Keep a quantity on hand. Untick for services and other things you do not count.'
                         "
                     />
                 </template>
@@ -505,7 +525,7 @@ defineExpose({ openCreate, openEdit });
                             :model-value="form.inventory_class"
                             :options="inventoryClasses"
                             :disabled="inventoryClassLocked"
-                            @update:model-value="(value) => (form.inventory_class = value ?? 'trading')"
+                            @update:model-value="onInventoryClassChange"
                         />
                     </FormField>
 

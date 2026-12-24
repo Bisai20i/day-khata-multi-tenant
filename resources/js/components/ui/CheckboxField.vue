@@ -11,6 +11,7 @@ defineProps({
     label: { type: String, required: true },
     hint: { type: String, default: '' },
     hintAsTooltip: { type: Boolean, default: true },
+    disabled: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(['update:modelValue']);
@@ -22,8 +23,9 @@ const emit = defineEmits(['update:modelValue']);
             :id="id"
             type="checkbox"
             :checked="modelValue"
+            :disabled="disabled"
             :aria-describedby="hint ? `${id}-hint` : undefined"
-            class="mt-0.5 size-4 shrink-0 border-[1.5px] border-border"
+            class="mt-0.5 size-4 shrink-0 border-[1.5px] border-border disabled:cursor-not-allowed disabled:opacity-50"
             @change="emit('update:modelValue', $event.target.checked)"
         />
         <div class="min-w-0">

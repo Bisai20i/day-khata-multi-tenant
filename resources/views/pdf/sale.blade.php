@@ -4,6 +4,9 @@
 @php
     // English unless SaleController passes the Nepali translator.
     $tr ??= fn (string $label): string => $label;
+    // Final display step for figures and unit names, likewise untouched in English.
+    $fig ??= fn (string|int $figure): string => (string) $figure;
+    $unitName ??= fn (?string $unit): string => (string) $unit;
 @endphp
 <meta charset="utf-8">
 <title>{{ ($isEstimate ?? false) ? $tr('Estimate') : $tr(['abbreviated' => 'Abbreviated Tax Invoice', 'pan' => 'PAN Invoice'][$sale->invoice_type] ?? 'Tax Invoice').' '.$documentNumber }}</title>
@@ -91,7 +94,7 @@
     $isEstimate = $isEstimate ?? false;
 
     // BS first, AD beside it: the Bikram Sambat date is the one the IRD reads.
-    $dateLabel = $printDateBs !== '' ? "{$printDateBs} ({$tr('AD')} {$printDateAd})" : $printDateAd;
+    $dateLabel = $printDateBs !== '' ? "{$fig($printDateBs)} ({$tr('AD')} {$fig($printDateAd)})" : $fig($printDateAd);
 @endphp
 @include('pdf.ird.'.$format)
 </body>

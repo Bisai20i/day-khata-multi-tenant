@@ -36,6 +36,7 @@ use App\Support\Branches\BranchListFilter;
 use App\Support\Branches\BranchStockDisplay;
 use App\Support\Cbms\CbmsSendService;
 use App\Support\Money\Money;
+use App\Support\NepaliAmountInWords;
 use App\Support\NepaliCalendar;
 use App\Support\Printing\BrowserPrintPage;
 use App\Support\Printing\NepaliSalesBill;
@@ -1023,7 +1024,7 @@ class SaleController extends Controller
                 'dateAd' => $locked->date->format('Y-m-d'),
                 'dateBs' => NepaliCalendar::formatBs($locked->date),
                 'fiscalYearName' => $locked->fiscalYear?->name,
-                'amountInWords' => AmountInWords::rupees(Money::of($locked->total)),
+                'amountInWords' => $nepali ? NepaliAmountInWords::rupees(Money::of($locked->total)) : AmountInWords::rupees(Money::of($locked->total)),
                 // Multi-branch only; null keeps a single-branch bill unchanged.
                 ...$this->printBranch($request, $locked),
                 ...($nepali?->viewData($company) ?? []),
@@ -1200,7 +1201,7 @@ class SaleController extends Controller
             'dateBs' => NepaliCalendar::formatBs($sale->date),
             // The year the bill would be posted into (JournalVoucher::post()).
             'fiscalYearName' => FiscalYear::query()->where('status', FiscalYearStatus::Open)->value('name'),
-            'amountInWords' => AmountInWords::rupees(Money::of($sale->total)),
+            'amountInWords' => $nepali ? NepaliAmountInWords::rupees(Money::of($sale->total)) : AmountInWords::rupees(Money::of($sale->total)),
             'isEstimate' => true,
             ...($nepali?->viewData($company) ?? []),
         ])->render();

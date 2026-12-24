@@ -23,14 +23,14 @@
             <td class="half">
                 <table>
                     <tr class="info-row"><td class="info-label">{{ $tr('Invoice Number') }}</td><td class="info-colon">:</td><td>{{ $documentNumber }}</td></tr>
-                    <tr class="info-row"><td class="info-label">{{ $tr('Tax Rate') }}</td><td class="info-colon">:</td><td>{{ Money::of($sale->vat_rate)->toString() }}%</td></tr>
+                    <tr class="info-row"><td class="info-label">{{ $tr('Tax Rate') }}</td><td class="info-colon">:</td><td>{{ $fig(Money::of($sale->vat_rate)->toString()) }}%</td></tr>
                 </table>
             </td>
             <td class="half">
                 <table>
                     <tr class="info-row"><td class="info-label">{{ $tr('Date') }}</td><td class="info-colon">:</td><td>{{ $dateLabel }}</td></tr>
                     @if($printFiscalYearName)
-                        <tr class="info-row"><td class="info-label">{{ $tr('Fiscal Year') }}</td><td class="info-colon">:</td><td>{{ $printFiscalYearName }}</td></tr>
+                        <tr class="info-row"><td class="info-label">{{ $tr('Fiscal Year') }}</td><td class="info-colon">:</td><td>{{ $fig($printFiscalYearName) }}</td></tr>
                     @endif
                 </table>
             </td>
@@ -60,12 +60,12 @@
             @include('pdf.ird._payment')
             <td style="width: 50%; padding: 0; border-left: 1.5px solid #000;">
                 <table class="totals">
-                    <tr><td>{{ $tr('Discount') }}{{ ($discountPercent ?? null) !== null ? ' ('.Money::of($discountPercent)->toString().'%)' : '' }}</td><td>{{ $totalDiscount->format() }}</td></tr>
-                    <tr><td>{{ $tr('Taxable Amount') }}</td><td>{{ $taxable->format() }}</td></tr>
+                    <tr><td>{{ $tr('Discount') }}{{ ($discountPercent ?? null) !== null ? ' ('.$fig(Money::of($discountPercent)->toString()).'%)' : '' }}</td><td>{{ $fig($totalDiscount->format()) }}</td></tr>
+                    <tr><td>{{ $tr('Taxable Amount') }}</td><td>{{ $fig($taxable->format()) }}</td></tr>
                     @if(! $roundOff->isZero())
-                        <tr><td>{{ $tr('Round Off') }}</td><td>{{ $roundOffLabel }}</td></tr>
+                        <tr><td>{{ $tr('Round Off') }}</td><td>{{ $fig($roundOffLabel) }}</td></tr>
                     @endif
-                    <tr class="net"><td>{{ $tr('Grand Total') }}</td><td>{{ $total->format() }}</td></tr>
+                    <tr class="net"><td>{{ $tr('Grand Total') }}</td><td>{{ $fig($total->format()) }}</td></tr>
                 </table>
             </td>
         </tr>

@@ -10,9 +10,11 @@ use Illuminate\Support\Facades\Storage;
  * blade views as the English PDF, with fixed labels translated, served as an
  * HTML page for the browser to print because dompdf cannot shape Devanagari.
  *
- * An instance is the views' `$tr` label translator. Statutory headings stay
- * bilingual; numbers, dates, amount in words and user-typed data are never
- * passed through it.
+ * An instance is the views' `$tr` label translator; statutory headings stay
+ * bilingual. The views pass already formatted figures and dates through
+ * `$fig` (Devanagari digits) and units through `$unitName`. Identifiers that
+ * get looked up or matched (invoice and chalani numbers, PAN/VAT, phone, HS
+ * code) and user-typed text go through none of them and print as stored.
  */
 class NepaliSalesBill
 {
@@ -109,9 +111,59 @@ class NepaliSalesBill
         'Cancelled on' => 'रद्द मिति',
     ];
 
+    /**
+     * Common units, matched on the whole name in lower case. Units are the
+     * tenant's own data, so anything else prints exactly as typed.
+     *
+     * @var array<string, string>
+     */
+    private const UNITS = [
+        'pc' => 'पिस',
+        'pcs' => 'पिस',
+        'piece' => 'पिस',
+        'pieces' => 'पिस',
+        'kg' => 'के.जी.',
+        'kgs' => 'के.जी.',
+        'gm' => 'ग्राम',
+        'gram' => 'ग्राम',
+        'ltr' => 'लिटर',
+        'litre' => 'लिटर',
+        'liter' => 'लिटर',
+        'ml' => 'मि.लि.',
+        'meter' => 'मिटर',
+        'metre' => 'मिटर',
+        'box' => 'बक्स',
+        'dozen' => 'दर्जन',
+        'packet' => 'प्याकेट',
+        'pkt' => 'प्याकेट',
+        'bottle' => 'बोतल',
+        'set' => 'सेट',
+        'pair' => 'जोडी',
+    ];
+
+    private const DIGITS = [
+        '0' => '०', '1' => '१', '2' => '२', '3' => '३', '4' => '४',
+        '5' => '५', '6' => '६', '7' => '७', '8' => '८', '9' => '९',
+    ];
+
     public function __invoke(string $label): string
     {
         return self::LABELS[$label] ?? $label;
+    }
+
+    /**
+     * An already formatted figure or date in Devanagari digits. Display only:
+     * a character swap, never arithmetic. A value with letters in it, such as a
+     * fiscal year someone named "FY1", is a typed name and stays as it is.
+     */
+    public function figure(string|int $figure): string
+    {
+        return preg_match('/\p{L}/u', (string) $figure) === 1 ? (string) $figure : strtr((string) $figure, self::DIGITS);
+    }
+
+    public function unitName(?string $unit): string
+    {
+        return self::UNITS[mb_strtolower(trim((string) $unit))] ?? (string) $unit;
     }
 
     /**
@@ -119,7 +171,7 @@ class NepaliSalesBill
      * from the filesystem path dompdf uses, so it is inlined as a data URI
      * (allowed by the CSP's `img-src data:`).
      *
-     * @return array{tr: self, logoSrc: string}
+     * @return array{tr: self, fig: \Closure, unitName: \Closure, logoSrc: string}
      */
     public function viewData(CompanySetting $company): array
     {
@@ -128,6 +180,11 @@ class NepaliSalesBill
             ? 'data:'.$disk->mimeType($company->logo_path).';base64,'.base64_encode($disk->get($company->logo_path))
             : '';
 
-        return ['tr' => $this, 'logoSrc' => $logo];
+        return [
+            'tr' => $this,
+            'fig' => $this->figure(...),
+            'unitName' => $this->unitName(...),
+            'logoSrc' => $logo,
+        ];
     }
 }

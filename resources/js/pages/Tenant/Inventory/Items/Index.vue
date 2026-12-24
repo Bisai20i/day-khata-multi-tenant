@@ -55,7 +55,7 @@ const props = defineProps({
         type: Array,
         default: () => [],
     },
-    // [{ value, label }] for Trading / Raw Material / Finished Good (MC1).
+    // [{ value, label }] for Trading / Raw Material / Finished Good / Service (MC1).
     // Each item also carries `has_stock_movements`, which locks its class.
     inventoryClasses: {
         type: Array,

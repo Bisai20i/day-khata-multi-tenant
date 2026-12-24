@@ -24,7 +24,7 @@
         <div style="font-size: {{ $compact ? '30px' : '88px' }}; letter-spacing: {{ $compact ? '2px' : '6px' }}; border: {{ $compact ? '2px' : '4px' }} solid #a30000; padding: {{ $compact ? '2px 0' : '6px 0' }};">{{ isset($tr) ? $tr('CANCELLED') : 'CANCELLED' }}</div>
         @if($stampDate || $stampReason !== '')
             <div style="font-size: {{ $compact ? '8px' : '15px' }}; margin-top: 6px; letter-spacing: 0;">
-                @if($stampDate){{ isset($tr) ? $tr('Cancelled on') : 'Cancelled on' }} {{ $stampDate }}@endif
+                @if($stampDate){{ isset($tr) ? $tr('Cancelled on') : 'Cancelled on' }} {{ isset($fig) ? $fig($stampDate) : $stampDate }}@endif
                 @if($stampReason !== '') &mdash; {{ $stampReason }}@endif
             </div>
         @endif

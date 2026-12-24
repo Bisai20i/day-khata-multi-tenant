@@ -4,6 +4,9 @@
 @php
     // English unless SaleController passes the Nepali translator.
     $tr ??= fn (string $label): string => $label;
+    // Final display step for figures and unit names, likewise untouched in English.
+    $fig ??= fn (string|int $figure): string => (string) $figure;
+    $unitName ??= fn (?string $unit): string => (string) $unit;
 @endphp
 <meta charset="utf-8">
 <title>{{ ($isEstimate ?? false) ? $tr('Estimate') : 'Receipt '.$documentNumber }}</title>
@@ -178,7 +181,7 @@
             {{ $tr($isEstimate ? 'Estimate' : ($isAbbreviated ? 'Abbreviated Tax Invoice' : ($isPan ? 'PAN Invoice' : 'Tax Invoice'))) }}
         </div>
         <div class="copy-stamp">
-            {{ $isEstimate ? $tr('Not a Tax Invoice') : ($printCopyNumber > 1 ? $tr('Copy of Original').' - '.($printCopyNumber - 1) : $tr('Original')) }}
+            {{ $isEstimate ? $tr('Not a Tax Invoice') : ($printCopyNumber > 1 ? $tr('Copy of Original').' - '.$fig($printCopyNumber - 1) : $tr('Original')) }}
         </div>
     </div>
 
@@ -187,12 +190,12 @@
     <div class="meta">
         <div>{{ $tr('No') }}: {{ $documentNumber }}</div>
         @if($printDateBs !== '')
-            <div>{{ $tr('Date (BS)') }}: {{ $printDateBs }} ({{ $tr('AD') }} {{ $dateAd ?? $documentDate }})</div>
+            <div>{{ $tr('Date (BS)') }}: {{ $fig($printDateBs) }} ({{ $tr('AD') }} {{ $fig($dateAd ?? $documentDate) }})</div>
         @else
-            <div>{{ $tr('Date (AD)') }}: {{ $dateAd ?? $documentDate }}</div>
+            <div>{{ $tr('Date (AD)') }}: {{ $fig($dateAd ?? $documentDate) }}</div>
         @endif
         @if(! empty($fiscalYearName))
-            <div>{{ $tr('Fiscal Year') }}: {{ $fiscalYearName }}</div>
+            <div>{{ $tr('Fiscal Year') }}: {{ $fig($fiscalYearName) }}</div>
         @endif
         {{-- Multi-branch companies only (plan 12, BR12); null otherwise. --}}
         @if(! empty($branchName))
@@ -224,10 +227,10 @@
         <tbody>
             @foreach($sale->lines as $line)
                 <tr>
-                    <td>{{ $line->item->name }} <span style="color:#666;">({{ $line->itemUnit?->name ?? $line->item->unit }})</span></td>
-                    <td class="text-right">{{ Quantity::of($line->quantity)->formatQuantity() }}</td>
-                    <td class="text-right">{{ Quantity::of($line->rate)->formatRate() }}</td>
-                    <td class="text-right">{{ Money::of($line->line_total)->plus(Money::of($line->discount_amount))->format() }}</td>
+                    <td>{{ $line->item->name }} <span style="color:#666;">({{ $unitName($line->itemUnit?->name ?? $line->item->unit) }})</span></td>
+                    <td class="text-right">{{ $fig(Quantity::of($line->quantity)->formatQuantity()) }}</td>
+                    <td class="text-right">{{ $fig(Quantity::of($line->rate)->formatRate()) }}</td>
+                    <td class="text-right">{{ $fig(Money::of($line->line_total)->plus(Money::of($line->discount_amount))->format()) }}</td>
                 </tr>
             @endforeach
         </tbody>
@@ -238,12 +241,12 @@
     <table class="totals-table">
         <tr>
             <td>{{ $tr('Subtotal') }}</td>
-            <td class="text-right">{{ $subtotal->format() }}</td>
+            <td class="text-right">{{ $fig($subtotal->format()) }}</td>
         </tr>
         @if($totalDiscount->isPositive())
             <tr>
                 <td>{{ $tr('Discount') }}</td>
-                <td class="text-right">-{{ $totalDiscount->format() }}</td>
+                <td class="text-right">-{{ $fig($totalDiscount->format()) }}</td>
             </tr>
         @endif
         {{-- A full tax invoice keeps its VAT breakdown even on thermal paper;
@@ -252,48 +255,48 @@
         @if($isFullTaxInvoice)
             <tr>
                 <td>{{ $tr('Taxable') }}</td>
-                <td class="text-right">{{ $taxable->format() }}</td>
+                <td class="text-right">{{ $fig($taxable->format()) }}</td>
             </tr>
             @if($nontaxable->isPositive())
                 <tr>
                     <td>{{ $tr('Non-taxable') }}</td>
-                    <td class="text-right">{{ $nontaxable->format() }}</td>
+                    <td class="text-right">{{ $fig($nontaxable->format()) }}</td>
                 </tr>
             @endif
             <tr>
-                <td>{{ $tr('VAT') }} ({{ Money::of($sale->vat_rate)->toString() }}%)</td>
-                <td class="text-right">{{ $vat->format() }}</td>
+                <td>{{ $tr('VAT') }} ({{ $fig(Money::of($sale->vat_rate)->toString()) }}%)</td>
+                <td class="text-right">{{ $fig($vat->format()) }}</td>
             </tr>
         @endif
         @php($roundOff = Money::of($sale->round_off ?? '0'))
         @if(! $roundOff->isZero())
             <tr>
                 <td>{{ $tr('Round Off') }}</td>
-                <td class="text-right">{{ ($roundOff->isPositive() ? '+' : '').$roundOff->format() }}</td>
+                <td class="text-right">{{ $fig(($roundOff->isPositive() ? '+' : '').$roundOff->format()) }}</td>
             </tr>
         @endif
         <tr class="grand-total">
             <td>{{ $tr('Total') }}</td>
-            <td class="text-right">{{ $total->format() }}</td>
+            <td class="text-right">{{ $fig($total->format()) }}</td>
         </tr>
         @if($tds->isPositive())
             <tr>
                 <td>{{ $tr('TDS Withheld') }}</td>
-                <td class="text-right">-{{ $tds->format() }}</td>
+                <td class="text-right">-{{ $fig($tds->format()) }}</td>
             </tr>
             <tr class="grand-total">
                 <td>{{ $tr('Net Receivable') }}</td>
-                <td class="text-right">{{ $settlementDue->format() }}</td>
+                <td class="text-right">{{ $fig($settlementDue->format()) }}</td>
             </tr>
         @endif
         <tr>
             <td>{{ $tr('Paid') }}</td>
-            <td class="text-right">{{ $paidAmount->format() }}</td>
+            <td class="text-right">{{ $fig($paidAmount->format()) }}</td>
         </tr>
         @if($dueAmount->isPositive())
             <tr>
                 <td>{{ $tr('Due') }}</td>
-                <td class="text-right">{{ $dueAmount->format() }}</td>
+                <td class="text-right">{{ $fig($dueAmount->format()) }}</td>
             </tr>
         @endif
     </table>

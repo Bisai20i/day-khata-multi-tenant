@@ -485,12 +485,14 @@ class ItemController extends Controller
             $inventoryClass = $this->parseInventoryClass($row['inventory_class'] ?? '');
 
             if ($inventoryClass === null) {
-                $skipped[] = ['row' => $rowNumber, 'name' => $name, 'reason' => 'Unknown inventory class "'.trim($row['inventory_class'] ?? '').'" - use trading, raw_material or finished_good.'];
+                $skipped[] = ['row' => $rowNumber, 'name' => $name, 'reason' => 'Unknown inventory class "'.trim($row['inventory_class'] ?? '').'" - use trading, raw_material, finished_good or service.'];
 
                 continue;
             }
 
-            $isStockable = $this->parseBoolean($row['is_stockable'] ?? '', true);
+            // A service is never stocked, whatever the is_stockable column says.
+            $isStockable = $inventoryClass !== InventoryClass::Service
+                && $this->parseBoolean($row['is_stockable'] ?? '', true);
 
             if ($inventoryClass->isPerpetual() && ! $isStockable) {
                 $skipped[] = ['row' => $rowNumber, 'name' => $name, 'reason' => "A {$inventoryClass->label()} item must be stockable."];
@@ -645,7 +647,9 @@ class ItemController extends Controller
      * Two MC1 rules ride on top of the field rules: a raw material or
      * finished good item must be stockable (perpetual value with no stock
      * behind it cannot exist), and the class cannot change once the item
-     * has any stock movement (checked again under lock in update()).
+     * has any stock movement (checked again under lock in update()). A
+     * service item is always saved non-stockable, whatever was posted; the
+     * class-change rule keeps an item with stock from becoming one.
      *
      * @return array<string, mixed>
      */
@@ -662,6 +666,11 @@ class ItemController extends Controller
         }
 
         $class = InventoryClass::from($data['inventory_class'] ?? $item?->inventory_class?->value ?? InventoryClass::Trading->value);
+
+        if ($class === InventoryClass::Service) {
+            $data['is_stockable'] = false;
+        }
+
         $isStockable = array_key_exists('is_stockable', $data) ? (bool) $data['is_stockable'] : ($item?->is_stockable ?? true);
 
         if ($class->isPerpetual() && ! $isStockable) {

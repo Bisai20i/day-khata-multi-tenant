@@ -34,7 +34,7 @@
                     <tr class="info-row"><td class="info-label">{{ $tr('Transaction Date') }}</td><td class="info-colon">:</td><td>{{ $dateLabel }}</td></tr>
                     <tr class="info-row"><td class="info-label">{{ $tr('Invoice Issue Date') }}</td><td class="info-colon">:</td><td>{{ $dateLabel }}</td></tr>
                     @if($printFiscalYearName)
-                        <tr class="info-row"><td class="info-label">{{ $tr('Fiscal Year') }}</td><td class="info-colon">:</td><td>{{ $printFiscalYearName }}</td></tr>
+                        <tr class="info-row"><td class="info-label">{{ $tr('Fiscal Year') }}</td><td class="info-colon">:</td><td>{{ $fig($printFiscalYearName) }}</td></tr>
                     @endif
                     @if($sale->chalani_number)
                         <tr class="info-row"><td class="info-label">{{ $tr('Chalani No.') }}</td><td class="info-colon">:</td><td>{{ $sale->chalani_number }}</td></tr>
@@ -51,15 +51,15 @@
             @include('pdf.ird._payment')
             <td style="width: 50%; padding: 0;">
                 <table class="totals">
-                    <tr><td>{{ $tr('Sub Total') }}</td><td>{{ $grossSubtotal->format() }}</td></tr>
-                    <tr><td>{{ $tr('Discount') }}{{ $discountPercent !== null ? ' ('.$discountPercent.'%)' : '' }}</td><td>{{ $totalDiscount->format() }}</td></tr>
+                    <tr><td>{{ $tr('Sub Total') }}</td><td>{{ $fig($grossSubtotal->format()) }}</td></tr>
+                    <tr><td>{{ $tr('Discount') }}{{ $discountPercent !== null ? ' ('.$fig($discountPercent).'%)' : '' }}</td><td>{{ $fig($totalDiscount->format()) }}</td></tr>
                     @if(! $roundOff->isZero())
-                        <tr><td>{{ $tr('Round Off') }}</td><td>{{ $roundOffLabel }}</td></tr>
+                        <tr><td>{{ $tr('Round Off') }}</td><td>{{ $fig($roundOffLabel) }}</td></tr>
                     @endif
-                    <tr class="net"><td>{{ $tr('Grand Total') }}</td><td>{{ $total->format() }}</td></tr>
+                    <tr class="net"><td>{{ $tr('Grand Total') }}</td><td>{{ $fig($total->format()) }}</td></tr>
                     @if($tds->isPositive())
-                        <tr><td>{{ $tr('TDS Withheld') }}</td><td>-{{ $tds->format() }}</td></tr>
-                        <tr class="net"><td>{{ $tr('Net Receivable') }}</td><td>{{ $netPayable->format() }}</td></tr>
+                        <tr><td>{{ $tr('TDS Withheld') }}</td><td>-{{ $fig($tds->format()) }}</td></tr>
+                        <tr class="net"><td>{{ $tr('Net Receivable') }}</td><td>{{ $fig($netPayable->format()) }}</td></tr>
                     @endif
                 </table>
             </td>

@@ -129,7 +129,7 @@ watch(
     { immediate: true },
 );
 
-// Whenever the popup opens (via the calendar button or focusing the input),
+// Whenever the popup opens (via the calendar button, or clicking or tabbing into the input),
 // jump the grids back to the day view for the currently selected date (or
 // today, if nothing is selected yet) - mirrors the legacy picker re-syncing
 // itself from the input on open.
@@ -229,7 +229,9 @@ function onInput(event) {
     emitAd(year, month, day);
 }
 
-function onFocus() {
+// Opened by a click or by tabbing in, never by focus alone: a form or modal that
+// focuses this field from script must not pop the calendar up by itself.
+function openCalendar() {
     isOpen.value = true;
 }
 
@@ -344,7 +346,8 @@ function pickYear(year) {
                     :required="required"
                     class="h-9 w-full border-[1.5px] border-border bg-bg-subtle pr-9 pl-3 text-[13px] text-text-base outline-none transition-colors duration-150 placeholder:text-text-faint focus:border-primary focus:bg-white focus:[box-shadow:0_0_0_3px_var(--color-primary-focus-ring)] disabled:cursor-not-allowed disabled:opacity-50"
                     @input="onInput"
-                    @focus="onFocus"
+                    @click="openCalendar"
+                    @keyup.tab="openCalendar"
                     @blur="onBlur"
                     @keydown.esc="isOpen = false"
                 />

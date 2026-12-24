@@ -25,15 +25,15 @@
     <tbody>
         @foreach($sale->lines as $index => $line)
             <tr>
-                <td class="center">{{ $index + 1 }}</td>
+                <td class="center">{{ $fig($index + 1) }}</td>
                 <td class="center">{{ filled($line->item->hs_code) ? $line->item->hs_code : '-' }}</td>
                 <td>{{ $line->item->name }}</td>
-                <td class="num">{{ Quantity::of($line->quantity)->formatQuantity() }} {{ $line->itemUnit?->name ?? $line->item->unit }}</td>
+                <td class="num">{{ $fig(Quantity::of($line->quantity)->formatQuantity()) }} {{ $unitName($line->itemUnit?->name ?? $line->item->unit) }}</td>
                 @if($anyBonus)
-                    <td class="num">{{ Quantity::of($line->bonus_quantity ?? '0')->formatQuantity() }}</td>
+                    <td class="num">{{ $fig(Quantity::of($line->bonus_quantity ?? '0')->formatQuantity()) }}</td>
                 @endif
-                <td class="num">{{ Quantity::of($line->rate)->formatRate() }}</td>
-                <td class="num">{{ Money::of($line->line_total)->plus(Money::of($line->discount_amount))->format() }}</td>
+                <td class="num">{{ $fig(Quantity::of($line->rate)->formatRate()) }}</td>
+                <td class="num">{{ $fig(Money::of($line->line_total)->plus(Money::of($line->discount_amount))->format()) }}</td>
             </tr>
         @endforeach
     </tbody>
