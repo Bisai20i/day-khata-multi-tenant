@@ -137,6 +137,9 @@ watch(
     },
 );
 
+// The Stockable tick as it was before Service was picked; null when unknown.
+let stockableBeforeService = null;
+
 const { showModal, editing, addAnother, savedNotice, isDirty, openCreate, openEdit, closeModal, onModalOpenChange, submit } = useCrudModal({
     form,
     url: '/items',
@@ -167,6 +170,7 @@ const { showModal, editing, addAnother, savedNotice, isDirty, openCreate, openEd
         form.is_stockable = !!item.is_stockable;
         form.is_active = !!item.is_active;
         form.inventory_class = item.inventory_class ?? 'trading';
+        stockableBeforeService = null;
         showMoreOptions.value = hasAnyValue(item, [...MORE_OPTION_FIELDS, 'image_path']);
     },
     // Adding items one after another is usually a run through one shelf, so
@@ -185,6 +189,7 @@ const { showModal, editing, addAnother, savedNotice, isDirty, openCreate, openEd
               }
             : {},
     onReset: () => {
+        stockableBeforeService = null;
         imagePreviewUrl.value = '';
         showMoreOptions.value = false;
         if (imageInput.value) imageInput.value.value = '';
@@ -209,18 +214,19 @@ watch(
 );
 
 // A service is never stocked (the server enforces the same rule). Leaving
-// Service puts back what the item being edited was saved with, or the default
-// tick. Done on the pick, not in the watcher above, so opening an existing
+// Service puts back the tick it had before, or the default tick for an item
+// that was opened as a service. Done on the pick, not in the watcher above, so opening an existing
 // non-stockable trading item never re-ticks it.
 function onInventoryClassChange(value) {
     const wasService = isServiceClass.value;
     form.inventory_class = value ?? 'trading';
 
     if (isServiceClass.value) {
+        if (!wasService) stockableBeforeService = form.is_stockable;
         form.is_stockable = false;
     } else if (wasService) {
-        const saved = editing.value;
-        form.is_stockable = saved && saved.inventory_class !== 'service' ? !!saved.is_stockable : true;
+        form.is_stockable = stockableBeforeService ?? true;
+        stockableBeforeService = null;
     }
 }
 

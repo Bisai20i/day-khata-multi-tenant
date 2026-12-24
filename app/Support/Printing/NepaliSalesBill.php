@@ -112,7 +112,7 @@ class NepaliSalesBill
     ];
 
     /**
-     * Common units, matched on the whole name in lower case. Units are the
+     * Common units, matched on the whole name in lower case, less a trailing dot. Units are the
      * tenant's own data, so anything else prints exactly as typed.
      *
      * @var array<string, string>
@@ -124,21 +124,35 @@ class NepaliSalesBill
         'pieces' => 'पिस',
         'kg' => 'के.जी.',
         'kgs' => 'के.जी.',
+        'kilogram' => 'के.जी.',
         'gm' => 'ग्राम',
+        'gms' => 'ग्राम',
         'gram' => 'ग्राम',
+        'grams' => 'ग्राम',
         'ltr' => 'लिटर',
+        'ltrs' => 'लिटर',
         'litre' => 'लिटर',
+        'litres' => 'लिटर',
         'liter' => 'लिटर',
+        'liters' => 'लिटर',
         'ml' => 'मि.लि.',
+        'mtr' => 'मिटर',
         'meter' => 'मिटर',
+        'meters' => 'मिटर',
         'metre' => 'मिटर',
+        'metres' => 'मिटर',
         'box' => 'बक्स',
+        'boxes' => 'बक्स',
         'dozen' => 'दर्जन',
         'packet' => 'प्याकेट',
+        'packets' => 'प्याकेट',
         'pkt' => 'प्याकेट',
         'bottle' => 'बोतल',
+        'bottles' => 'बोतल',
         'set' => 'सेट',
+        'sets' => 'सेट',
         'pair' => 'जोडी',
+        'pairs' => 'जोडी',
     ];
 
     private const DIGITS = [
@@ -163,7 +177,7 @@ class NepaliSalesBill
 
     public function unitName(?string $unit): string
     {
-        return self::UNITS[mb_strtolower(trim((string) $unit))] ?? (string) $unit;
+        return self::UNITS[rtrim(mb_strtolower(trim((string) $unit)), '.')] ?? (string) $unit;
     }
 
     /**

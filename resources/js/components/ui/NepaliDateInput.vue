@@ -60,6 +60,7 @@ const viewYear = ref(todayBs.value.year);
 const viewMonth = ref(todayBs.value.month);
 
 const yearGridEl = ref(null);
+const inputEl = ref(null);
 
 const maxBs = computed(() => {
     if (!props.max) {
@@ -235,6 +236,18 @@ function openCalendar() {
     isOpen.value = true;
 }
 
+// Ctrl+Tab back to this browser tab is not tabbing into the field.
+function onTabKeyup(event) {
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    openCalendar();
+}
+
+// Closing the popup normally moves focus to the calendar button. While the user
+// is typing the date, that would take the field away after the first digit.
+function onCloseAutoFocus(event) {
+    if (document.activeElement === inputEl.value) event.preventDefault();
+}
+
 function onBlur() {
     // Snap the field back to the last fully-valid date rather than leaving a
     // half-typed value sitting in it once the user moves on.
@@ -337,6 +350,7 @@ function pickYear(year) {
         <PopoverAnchor as-child>
             <div :class="cn('relative flex w-full items-center', props.class)">
                 <input
+                    ref="inputEl"
                     v-bind="$attrs"
                     type="text"
                     inputmode="numeric"
@@ -347,7 +361,7 @@ function pickYear(year) {
                     class="h-9 w-full border-[1.5px] border-border bg-bg-subtle pr-9 pl-3 text-[13px] text-text-base outline-none transition-colors duration-150 placeholder:text-text-faint focus:border-primary focus:bg-white focus:[box-shadow:0_0_0_3px_var(--color-primary-focus-ring)] disabled:cursor-not-allowed disabled:opacity-50"
                     @input="onInput"
                     @click="openCalendar"
-                    @keyup.tab="openCalendar"
+                    @keyup.tab="onTabKeyup"
                     @blur="onBlur"
                     @keydown.esc="isOpen = false"
                 />
@@ -373,6 +387,7 @@ function pickYear(year) {
                 align="start"
                 :side-offset="4"
                 @open-auto-focus.prevent
+                @close-auto-focus="onCloseAutoFocus"
             >
                 <div v-if="view === 'day'">
                     <div class="mb-2.5 flex items-center justify-between gap-1">

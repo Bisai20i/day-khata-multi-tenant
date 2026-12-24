@@ -204,6 +204,10 @@ class StockAdjustment extends Model
                     throw new InvalidArgumentException("Unknown item [{$line['item_id']}].");
                 }
 
+                if (! $items[$line['item_id']]->is_stockable) {
+                    throw new InvalidArgumentException("\"{$items[$line['item_id']]->name}\" is not a stockable item.");
+                }
+
                 $item = $items[$line['item_id']];
                 // Alternate-unit entry: a clerk counts "2 Box" instead of
                 // converting to 24 pieces by hand. `quantity` stays "as

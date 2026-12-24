@@ -334,6 +334,10 @@ class StockTransfer extends Model
                     throw new InvalidArgumentException("Unknown item [{$line['item_id']}].");
                 }
 
+                if (! $items[$line['item_id']]->is_stockable) {
+                    throw new InvalidArgumentException("\"{$items[$line['item_id']]->name}\" is not a stockable item.");
+                }
+
                 $quantity = Quantity::of($line['quantity']);
 
                 if (! $quantity->isPositive()) {

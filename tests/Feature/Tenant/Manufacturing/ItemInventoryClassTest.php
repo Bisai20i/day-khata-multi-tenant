@@ -209,7 +209,7 @@ test('the items page reports which items have moved and offers the classes', fun
                 ->and($items[$idleId]['has_stock_movements'])->toBeFalse()
                 ->and($items[$movedId]['inventory_class'])->toBe('raw_material')
                 ->and(collect($page->toArray()['props']['inventoryClasses'])->pluck('value')->all())
-                ->toBe(['trading', 'raw_material', 'finished_good']);
+                ->toBe(['trading', 'raw_material', 'finished_good', 'service']);
 
             return $page;
         });
